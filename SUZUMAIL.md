@@ -30,3 +30,7 @@
 ## 状态
 
 代码基座已搬入并公开（2026-11-24）。域名 `nopei.com` 已定、zone 按令保持干净。KAGOYA 账号已注册、实例未建；等 25 端口回信、或用户定 A 路线后建机部署。
+
+## 构建修复（2026-12-01，P0 实测 M-20）
+
+剔除时 `crates/scim`、`crates/scim-proto` 两 crate 被整 crate 剔空（全部源文件属 SEL），只剩 Cargo.toml 空壳仍留在 workspace 与依赖图中，致 cargo 在 manifest 加载阶段失败。本次修复只动清单：从根 Cargo.toml 的 members/default-members、crates/main 与 crates/http 的依赖与 enterprise feature 中摘除 scim 引用，删除两个空壳 crate 目录，Cargo.lock 相应剪枝（821→817 包），零 .rs 源码改动。修复后本树以社区组 feature 构建成功，产物 /api/schema 的 sha256 与上游源码 schema_oss.json.gz 完全一致、JMAP 能力集 18 项与上游社区构建逐项对齐——即本树可构建出与上游社区版能力面一致的社区版。证据：构建差分与修复全过程留档于部署侧 research/p0-build-diff.md 与 p0-build-fix.md。
