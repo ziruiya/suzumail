@@ -1,0 +1,18 @@
+services:
+  stalwart:
+    image: stalwartlabs/stalwart:${IMAGE_TAG:-v1.2.0}
+    container_name: stalwart
+    restart: unless-stopped
+    environment:
+      - TZ=${TZ:-Asia/Tokyo}
+    ports:
+      - "25:25"     # SMTP (receive)
+      - "465:465"   # SMTPS (submission)
+      - "587:587"   # SMTP submission
+      - "993:993"   # IMAPS
+      - "995:995"   # POP3S
+      - "443:443"   # JMAP / Webmail / Admin
+      - "4190:4190" # ManageSieve
+    volumes:
+      - ./config:/etc/stalwart
+      - ./data:/var/lib/stalwart
