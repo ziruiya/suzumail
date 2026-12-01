@@ -34,3 +34,12 @@
 ## 构建修复（2026-12-01，P0 实测 M-20）
 
 剔除时 `crates/scim`、`crates/scim-proto` 两 crate 被整 crate 剔空（全部源文件属 SEL），只剩 Cargo.toml 空壳仍留在 workspace 与依赖图中，致 cargo 在 manifest 加载阶段失败。本次修复只动清单：从根 Cargo.toml 的 members/default-members、crates/main 与 crates/http 的依赖与 enterprise feature 中摘除 scim 引用，删除两个空壳 crate 目录，Cargo.lock 相应剪枝（821→817 包），零 .rs 源码改动。修复后本树以社区组 feature 构建成功，产物 /api/schema 的 sha256 与上游源码 schema_oss.json.gz 完全一致、JMAP 能力集 18 项与上游社区构建逐项对齐——即本树可构建出与上游社区版能力面一致的社区版。证据：构建差分与修复全过程留档于部署侧 research/p0-build-diff.md 与 p0-build-fix.md。
+
+## 部署外层 deploy/（2026-12-01，P2 定版成套）
+
+`deploy/` 已按冻结规格（SPEC v0.3）定版成套，全部在 UMIDORI 测试栈实景演练后冻结，细节见 `deploy/README.md`、`deploy/RUNBOOK.md`、`deploy/DEPLOY-CHECKLIST.md`：
+
+- **全栈 compose**：Stalwart（digest 钉版）＋ Bulwark ＋ ClamAV milter ＋ 附件合计 milter（P1）＋ 扫描侧 clamd ＋ 存储入口周期扫描器（P2）；特征库看门狗以宿主 systemd 运行。协议最小开放：只发布 25/465/587/993/443/4190，POP3 默认关、明文认证禁止、无 Exchange、管理口仅 localhost。
+- **配置定版**：`deploy/config/settings-manifest.json` ＋ `apply-settings.py`（幂等、默认 dry-run）承载全部定版值——限额表（缓存合计 451MiB 等）、`x:MtaStageData.maxMessageSize=41,943,044`（δ 补偿，有效线长上限恰 40MiB）、authBan 10 次/1h＋封禁 1200s、发件域→收件人节流 200/h、双 milter fail-closed 与 dataTimeout 定版（附件 120s / AV 60s）。
+- **备份/恢复/升级**：共用「明确停写窗口」机制（关闸＝停 AV milter 使 SMTP DATA 真 451 临拒、探针验证 → 停机一致性快照 data/blob/config/密钥四件＋sha256 清单）。契约 RPO ≤6h（6 小时 cron）、RTO ≤4h（25GB/10 万封演练实测：备份全程 2 分 52 秒、scratch 恢复至可验证 1 分 49 秒）。`upgrade.sh` 实现提交点语义：提交点（解除写入隔离）前失败自动整目录回滚，提交点后脚本硬编码拒绝无条件回滚。
+- **管理员紧急恢复**：M-16 契约经用户 2026-12-01 批准变更——Stalwart TOTP 无用户恢复码，正式恢复路径为管理面替换凭据（步骤见 RUNBOOK §4，P0 第九批实测走通）。

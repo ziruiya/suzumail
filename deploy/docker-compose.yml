@@ -1,18 +1,133 @@
+# SuzuMail production stack — frozen-spec set (SPEC v0.3, P0/P1/P2 定版).
+# All third-party images are pinned by digest. Our own sidecars are
+# built from this repo (tag-pinned, source in-tree).
+#
+# Protocol minimal-open (frozen): published ports are exactly
+# 25 / 465 / 587 / 993 / 443 / 4190. POP3 is NOT published (default
+# off), plaintext IMAP (143) is NOT published, there is no Exchange/EAS
+# listener. The management HTTP port 8080 is bound to localhost only —
+# administer via SSH tunnel, never publish it (RUNBOOK.md).
+# Bulwark is bound to localhost by default; expose it through the
+# host HTTPS reverse proxy (DEPLOY-CHECKLIST.md).
 services:
   stalwart:
-    image: stalwartlabs/stalwart:${IMAGE_TAG:-v1.2.0}
-    container_name: stalwart
+    image: stalwartlabs/stalwart@sha256:79ea09d25baad7e074d8df53db474571c5dc62621298e35e09e9cfd764333ed8
+    container_name: suzumail-stalwart
     restart: unless-stopped
     environment:
-      - TZ=${TZ:-Asia/Tokyo}
+      TZ: ${TZ:-Asia/Tokyo}
+      # Bootstrap/emergency only: set in .env for first boot, REMOVE
+      # once the real admin account exists (RUNBOOK.md, admin recovery).
+      STALWART_RECOVERY_ADMIN: "${STALWART_RECOVERY_ADMIN:-}"
     ports:
-      - "25:25"     # SMTP (receive)
-      - "465:465"   # SMTPS (submission)
-      - "587:587"   # SMTP submission
-      - "993:993"   # IMAPS
-      - "995:995"   # POP3S
-      - "443:443"   # JMAP / Webmail / Admin
-      - "4190:4190" # ManageSieve
+      - "25:25"       # SMTP inbound
+      - "465:465"     # SMTPS submission
+      - "587:587"     # SMTP submission (STARTTLS, auth over TLS only)
+      - "993:993"     # IMAPS
+      - "443:443"     # JMAP / DAV / web admin over HTTPS
+      - "4190:4190"   # ManageSieve
+      - "127.0.0.1:8080:8080"  # management HTTP — localhost only
     volumes:
-      - ./config:/etc/stalwart
-      - ./data:/var/lib/stalwart
+      - ./stalwart/etc:/etc/stalwart
+      - ./stalwart/data:/var/lib/stalwart
+    # Frozen resource envelope for the 2GB host baseline
+    # (p0-limits-table.md section 1): Stalwart share 1280MiB / 2 CPU.
+    mem_limit: 1280m
+    cpus: 2.0
+    depends_on:
+      - clamav
+      - attachlimit
+
+  bulwark:
+    image: ghcr.io/bulwarkmail/webmail@sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307
+    container_name: suzumail-bulwark
+    restart: unless-stopped
+    environment:
+      JMAP_SERVER_URL: "https://stalwart:443"
+      # Trust the mail server's certificate properly in production:
+      # mount the CA (or use a public CA cert on Stalwart) and point
+      # NODE_EXTRA_CA_CERTS at it. NEVER ship
+      # NODE_TLS_REJECT_UNAUTHORIZED=0 outside the P0 test stack
+      # (DEPLOY-CHECKLIST.md).
+      NODE_EXTRA_CA_CERTS: "/certs/ca.pem"
+    ports:
+      - "${BULWARK_BIND:-127.0.0.1}:3000:3000"
+    volumes:
+      - ./bulwark/data:/app/data
+      - ./certs:/certs:ro
+    mem_limit: 512m
+    cpus: 1.0
+    depends_on:
+      - stalwart
+
+  clamav:
+    # Milter-side ClamAV (DATA-stage scanning of the MTA path).
+    # Container name is a contract: the watchdog config and lib/gate.sh
+    # default to "suzumail-clamav".
+    image: clamav/clamav@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
+    container_name: suzumail-clamav
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_MILTERD: "false"
+    volumes:
+      # OnInfected Reject / OnFail Defer live in this file; the frozen
+      # wiring is incomplete without it (P0 batch3 lesson).
+      - ./clamav/clamav-milter.conf:/etc/clamav/clamav-milter.conf:ro
+      - clamav-db:/var/lib/clamav
+    mem_limit: 1280m
+    cpus: 1.0
+
+  attachlimit:
+    # Attachment-total milter (P1): DATA-stage, fail-closed.
+    build: ./milter-attachment-limit
+    image: suzumail/attach-limit-milter:1.0.0
+    container_name: suzumail-attachlimit
+    restart: unless-stopped
+    environment:
+      ATTACH_LIMIT_BYTES: "26214400"
+      ATTACH_LIMIT_PORT: "7360"
+    mem_limit: 128m
+    cpus: 0.5
+
+  clamav-scan:
+    # Scanner-side clamd (storage-entry periodic scanning): separate
+    # instance + config with AlertEncrypted / AlertExceedsMax on, so
+    # incompletely-scanned mail is reported, never silently passed
+    # (p0-determinations-r2.md section 3).
+    image: clamav/clamav@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
+    container_name: suzumail-clamav-scan
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_MILTERD: "true"
+    volumes:
+      - ./storage-scanner/clamd-scan.conf:/etc/clamav/clamd.conf:ro
+      - clamav-db:/var/lib/clamav:ro
+    mem_limit: 1280m
+    cpus: 1.0
+
+  storage-scanner:
+    # Storage-entry periodic scanner (P2 batch1): 300s cycle, deferred
+    # rescan while signatures are stale, timeliness alerts per
+    # p0-determinations-r3.md section 3.
+    build: ./storage-scanner
+    image: suzumail/storage-scanner:1.0.0
+    container_name: suzumail-storage-scanner
+    restart: unless-stopped
+    environment:
+      SUZUMAIL_SCAN_PW_USER: "${SUZUMAIL_SCAN_PW_USER:?set in .env}"
+      SUZUMAIL_SCAN_PW_NOTIFIER: "${SUZUMAIL_SCAN_PW_NOTIFIER:?set in .env}"
+    volumes:
+      - ./storage-scanner.json:/etc/suzumail/storage-scanner.json:ro
+      - ./state/scanner:/var/lib/suzumail-scanner
+      - ./state/av:/var/lib/suzumail-av:ro
+    depends_on:
+      - clamav-scan
+      - stalwart
+
+# The ClamAV watchdog runs on the HOST (systemd units in
+# clamav-watchdog/): it must be able to act when containers are down,
+# and its dead-man switch must live outside the thing it watches.
+# It shares ./state/av (av-state.json + heartbeat) with the scanner.
+
+volumes:
+  clamav-db:
