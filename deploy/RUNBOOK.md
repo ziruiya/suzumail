@@ -83,13 +83,19 @@ was verified — the registration happens after its check — so
 the registry and the instance id are ALSO pushed, at every
 registration and at the instance id's creation, as a dedicated
 registry snapshot stream (tags `suzumail` + `registry`) holding
-just `state/instance-id` and `state/verified-points.json`.
-The sync is two-phase: the registry is pushed as-is, pending
-LOCAL_VERIFIED entries are flipped to OFFSITE_QUALIFIED, and
-the registry is pushed again — the qualified state itself is
-what must land offsite. If either push fails, the flip is
-rolled back and the entries stay LOCAL_VERIFIED. Sync health
-is in `state/registry-sync.json`. **While a sync failure is
+just the instance id and the verified-points registry.
+The sync commits in a strict order: the promoted registry —
+pending entries stamped OFFSITE_QUALIFIED — is built in a
+staging copy and pushed offsite FIRST; only after that push
+succeeds is the staging copy atomically installed as the local
+registry. A failed sync, even a process killed mid-push,
+therefore leaves the local registry untouched and the entries
+LOCAL_VERIFIED — local state can never claim a qualification
+that is not yet durable offsite. Entries written before the
+`offsite` flag existed carry no flag and count as
+LOCAL_VERIFIED until the first successful sync stamps them
+explicitly (the automatic promotion below does this). Sync
+health is in `state/registry-sync.json`. **While a sync failure is
 unresolved (`ok: false`), the affected snapshots do not
 advance RPO**: `backup.sh check` keeps measuring from the
 newest OFFSITE_QUALIFIED point, and if that point ages past

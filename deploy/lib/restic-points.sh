@@ -35,9 +35,16 @@
 # resolve — the local report and post-disaster reality diverged.
 # Registry entries carry an explicit "offsite" flag: false =
 # LOCAL_VERIFIED, true = OFFSITE_QUALIFIED. Entries written
-# before this split have no flag and are grandfathered as
-# qualified (they were synced synchronously at registration
-# under the old regime); every new entry carries the flag.
+# before this split have NO flag and are NOT qualified on that
+# basis alone (GPT P2 review round 5, P2-03-R1-R1-R1-R1-R1:
+# the old regime could absorb a failed sync, so a flagless
+# entry's offsite persistence is unproven). A flagless entry
+# regains qualification only through migration: a successful
+# registry sync stamps it with an explicit "offsite": true in
+# the staged registry, persists that offsite FIRST, and only
+# then installs it locally (see points_registry_sync). Until
+# that sync, flagless entries are treated as pending, exactly
+# like explicit LOCAL_VERIFIED entries.
 #
 # RPO is computed from the newest qualified point. Restore follows
 # the same rule: `latest` resolves to the newest qualified point,
@@ -67,15 +74,23 @@
 # silently: points_registry_sync returns nonzero, the pending
 # entries stay LOCAL_VERIFIED (they do not advance RPO), and
 # mark_snapshot_verified propagates the failure to its caller.
-# Promotion is automatic on the next successful sync — every
-# sync pushes the whole current registry, flips any pending
-# LOCAL_VERIFIED entries to OFFSITE_QUALIFIED, and pushes again
-# so the QUALIFIED state itself is what lands offsite;
-# backup.sh check and restore.sh both attempt promotion before
-# resolving points (points_registry_promote_pending). Registry
-# snapshots form their own restic forget group (different path
-# set), so the data retention policy does not prune them on the
-# data schedule.
+# Promotion follows a commit order that survives even an
+# uncatchable kill (GPT round 5): the promoted registry is
+# built in a STAGING copy (pending and flagless entries
+# stamped "offsite": true there — the official registry file
+# is NOT touched), the staging copy is pushed offsite, and
+# only after that push succeeds is the staging copy atomically
+# installed as the official registry (same-directory temp +
+# rename). There is no compensating rollback to miss: a sync
+# that fails or is SIGKILLed mid-push leaves the official file
+# byte-identical, so local state can never claim a
+# qualification that is not yet durable offsite. Promotion is
+# automatic on the next successful sync; backup.sh check and
+# restore.sh both attempt it before resolving points
+# (points_registry_promote_pending). Registry snapshots form
+# their own restic forget group (different path set), so the
+# data retention policy does not prune them on the data
+# schedule.
 #
 # Callers must define restic_cmd() and SUZUMAIL_HOME before use
 # (backup.sh / restore.sh / upgrade.sh all do).
@@ -96,15 +111,18 @@ json.dump({"ok": ok, "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
 PYEOF
 }
 
-_points_registry_push() {
-  # One registry snapshot push of the current instance-id +
-  # registry files. Prints the registry snapshot id on stdout;
-  # nonzero when the push failed or produced no snapshot.
-  local files=() inst=""
-  [ -f "$INSTANCE_ID_FILE" ] && files+=("$INSTANCE_ID_FILE")
-  [ -f "$VERIFIED_POINTS_FILE" ] && files+=("$VERIFIED_POINTS_FILE")
+_points_registry_push_dir() {
+  # One registry snapshot push of the instance-id + registry
+  # files found in directory $1 (the staging directory — the
+  # push NEVER reads the official registry file, so what lands
+  # offsite is exactly the staged content). Prints the registry
+  # snapshot id on stdout; nonzero when the push failed or
+  # produced no snapshot.
+  local dir="$1" files=() inst=""
+  [ -f "$dir/instance-id" ] && files+=("$dir/instance-id")
+  [ -f "$dir/verified-points.json" ] && files+=("$dir/verified-points.json")
   [ ${#files[@]} -gt 0 ] || return 0
-  [ -f "$INSTANCE_ID_FILE" ] && inst="$(tr -d ' \n' < "$INSTANCE_ID_FILE")"
+  [ -f "$dir/instance-id" ] && inst="$(tr -d ' \n' < "$dir/instance-id")"
   local snap
   snap="$(restic_cmd backup --tag suzumail --tag registry \
         ${inst:+--tag "instance-$inst"} --json "${files[@]}" 2>/dev/null \
@@ -118,48 +136,66 @@ for line in sys.stdin:
   printf '%s' "$snap"
 }
 
-_points_registry_flip() {
-  # $1 = true|false; optional $2.. = snapshot ids to restrict to
-  # (no ids = every entry carrying the OPPOSITE flag value —
-  # used only for the to-true promotion; the rollback passes the
-  # exact ids it flipped, so long-qualified entries are never
-  # touched). Legacy entries without the flag are never flipped.
-  # Prints the flipped snapshot ids, one per line (stdout is
-  # data here — callers capture it, nothing else may print).
-  python3 - "$VERIFIED_POINTS_FILE" "$@" <<'PYEOF'
-import json, os, sys
-path, target = sys.argv[1], sys.argv[2] == "true"
-only = set(sys.argv[3:])
+_points_registry_stage() {
+  # Build the staging copy of the registry in directory $1:
+  # the instance id is copied verbatim; the registry is copied
+  # with every PENDING entry stamped "offsite": true in the
+  # STAGED copy only — pending means an explicit false OR a
+  # missing flag (legacy entries migrate through this stamp,
+  # see the header). The official registry file is not read
+  # for writing and never modified here. Prints the promoted
+  # snapshot ids, one per line (stdout is data — callers
+  # capture it, nothing else may print).
+  local dir="$1"
+  [ -f "$INSTANCE_ID_FILE" ] && cp "$INSTANCE_ID_FILE" "$dir/instance-id"
+  [ -f "$VERIFIED_POINTS_FILE" ] || return 0
+  python3 - "$VERIFIED_POINTS_FILE" "$dir/verified-points.json" <<'PYEOF'
+import json, sys
+src, dst = sys.argv[1], sys.argv[2]
 try:
-    reg = json.load(open(path))
+    reg = json.load(open(src))
 except Exception:
     reg = []
-flipped = []
+promoted = []
 for e in reg:
-    if not isinstance(e, dict) or e.get("offsite") is not (not target):
-        continue
-    if only and e.get("id") not in only:
-        continue
-    e["offsite"] = target
-    flipped.append(e["id"])
-if flipped:
-    tmp = path + ".tmp"
-    json.dump(reg, open(tmp, "w"), indent=1)
-    os.replace(tmp, path)
-for i in flipped:
+    if isinstance(e, dict) and e.get("offsite") is not True:
+        e["offsite"] = True
+        promoted.append(e["id"])
+with open(dst, "w") as fh:
+    json.dump(reg, fh, indent=1)
+for i in promoted:
     print(i)
 PYEOF
 }
 
+_points_registry_install() {
+  # Atomically install staging registry file $1 as the
+  # official registry: copy into a temp file IN THE SAME
+  # DIRECTORY and rename over the official file, so a reader
+  # (or a crash) only ever sees the old or the new registry,
+  # never a torn one. Called ONLY after the offsite push of
+  # this exact content has succeeded.
+  python3 - "$1" "$VERIFIED_POINTS_FILE" <<'PYEOF'
+import os, shutil, sys
+src, dst = sys.argv[1], sys.argv[2]
+os.makedirs(os.path.dirname(dst), exist_ok=True)
+tmp = dst + ".tmp.install"
+shutil.copyfile(src, tmp)
+os.replace(tmp, dst)
+PYEOF
+}
+
 _points_registry_has_pending() {
-  # True when any registry entry is explicitly LOCAL_VERIFIED.
+  # True when any registry entry is not yet OFFSITE_QUALIFIED:
+  # an explicit LOCAL_VERIFIED (offsite: false) OR a legacy
+  # entry with no flag at all (unmigrated — see the header).
   python3 - "$VERIFIED_POINTS_FILE" <<'PYEOF'
 import json, sys
 try:
     reg = json.load(open(sys.argv[1]))
 except Exception:
     sys.exit(1)
-sys.exit(0 if any(isinstance(e, dict) and e.get("offsite") is False
+sys.exit(0 if any(isinstance(e, dict) and e.get("offsite") is not True
                   for e in reg) else 1)
 PYEOF
 }
@@ -167,56 +203,61 @@ PYEOF
 points_registry_sync() {
   # Persist instance-id + verified-points registry offsite as a
   # dedicated registry snapshot, NOW — not at the next data
-  # backup — AND promote pending registrations: push the
-  # registry as-is (the LOCAL_VERIFIED facts land offsite), flip
-  # pending entries to OFFSITE_QUALIFIED, then push AGAIN so the
-  # qualified state itself is the newest offsite registry. If
-  # the second push fails the flip is rolled back locally, so
-  # local state never claims a qualification that is not durable
-  # offsite. Returns nonzero and records ok=false in
+  # backup — AND promote pending registrations, in commit
+  # order (GPT P2 review round 5, P2-03-R1-R1-R1-R1-R1):
+  #   1. STAGE: build the promoted registry in a staging copy
+  #      (pending/flagless entries stamped offsite: true there
+  #      only); the official registry file is untouched.
+  #   2. COMMIT OFFSITE: push the staging copy as the registry
+  #      snapshot. Any failure — including a SIGKILL mid-push,
+  #      which no compensation code could ever run after —
+  #      leaves the official file byte-identical, so local
+  #      state never claims a qualification that is not yet
+  #      durable offsite. (The previous order flipped the
+  #      official file first and compensated on failure; an
+  #      uncatchable kill in that window was the breach.)
+  #   3. PUBLISH LOCALLY: only after the push succeeds,
+  #      atomically install the staging copy as the official
+  #      registry (same-directory temp + rename).
+  # The staging directory lives at the deploy root
+  # (.registry-staging), outside every data-backup path set, and
+  # is removed on every exit path a shell can still run.
+  # Returns nonzero and records ok=false in
   # state/registry-sync.json on ANY failure — never absorbed.
   declare -F restic_cmd >/dev/null 2>&1 || {
     echo "[points] WARNING: restic_cmd undefined; registry NOT synced offsite" >&2
     _registry_sync_record false ""
     return 1
   }
-  local snap flipped=""
-  if ! snap="$(_points_registry_push)"; then
+  local stage_dir="$SUZUMAIL_HOME/.registry-staging"
+  rm -rf "$stage_dir"
+  mkdir -p "$stage_dir"
+  local flipped snap
+  flipped="$(_points_registry_stage "$stage_dir")"
+  if ! snap="$(_points_registry_push_dir "$stage_dir")"; then
+    rm -rf "$stage_dir"
     _registry_sync_record false ""
-    echo "[points] WARNING: offsite registry sync FAILED — pending registrations stay LOCAL_VERIFIED and do NOT count toward RPO until a successful sync" >&2
+    echo "[points] WARNING: offsite registry sync FAILED — official registry untouched; pending registrations stay LOCAL_VERIFIED and do NOT count toward RPO until a successful sync" >&2
     return 1
   fi
-  if [ -f "$VERIFIED_POINTS_FILE" ] && _points_registry_has_pending; then
-    flipped="$(_points_registry_flip true)"
-    if [ -n "$flipped" ]; then
-      local snap2
-      if snap2="$(_points_registry_push)"; then
-        snap="$snap2"
-      else
-        # Roll the flip back — ONLY the ids flipped above:
-        # offsite still shows these entries as LOCAL_VERIFIED,
-        # so local state must agree.
-        # shellcheck disable=SC2086
-        _points_registry_flip false $flipped >/dev/null
-        _registry_sync_record false ""
-        echo "[points] WARNING: offsite registry sync FAILED while persisting qualifications — entries rolled back to LOCAL_VERIFIED" >&2
-        return 1
-      fi
-    fi
+  if [ -n "$flipped" ]; then
+    _points_registry_install "$stage_dir/verified-points.json"
   fi
+  rm -rf "$stage_dir"
   _registry_sync_record true "$snap"
   # stderr: ops_instance_id calls this before printing the id
   # and its stdout must stay exactly the id (see fetch).
-  echo "[points] qualification registry synced offsite (registry snapshot $snap)" >&2
+  echo "[points] qualification registry committed offsite (registry snapshot $snap)" >&2
   return 0
 }
 
 points_registry_promote_pending() {
   # The explicit promotion step (also attempted automatically by
   # backup.sh check and restore.sh before they resolve points):
-  # when LOCAL_VERIFIED entries are waiting and the repository
-  # is reachable again, ONE successful registry sync promotes
-  # them to OFFSITE_QUALIFIED. No pending entries = no-op.
+  # when entries are waiting — LOCAL_VERIFIED, or legacy entries
+  # with no flag (migration) — and the repository is reachable
+  # again, ONE successful registry sync promotes them to
+  # OFFSITE_QUALIFIED. No pending entries = no-op.
   _points_registry_has_pending || return 0
   points_registry_sync
 }
@@ -294,13 +335,13 @@ for e in local_reg + fetched_reg:
     if isinstance(e, dict) and "id" in e:
         cur = by_id.setdefault(e["id"], dict(e))
         # Qualification is monotone under merge: an entry is
-        # OFFSITE_QUALIFIED if ANY copy records it qualified.
-        # A missing flag counts as qualified (legacy entries,
-        # grandfathered — see the header); an explicit false in
-        # one copy is overridden only by an explicit true (or a
-        # legacy copy) in another.
-        cur["offsite"] = bool(cur.get("offsite", True)) or \
-            bool(e.get("offsite", True))
+        # OFFSITE_QUALIFIED if ANY copy records it with an
+        # explicit true. A missing flag counts as NOT qualified
+        # (round 5: legacy entries must re-qualify through one
+        # successful registry sync, which stamps the flag
+        # explicitly — never inherit it by default).
+        cur["offsite"] = (cur.get("offsite") is True) or \
+            (e.get("offsite") is True)
 merged = sorted(by_id.values(), key=lambda e: e.get("verified_at", ""))
 tmp = points_file + ".tmp"
 json.dump(merged, open(tmp, "w"), indent=1)
@@ -385,9 +426,10 @@ PYEOF
 snapshot_is_verified() {
   # $1 = full or short snapshot id (prefix match, restic style).
   # "Verified" here means QUALIFIED: recorded AND offsite-
-  # qualified (explicit "offsite": true, or a legacy entry with
-  # no flag — grandfathered, see header). A LOCAL_VERIFIED entry
-  # does not satisfy this.
+  # qualified with an explicit "offsite": true. A LOCAL_VERIFIED
+  # entry does not satisfy this, and neither does a legacy entry
+  # with no flag — it must first be migrated by a successful
+  # registry sync (see the header).
   _points_registry_autofetch
   python3 - "$VERIFIED_POINTS_FILE" "$1" <<'PYEOF'
 import json, sys
@@ -397,7 +439,7 @@ except Exception:
     sys.exit(1)
 want = sys.argv[2]
 ok = any(isinstance(e, dict) and e.get("id", "").startswith(want)
-         and e.get("offsite", True)
+         and e.get("offsite") is True
          for e in reg)
 sys.exit(0 if ok else 1)
 PYEOF
@@ -423,7 +465,7 @@ try:
 except Exception:
     reg = []
 verified = {e["id"] for e in reg
-            if isinstance(e, dict) and "id" in e and e.get("offsite", True)}
+            if isinstance(e, dict) and "id" in e and e.get("offsite") is True}
 tag = os.environ["INSTANCE_TAG"]
 out = []
 for s in snaps:
