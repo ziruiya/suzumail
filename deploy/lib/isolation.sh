@@ -46,6 +46,20 @@
 #   * State is recorded in state/isolation.json so other tools (and
 #     the operator) can see that isolation is held, by whom, since
 #     when. The watchdog never touches this state.
+#   * Generation binding (GPT P2 review round 3, P2-05-R1-R1-R1):
+#     every activation embeds a random nonce IN THE RULESET ITSELF
+#     (an `szgen-<nonce>` comment on the drop rules). The state
+#     JSON is only a mirror. Continuity checks read the nonce back
+#     out of the LIVE rules (`nft list table`): a table that was
+#     deleted and re-created — even inside the same boot, even by
+#     isolation_on itself — carries a different generation and is
+#     NOT the isolation the run established. A legacy table with
+#     no marker carries no generation at all, which the gate
+#     treats as unprovable, never as continuous.
+#   * Observed isolation breaks are appended to
+#     state/isolation-breaks.jsonl (audit trail + the upgrade
+#     gate's "known break" input). Recording is one-way: nothing
+#     in this library ever removes a break record.
 #
 # Environment:
 #   OPS_PUBLIC_ADDRS   space-separated destination IPs to protect
@@ -94,20 +108,80 @@ PYEOF
 
 isolation_nonce() {
   # The nonce recorded in the current isolation state file ("" if
-  # none / unreadable).
+  # none / unreadable). This is the MIRROR value; the authoritative
+  # generation is the one embedded in the live rules —
+  # isolation_nonce_actual().
   python3 -c 'import json,sys
 try: print(json.load(open(sys.argv[1])).get("nonce",""))
 except Exception: print("")' "$ISOLATION_STATE" 2>/dev/null || echo ""
 }
 
+isolation_nonce_actual() {
+  # The generation nonce embedded in the LIVE nft ruleset (an
+  # `szgen-<nonce>` comment on the drop rules), or "" when the
+  # table is missing or carries no marker. This — not the state
+  # JSON — is what continuity is proven against: deleting and
+  # re-creating the table necessarily changes or loses it.
+  nft list table $NFT_TABLE_FAMILY $NFT_TABLE_NAME 2>/dev/null \
+    | grep -o 'szgen-[0-9a-f]*' | head -n 1 | sed 's/^szgen-//' || true
+}
+
+ISOLATION_BREAKS_FILE="$SUZUMAIL_HOME/state/isolation-breaks.jsonl"
+
+isolation_record_break() {
+  # $1 = reason, $2 = run_id (optional). Append-only audit record
+  # of an OBSERVED isolation discontinuity (table missing while
+  # state claimed isolation, generation mismatch, a failed
+  # verification probe). The upgrade auto-rollback gate treats a
+  # recorded break for its run as an absolute bar: once a break
+  # is known, continuity can never be re-argued from live facts.
+  mkdir -p "$(dirname "$ISOLATION_BREAKS_FILE")"
+  python3 - "$ISOLATION_BREAKS_FILE" "$1" "${2:-}" <<'PYEOF'
+import json, subprocess, sys, time
+path, reason, run_id = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    boot_id = open("/proc/sys/kernel/random/boot_id").read().strip()
+except OSError:
+    boot_id = "unknown"
+nonce = ""
+try:
+    out = subprocess.run(["nft", "list", "table", "inet", "suzumail_ops"],
+                         capture_output=True, text=True, timeout=10).stdout
+    import re
+    m = re.search(r"szgen-([0-9a-f]*)", out)
+    nonce = m.group(1) if m else ""
+except Exception:
+    pass
+rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+       "boot_id": boot_id, "nonce_actual": nonce,
+       "reason": reason, "run_id": run_id}
+with open(path, "a") as fh:
+    fh.write(json.dumps(rec) + "\n")
+print(f"[isolation] BREAK recorded: {reason}")
+PYEOF
+}
+
+isolation_break_recorded_for() {
+  # $1 = run_id. Returns 0 when the breaks log holds any record
+  # tagged with this run.
+  [ -n "${1:-}" ] && [ -f "$ISOLATION_BREAKS_FILE" ] \
+    && grep -q "\"run_id\": \"$1\"" "$ISOLATION_BREAKS_FILE"
+}
+
 isolation_continuity_ok() {
   # $1 = boot_id recorded when isolation was established for the
-  # operation now being checked. Returns 0 only when ALL hold:
-  # the nft table exists, the state file says isolated, and the
-  # state file's boot_id equals BOTH the recorded boot_id and the
-  # host's current boot_id. Any doubt -> nonzero (conservative).
-  local expected_boot="$1"
+  # operation now being checked, $2 = nonce recorded at the same
+  # moment. Returns 0 only when ALL hold: the nft table exists,
+  # the state file says isolated, the state file's boot_id equals
+  # BOTH the recorded boot_id and the host's current boot_id, and
+  # the generation embedded in the LIVE rules equals BOTH the
+  # recorded nonce and the state file's nonce. A missing/empty
+  # recorded nonce fails: under the generation-binding rules a
+  # continuity claim without a generation is unprovable. Any
+  # doubt -> nonzero (conservative).
+  local expected_boot="$1" expected_nonce="${2:-}"
   [ -n "$expected_boot" ] || return 1
+  [ -n "$expected_nonce" ] || return 1
   isolation_active || return 1
   local cur_boot state_boot
   cur_boot="$(isolation_boot_id)"
@@ -119,6 +193,8 @@ except Exception: print("")' "$ISOLATION_STATE" 2>/dev/null || echo "")"
   [ -n "$state_boot" ] || return 1
   [ "$state_boot" = "$cur_boot" ] || return 1
   [ "$state_boot" = "$expected_boot" ] || return 1
+  [ "$(isolation_nonce)" = "$expected_nonce" ] || return 1
+  [ "$(isolation_nonce_actual)" = "$expected_nonce" ] || return 1
   return 0
 }
 
@@ -131,9 +207,23 @@ isolation_on() {
   [ -n "${OPS_PUBLIC_ADDRS:-}" ] \
     || { echo "[isolation] OPS_PUBLIC_ADDRS not set — refusing to guess" >&2; return 2; }
   if isolation_active; then
-    echo "[isolation] table already present (held); treating as active" >&2
+    # A table is already there. Its generation is whatever the
+    # LIVE rules carry — sync the state mirror to the actual
+    # nonce ("" for a legacy table with no marker, which makes
+    # continuity unprovable downstream, by design). Never claim
+    # a fresh generation for a table this call did not create.
+    local actual
+    actual="$(isolation_nonce_actual)"
+    _iso_state_write true "${1:-manual}" "$actual"
+    echo "[isolation] table already present (held, generation ${actual:-none}); treating as active" >&2
     return 0
   fi
+  # Fresh activation: mint the generation nonce FIRST and embed
+  # it in the ruleset itself (comment on every drop rule), then
+  # read it back from the live rules before recording it — the
+  # state file only ever mirrors what the rules provably carry.
+  local nonce
+  nonce="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
   local ports_nft allow_rules="" addr_rules="" a c
   ports_nft="$(echo $OPS_MAIL_PORTS | tr ' ' ',')"
   for c in $OPS_ALLOW_CIDRS; do
@@ -152,9 +242,9 @@ isolation_on() {
   done
   for a in $OPS_PUBLIC_ADDRS; do
     case "$a" in
-      *:*) addr_rules="$addr_rules      ip6 daddr $a tcp dport { $ports_nft } drop
+      *:*) addr_rules="$addr_rules      ip6 daddr $a tcp dport { $ports_nft } drop comment \"szgen-$nonce\"
 " ;;
-      *)   addr_rules="$addr_rules      ip daddr $a tcp dport { $ports_nft } drop
+      *)   addr_rules="$addr_rules      ip daddr $a tcp dport { $ports_nft } drop comment \"szgen-$nonce\"
 " ;;
     esac
   done
@@ -167,10 +257,15 @@ $allow_rules$addr_rules  }
 EOF
   isolation_active \
     || { echo "[isolation] FAILED to install nft table" >&2; return 1; }
-  local nonce
-  nonce="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-  _iso_state_write true "${1:-manual}" "$nonce"
-  echo "[isolation] ON: mail ports {$ports_nft} to {${OPS_PUBLIC_ADDRS}} dropped except allowlist {$OPS_ALLOW_CIDRS}"
+  local actual
+  actual="$(isolation_nonce_actual)"
+  if [ "$actual" != "$nonce" ]; then
+    echo "[isolation] FAILED: generation marker not readable in live rules (got '${actual}')" >&2
+    nft delete table $NFT_TABLE_FAMILY $NFT_TABLE_NAME 2>/dev/null || true
+    return 1
+  fi
+  _iso_state_write true "${1:-manual}" "$actual"
+  echo "[isolation] ON: mail ports {$ports_nft} to {${OPS_PUBLIC_ADDRS}} dropped except allowlist {$OPS_ALLOW_CIDRS} (generation ${actual:0:8})"
 }
 
 isolation_off() {

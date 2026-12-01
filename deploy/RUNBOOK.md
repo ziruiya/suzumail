@@ -71,6 +71,23 @@ scan host. Cadence and derivation: `backup/README.md`
 blob-purge window — check every 30 min; retention: 48h all
 points, daily 30 days, monthly 3 months).
 
+The registry itself is independently persisted offsite. A data
+snapshot contains the registry as it was BEFORE that snapshot
+was verified — the registration happens after its check — so
+the registry and the instance id are ALSO pushed, at every
+registration and at the instance id's creation, as a dedicated
+registry snapshot stream (tags `suzumail` + `registry`) holding
+just `state/instance-id` and `state/verified-points.json`.
+Sync health is in `state/registry-sync.json` (`ok: false` means
+the newest registration exists only locally until the next
+successful sync — investigate the repository path, do not
+ignore it). A host with no local registry recovers both files
+from the newest registry snapshot automatically the first time
+anything resolves a point (`backup.sh check`, `restore.sh`),
+and `ops_instance_id` fetches BEFORE it would ever generate an
+id: a fresh id on a rebuilt host would filter out every prior
+point, so generating one is the last resort, never the default.
+
 Normal operation needs no hands. The exceptions:
 
 - **`backup.sh check` exits 2 / a violation is logged**: the
@@ -87,6 +104,23 @@ Normal operation needs no hands. The exceptions:
   Identify it from the refusal message; never delete the lock
   file by hand while its holder may be alive (the lock is
   fd-based and releases itself when the holder exits).
+- **Local `state/` lost (host disk failure, rebuilt host)**:
+  do NOT hand-create `state/instance-id` or an empty
+  verified-points registry, and do not let a first `backup.sh
+  run` be the thing that touches the repository — it would
+  resolve points against an empty registry and report NONE.
+  Procedure: install the deploy root, set `RESTIC_REPOSITORY`
+  and the password file, then run `backup.sh check` (or any
+  `restore.sh` invocation): the registry auto-fetches from the
+  newest registry snapshot, restoring the ORIGINAL instance id
+  and the full qualification registry. Verify afterwards that
+  `state/instance-id` equals the id in `restic snapshots --tag
+  registry` and that `backup.sh check` names the expected
+  newest qualified point. An id conflict (the offsite registry
+  belongs to a different instance) refuses the fetch — that is
+  a stop-and-think signal, not an error to force past with
+  `POINTS_REGISTRY_FORCE=1` unless this host is genuinely that
+  instance's successor.
 
 Restore drill / real restore:
 
@@ -144,7 +178,9 @@ point.
   rollback (failed tree moved to `.upgrade/<run>/failed-tree/`,
   snapshot restored into empty directories), old version verified
   locally, then isolation released and the external probe
-  re-checked. Exit 3.
+  re-checked. Exit 3. This happens ONLY through the unified
+  rollback gate (next bullet): if the gate refuses, the run
+  exits 5 as a manual incident instead and nothing is restored.
 - **Abnormal exit** (kill, host failure): the run is marked
   `aborted-isolation-held` and isolation stays ON — deliberately:
   nothing may be admitted until a human-chosen end state exists.
@@ -154,17 +190,29 @@ point.
   process does NOT reopen the scene. Finish with
   `upgrade.sh recover <run-id>` after checking
   `upgrade.sh status`.
-- **recover is a hard gate, not a formality.** It rolls back
-  automatically ONLY when isolation continuity is proven: the
-  nft table is present AND the `boot_id` recorded when
-  isolation was established equals the host's current boot_id.
-  If the table is missing or the boot_id differs — host
-  reboot, rules rebuilt, state unclear — recover REFUSES
-  (exit 5), marks the run `manual-incident-required`, and
-  touches nothing: while isolation was down the stack may have
-  accepted mail that a snapshot restore would destroy (M-19).
-  Manual path: re-establish isolation and prove it, reconcile
-  every message accepted since the snapshot, then attest with
+- **Every automatic rollback passes ONE hard gate.** The
+  in-run pre-commit failure path and `recover` alike call the
+  same eligibility gate (`auto_rollback_gate`); there is no
+  automatic path around it. The gate requires ALL of: the nft
+  table present; the `boot_id` recorded at isolation time equal
+  to the host's current boot_id; the nonce recorded at
+  isolation time equal to the generation embedded in the LIVE
+  nft rules themselves (each activation stamps an `szgen-…`
+  comment into the ruleset — the state JSON is only a mirror,
+  so a table deleted and re-created, even inside one boot,
+  fails); the run not committed; and NO isolation break
+  recorded for the run (any failed isolation verification is
+  persisted in the run state and in
+  `state/isolation-breaks.jsonl` at the moment it is observed —
+  a seen break cannot be un-seen by later healthy probes). In
+  particular, an isolation loss detected DURING the run's
+  verification phase no longer rolls back: it refuses. Any
+  gate failure REFUSES the rollback (exit 5), marks the run
+  `manual-incident-required`, and touches nothing: while
+  isolation was down the stack may have accepted mail that a
+  snapshot restore would destroy (M-19). Manual path:
+  re-establish isolation and prove it, reconcile every message
+  accepted since the snapshot, then attest with
   `RECOVER_MANUAL_CONFIRM=<run-id> upgrade.sh recover <run-id>
   --manual-reconciled` (the attestation is recorded in the run
   state). Recover on a committed run refuses as well (exit 4) —

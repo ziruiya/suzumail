@@ -56,6 +56,24 @@
 #     compose uses ${CANDIDATE_IMAGE} (host-mail form), else the
 #     compose file's image line (legacy form). Rollback restores
 #     BOTH baseline files from the run's pre-upgrade copies.
+#   * Round-3 hardening (GPT P2 review round 3, P2-05-R1-R1-R1):
+#     the round-2 recover gate checked boot_id but never consumed
+#     the nonce it had recorded, and the in-run pre-commit failure
+#     path (fail_precommit) rolled back with no continuity check
+#     at all — an isolation loss detected by the verification
+#     phase went straight to do_rollback. Now EVERY automatic
+#     rollback path passes ONE gate (auto_rollback_gate): the
+#     in-run fail_precommit path and recover alike. The gate
+#     requires the isolation table present, boot_id continuity,
+#     the run's recorded nonce equal to the generation embedded
+#     in the LIVE nft rules (lib/isolation.sh binds the nonce
+#     into the ruleset itself, not just the state JSON), the run
+#     not committed, and NO recorded isolation break for the run
+#     (a break observed by any probe is persisted in the run
+#     state and in state/isolation-breaks.jsonl at detection
+#     time). Any failure: phase manual-incident-required,
+#     exit 5, data directory untouched. The manual attestation
+#     path is unchanged and remains the only way past the gate.
 #
 # Frozen semantics kept from v1 (M-19): the commit point is the
 # moment production writes are re-admitted (= isolation release
@@ -117,6 +135,101 @@ json.dump(st, open(path, "w"), indent=1)
 PYEOF
 }
 
+record_run_break() {
+  # $1 = state file, $2 = reason. Persist an observed isolation
+  # break in the run state WITHOUT changing its phase (the caller
+  # decides the phase transition). Once recorded, the unified
+  # gate below refuses automatic rollback for this run forever:
+  # a break that was seen cannot be un-seen by later live facts.
+  python3 - "$1" "$2" <<'PYEOF'
+import json, sys, time
+path, reason = sys.argv[1], sys.argv[2]
+try: st = json.load(open(path))
+except Exception: st = {}
+st["isolation_break"] = {"at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                         "reason": reason}
+json.dump(st, open(path, "w"), indent=1)
+PYEOF
+}
+
+json_reason() {
+  # $1 = reason text -> {"reason": ...} safely JSON-encoded.
+  GR="$1" python3 -c 'import json, os; print(json.dumps({"reason": os.environ["GR"]}))'
+}
+
+GATE_REASON=""
+auto_rollback_gate() {
+  # $1 = RUN_DIR. THE unified eligibility gate for automatic
+  # rollback (P2-05-R1-R1-R1): every automatic do_rollback call
+  # — the in-run fail_precommit path and `recover` — passes
+  # through here first. Returns 0 only when ALL hold:
+  #   * the run has not reached the commit point;
+  #   * no isolation break is recorded for this run (run state
+  #     or the append-only breaks log);
+  #   * the nft isolation table is present NOW;
+  #   * the boot_id recorded at isolation time equals the host's
+  #     current boot_id;
+  #   * the nonce recorded at isolation time equals the
+  #     generation embedded in the LIVE nft rules (a deleted and
+  #     re-created table — same boot or not — fails here);
+  # On a live-fact failure (table/boot/generation) the gate also
+  # RECORDS the break before refusing, so the refusal is sticky.
+  # On refusal GATE_REASON says why; the caller marks the run
+  # manual-incident-required and touches nothing.
+  local run_dir="$1" state="$1/state.json"
+  local run_id phase rec_boot rec_nonce rec_break actual_nonce
+  run_id="$(basename "$run_dir")"
+  GATE_REASON=""
+  phase="$(python3 -c "import json;print(json.load(open('$state')).get('phase',''))" 2>/dev/null || echo "")"
+  rec_boot="$(python3 -c "import json;print(json.load(open('$state')).get('isolation_boot_id',''))" 2>/dev/null || echo "")"
+  rec_nonce="$(python3 -c "import json;print(json.load(open('$state')).get('isolation_nonce',''))" 2>/dev/null || echo "")"
+  rec_break="$(python3 -c "import json;print(json.load(open('$state')).get('isolation_break',{}).get('reason',''))" 2>/dev/null || echo "")"
+  if [ "$phase" = "committed" ]; then
+    GATE_REASON="run already committed: automatic rollback is forbidden past the commit point"
+    return 1
+  fi
+  if [ -n "$rec_break" ]; then
+    GATE_REASON="an isolation break is already recorded for this run: $rec_break"
+    return 1
+  fi
+  if isolation_break_recorded_for "$run_id"; then
+    GATE_REASON="an isolation break is recorded in state/isolation-breaks.jsonl for this run"
+    return 1
+  fi
+  if ! isolation_active; then
+    GATE_REASON="isolation table is MISSING (host reboot or manual removal): writes may have been admitted since"
+    record_run_break "$state" "$GATE_REASON"
+    isolation_record_break "$GATE_REASON" "$run_id" || true
+    return 1
+  fi
+  if [ -z "$rec_boot" ]; then
+    GATE_REASON="run state records no isolation boot_id: continuity is unprovable"
+    record_run_break "$state" "$GATE_REASON"
+    isolation_record_break "$GATE_REASON" "$run_id" || true
+    return 1
+  fi
+  if [ "$rec_boot" != "$(isolation_boot_id)" ]; then
+    GATE_REASON="boot_id changed since isolation was established (recorded $rec_boot, current $(isolation_boot_id)): the host rebooted and continuity is unprovable"
+    record_run_break "$state" "$GATE_REASON"
+    isolation_record_break "$GATE_REASON" "$run_id" || true
+    return 1
+  fi
+  if [ -z "$rec_nonce" ]; then
+    GATE_REASON="run state records no isolation nonce: the isolation generation is unprovable"
+    record_run_break "$state" "$GATE_REASON"
+    isolation_record_break "$GATE_REASON" "$run_id" || true
+    return 1
+  fi
+  actual_nonce="$(isolation_nonce_actual)"
+  if [ "$actual_nonce" != "$rec_nonce" ]; then
+    GATE_REASON="isolation generation changed (run recorded nonce ${rec_nonce:0:8}..., live rules carry ${actual_nonce:0:8}...): the table was removed and re-created, so isolation was NOT continuous"
+    record_run_break "$state" "$GATE_REASON"
+    isolation_record_break "$GATE_REASON" "$run_id" || true
+    return 1
+  fi
+  return 0
+}
+
 ext_probe() {
   # External vantage probe: must CONNECT when not isolated.
   if [ -n "${EXT_PROBE_CMD:-}" ]; then eval "$EXT_PROBE_CMD";
@@ -139,8 +252,10 @@ local_probe() {
 
 do_rollback() {
   # $1 = RUN_DIR. Whole-directory restore of the run's snapshot.
-  # Caller guarantees: isolation HELD (and, for recover, continuity
-  # proven or manually attested — see cmd_recover).
+  # AUTOMATIC callers must pass auto_rollback_gate first (the
+  # in-run fail_precommit path and recover both do). The only
+  # direct caller is recover's MANUAL attestation path — a human
+  # decision recorded in the run state, never an automatic one.
   local run_dir="$1" state="$1/state.json"
   local snap_id
   snap_id="$(python3 -c "import json;print(json.load(open('$state'))['snapshot_id'])" 2>/dev/null || true)"
@@ -256,10 +371,10 @@ cmd_run() {
   # other ops tool until the run reaches a terminal phase.
   ops_upgrade_marker_set "$run_id" upgrade
 
-  local committed=0 rolled_back=0
+  local committed=0 rolled_back=0 manual_incident=0
   on_exit() {
     local rc=$?
-    if [ $rc -ne 0 ] && [ "$committed" != "1" ] && [ "$rolled_back" != "1" ]; then
+    if [ $rc -ne 0 ] && [ "$committed" != "1" ] && [ "$rolled_back" != "1" ] && [ "$manual_incident" != "1" ]; then
       # Abnormal exit: do NOT release isolation, do NOT claim any
       # end state. Leave everything held for `recover`. The
       # upgrade-in-progress marker also stays: the scene is
@@ -274,6 +389,26 @@ cmd_run() {
   trap on_exit EXIT
   fail_precommit() {
     echo "[upgrade] pre-commit failure: $*" >&2
+    # Unified gate (P2-05-R1-R1-R1): an in-run failure may roll
+    # back automatically ONLY with proven isolation continuity.
+    # The verification phase's "isolation lost" failure lands
+    # here too — it must NOT roll back: while isolation was down
+    # the trial stack may have accepted production writes that
+    # the snapshot restore would destroy.
+    if ! auto_rollback_gate "$run_dir"; then
+      manual_incident=1
+      set_phase "$state" manual-incident-required "$(json_reason "$GATE_REASON")"
+      cat >&2 <<EOF
+[upgrade] REFUSED: automatic rollback is NOT safe for run $run_id.
+Reason: $GATE_REASON
+The run is now a manual incident (phase=manual-incident-required):
+isolation is left exactly as found, the upgrade marker stays set,
+and the data directory is untouched. Follow RUNBOOK.md section 3:
+re-establish isolation, reconcile incrementally, then attest with
+  RECOVER_MANUAL_CONFIRM=$run_id upgrade.sh recover $run_id --manual-reconciled
+EOF
+      exit 5
+    fi
     if do_rollback "$run_dir"; then
       rolled_back=1
       ops_upgrade_marker_clear "$run_id" || true
@@ -324,7 +459,9 @@ cmd_run() {
   iso_nonce="$(isolation_nonce)"
   set_phase "$state" isolated "{\"isolation_boot_id\": \"$iso_boot\", \"isolation_nonce\": \"$iso_nonce\"}"
   isolation_verify "ext_probe" "local_probe" \
-    || { echo "[upgrade] isolation could not be proven; aborting before any change" >&2; exit 1; }
+    || { record_run_break "$state" "isolation could not be proven at establishment (verify failed)"
+         isolation_record_break "establishment verify failed" "$run_id" || true
+         echo "[upgrade] isolation could not be proven; aborting before any change" >&2; exit 1; }
   echo "[upgrade] isolation established and verified (external blocked, local OK)"
 
   # --- 3. stop + consistent snapshot (restic, tagged for this run) -----
@@ -374,7 +511,9 @@ EOF
   # Isolation is STILL held and re-verified first: production writes
   # must be provably blocked throughout verification.
   isolation_verify "ext_probe" "local_probe" \
-    || fail_precommit "isolation lost during verification phase"
+    || { record_run_break "$state" "isolation lost during verification phase (verify failed)"
+         isolation_record_break "verification-phase isolation_verify failed" "$run_id" || true
+         fail_precommit "isolation lost during verification phase"; }
   local verify_cmd="${VERIFY_CMD:-python3 $SCRIPT_DIR/verify_isolated.py}"
   echo "[upgrade] isolated verification: $verify_cmd"
   if $verify_cmd > "$run_dir/verify.json" 2>&1 && ! maybe_fail verify; then
@@ -459,29 +598,14 @@ EOF
   esac
   ops_lock_acquire upgrade "$run_id"
 
-  # --- isolation continuity gate (P2-05-R1-R1) ----------------------
-  # Automatic rollback is allowed ONLY when isolation continuity is
-  # PROVEN: the nft table is present now AND the boot_id recorded
-  # when isolation was established equals the host's current
-  # boot_id (so the table cannot have vanished in a reboot and the
-  # state cannot have been rewritten since). Anything else —
-  # table missing, boot mismatch, no recorded boot_id, ambiguous
-  # commit state — refuses and hands the scene to a human.
-  local rec_boot cur_boot continuity_ok=1 reason=""
-  rec_boot="$(python3 -c "import json;print(json.load(open('$state')).get('isolation_boot_id',''))" 2>/dev/null || echo "")"
-  cur_boot="$(isolation_boot_id)"
-  if ! isolation_active; then
-    continuity_ok=0
-    reason="isolation table is MISSING (host reboot or manual removal): writes may have been admitted since"
-  elif [ -z "$rec_boot" ]; then
-    continuity_ok=0
-    reason="run state records no isolation boot_id: continuity is unprovable"
-  elif [ "$rec_boot" != "$cur_boot" ]; then
-    continuity_ok=0
-    reason="boot_id changed since isolation was established (recorded $rec_boot, current $cur_boot): the host rebooted and continuity is unprovable"
-  fi
-
-  if [ "$continuity_ok" != "1" ]; then
+  # --- unified auto-rollback gate (P2-05-R1-R1-R1) ------------------
+  # The SAME gate the in-run fail_precommit path passes: table
+  # present, boot_id continuity, the run's recorded nonce equal
+  # to the generation embedded in the LIVE rules, not committed,
+  # and no recorded isolation break. (Round 2 checked boot_id
+  # only and never consumed the nonce, so a table deleted and
+  # re-created inside one boot still looked "continuous".)
+  if ! auto_rollback_gate "$run_dir"; then
     if [ "$manual" = "--manual-reconciled" ] \
        && [ "${RECOVER_MANUAL_CONFIRM:-}" = "$run_id" ] \
        && isolation_active; then
@@ -492,13 +616,20 @@ EOF
       # (refused above).
       echo "[upgrade] MANUAL reconciliation attested for run $run_id (RECOVER_MANUAL_CONFIRM matched; isolation currently held)"
       set_phase "$state" manual-reconciliation-attested \
-        "{\"reason\": \"$reason\", \"attested_at\": \"$(date +%Y-%m-%dT%H:%M:%S%z)\"}"
+        "$(json_reason "$GATE_REASON")"
+      python3 - "$state" <<'PYEOF'
+import json, sys, time
+path = sys.argv[1]
+st = json.load(open(path))
+st["attested_at"] = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+json.dump(st, open(path, "w"), indent=1)
+PYEOF
     else
       set_phase "$state" manual-incident-required \
-        "{\"reason\": \"$reason\"}"
+        "$(json_reason "$GATE_REASON")"
       cat >&2 <<EOF
 REFUSED: automatic rollback for run $run_id is NOT safe.
-Reason: $reason
+Reason: $GATE_REASON
 
 While isolation was (or may have been) down, the stack may have
 accepted new mail. Restoring the pre-upgrade snapshot now could
