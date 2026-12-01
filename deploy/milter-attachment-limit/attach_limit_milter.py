@@ -7,12 +7,19 @@ milter-covered entry points: SMTP inbound, SMTP submission and JMAP
 submission. A message whose attachments' *decoded* bytes total more than
 LIMIT bytes is rejected at end-of-DATA with 554 5.7.1.
 
-Counting rule (identical to the P0 batch-8 feasibility prototype):
-  a MIME leaf part counts when Content-Disposition is "attachment", or it
-  carries a filename and its maintype is not "text". Counted size is the
-  transfer-decoded byte count (base64 / quoted-printable decoded; other
-  encodings raw). message/rfc822 parts are traversed, not counted
-  themselves (same semantics as the stdlib walk used by the prototype).
+Counting rule (aligned with the attachment list produced by Stalwart
+JMAP and displayed by Bulwark; P1 batch-3 reconciliation):
+  a MIME leaf part counts when Content-Disposition is "attachment", or
+  it carries a filename/name, whatever its maintype -- a text/plain
+  part with a filename is shown as an attachment by the client and
+  therefore counts. Counted size is the transfer-decoded byte count
+  (base64 / quoted-printable decoded; other encodings raw).
+  A message/rfc822 part that is itself an attachment (disposition
+  "attachment" or a filename present) counts ONCE, as one attachment,
+  at its complete transfer-decoded size: the nested message's own
+  attachments are part of those bytes and are NOT added a second time.
+  A message/rfc822 part that is not itself an attachment is traversed,
+  and its inner attachments count individually.
 
 Streaming design: the message body is never buffered. A frame-stack MIME
 parser consumes the milter body chunks incrementally:
@@ -26,13 +33,16 @@ Per-connection parser state is therefore bounded by roughly
 carries, independent of message size. See selftest.py for the
 differential test against the stdlib-based prototype counting.
 
-Failure semantics: attachment-total is a quota/policy check, not a
-security check (the ClamAV milter in the same chain is the security
-check and keeps its own fail-closed behaviour). This milter is
-FAIL-OPEN: any internal error degrades counting, logs an ALERT line and
-accepts the message. Deploy it with tempFailOnError=false so a dead
-milter process also fails open; mail-flow availability wins, and the
-periodic storage scanner (P2) is the asynchronous backstop.
+Failure semantics: FAIL-CLOSED (frozen contract for the three
+milter-covered entry points). A confirmed over-limit total is rejected
+with 554. Anything that prevents a complete, reliable measurement --
+milter unreachable (deploy with tempFailOnError=true), an internal
+error, or an incomplete parse (part-count / nesting-depth / header-size
+caps exceeded, a multipart without a boundary, an unparseable header
+block) -- is answered with a 451 temporary failure (the JMAP path
+surfaces the corresponding temporary error). An incomplete measurement
+is never treated as a compliant result. The ClamAV milter in the same
+chain keeps its own fail-closed behaviour, unchanged.
 
 Stdlib only. Configuration via environment:
   ATTACH_LIMIT_BYTES  default 26214400 (25 MiB)
@@ -57,8 +67,8 @@ PORT = int(os.environ.get("ATTACH_LIMIT_PORT", "7360"))
 LOG_PATH = os.environ.get("ATTACH_LIMIT_LOG", "")
 
 MAX_HEADER_BYTES = 65536          # per-part header block cap
-MAX_PARTS = 10000                 # degrade (fail-open) beyond this
-MAX_DEPTH = 25                    # MIME nesting depth cap
+MAX_PARTS = 10000                 # measurement incomplete beyond this
+MAX_DEPTH = 25                    # MIME nesting depth cap (same)
 
 _log_lock = threading.Lock()
 _log_file = open(LOG_PATH, "a", buffering=1) if LOG_PATH else None
@@ -210,13 +220,13 @@ DISCARD = DiscardSink()
 
 def make_sink(headers):
     """Decide, from a leaf part's headers, whether/how its decoded bytes
-    count toward the attachment total. Mirrors the batch-8 prototype:
-    count when disposition == attachment, or filename present and the
-    maintype is not text."""
+    count toward the attachment total. Client-aligned rule (batch-3):
+    count when disposition == attachment, or a filename/name is present
+    on any maintype -- including text/plain, which JMAP/Bulwark list as
+    an attachment when it carries a filename."""
     disp = headers.get_content_disposition()
     fname = headers.get_filename()
-    if disp != "attachment" and not (fname is not None
-                                     and headers.get_content_maintype() != "text"):
+    if disp != "attachment" and fname is None:
         return DISCARD
     cte = (headers.get("Content-Transfer-Encoding") or "").strip().lower()
     if cte == "base64":
@@ -290,6 +300,8 @@ class HeadersFrame(Frame):
             self.buf = bytearray(data)
             p.buf.clear()
             return had > 0
+        if end > MAX_HEADER_BYTES:
+            raise Degraded("header block exceeds cap")
         block = data[:end]
         consumed = end + term_len - len(self.buf)
         del p.buf[:consumed]
@@ -306,7 +318,12 @@ class HeadersFrame(Frame):
             try:
                 headers = parse_header_block(bytes(self.buf))
             except Exception:
-                headers = parse_header_block(b"Content-Type: text/plain\r\n")
+                # An unparseable header block means the measurement
+                # cannot be completed reliably: fail closed, never
+                # substitute invented headers and carry on counting.
+                p.degraded = True
+                self.buf.clear()
+                return
             self.buf.clear()
             self.on_done(p, headers)
 
@@ -472,12 +489,23 @@ def dispatch_body(p, headers, enclosing_boundary, on_end):
             p.push(mp)
             mp.begin(p)
             return
-        # multipart without a boundary parameter: opaque leaf
-        p.push(LeafFrame(enclosing_boundary, DISCARD, on_end))
-        return
+        # Multipart without a boundary parameter: its parts cannot be
+        # parsed at all, so no reliable measurement exists -> degraded
+        # (fail-closed at decision time), never an opaque pass-through.
+        raise Degraded("multipart without boundary parameter")
     if ctype == "message/rfc822":
-        # Traversed, not counted (prototype/stdlib walk semantics):
-        # the body is a nested message; dispatch on its headers.
+        if (headers.get_content_disposition() == "attachment"
+                or headers.get_filename() is not None):
+            # The nested message is itself one attachment (this is how
+            # JMAP/Bulwark present it: one entry, size = the complete
+            # nested message). Count its full transfer-decoded payload
+            # once; do not traverse it, so its inner attachments --
+            # already inside those bytes -- are not counted twice.
+            p.push(LeafFrame(enclosing_boundary, make_sink(headers),
+                             on_end))
+            return
+        # Not itself an attachment: traverse the nested message and
+        # count its inner attachments individually.
         def inner_done(pp, inner_headers):
             dispatch_body(pp, inner_headers, enclosing_boundary, on_end)
         p.push(HeadersFrame(inner_done))
@@ -624,22 +652,29 @@ class MilterConn:
         except Exception as e:
             degraded = True
             self.error = f"finish: {type(e).__name__}: {e}"
-        over = (not degraded) and total > LIMIT
+        incomplete = degraded or bool(self.error)
+        over = (not incomplete) and total > LIMIT
         parse_ms = round((time.perf_counter() - t0) * 1000, 1)
         data_phase = round(time.perf_counter() - self.t_first_body, 3) \
             if self.t_first_body else None
         rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
                "total_attachment_bytes": total, "threshold": LIMIT,
-               "decision": "REJECT" if over else "ACCEPT",
+               "decision": "REJECT" if over else
+                           "TEMPFAIL" if incomplete else "ACCEPT",
                "degraded": degraded, "parse_ms": parse_ms,
                "data_phase_s": data_phase}
         if self.error:
             rec["error"] = self.error
-        if degraded or self.error:
+        if incomplete:
             rec["level"] = "ALERT"
-            rec["note"] = "fail-open: counting degraded, message accepted"
+            rec["note"] = ("fail-closed: measurement incomplete, "
+                           "message temporarily rejected")
         logj(rec)
-        if over:
+        if incomplete:
+            send_packet(self.c, b"y",
+                        b"451 4.3.2 Attachment limit check temporarily "
+                        b"unavailable\x00")
+        elif over:
             send_packet(self.c, b"y",
                         b"554 5.7.1 Attachment total exceeds 25MiB limit\x00")
         else:

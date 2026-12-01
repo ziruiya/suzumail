@@ -11,8 +11,17 @@ maxMessageSize），合计口径原生没有，由本 milter 补齐。
   JMAP 发信（IMAP APPEND / JMAP 草稿 / Email-import 不经 milter，
   按已定案由周期扫描异步等价落实，不在本组件范围）。
 - 计数对象：MIME 叶子部件中 Content-Disposition 为 attachment 者，
-  或带文件名且 maintype 非 text 者（与第八批原型口径一致；
-  message/rfc822 部件穿透计数其内部附件、自身不计）。
+  或带文件名/名称者（**含 text/plain**——带文件名的文本部件在
+  JMAP/Bulwark 中同样被列为附件，P1 第三批实测对账：text/plain、
+  disposition=inline、filename=note.txt 的部件出现在 attachments
+  列表中，size 为其完整字节数）。
+- `.eml` 口径：message/rfc822 部件**自身即为附件时**（disposition
+  为 attachment 或带文件名），按**一个附件、其完整传输解码字节**
+  计入一次——实测对账：Bulwark/JMAP 将其显示为单个附件
+  `forward.eml`，size＝嵌套邮件完整字节（实测 2,021B），其内部
+  附件（1,234B）不另行列出；故内部附件已包含在该完整字节内，
+  **不重复加总**。message/rfc822 自身不为附件时（无 disposition、
+  无文件名），穿透解析、其内部附件逐个计入。
 - 计数大小：传输解码后字节数（base64 / quoted-printable 解码，
   其余编码按原始字节）。
 - 合计 **> 26,214,400（25MiB）** 时在 DATA 结束点（BODYEOB）回
@@ -43,16 +52,25 @@ maxMessageSize），合计口径原生没有，由本 milter 补齐。
 - 同封信同时命中两者时（如大附件内含病毒样本），以链路中先完成
   判定的一方响应为准，另一方的判定仍会在各自日志中留痕。
 
-## 故障处置：fail-open（本 milter）
+## 故障处置：fail-closed（冻结契约，P1 第三批修正）
 
-附件合计是配额类检查、非安全检查，故本 milter 选择 **fail-open
-＋告警**：进程内部异常时降级计数、打 ALERT 日志并放行；部署时其
-x:MtaMilter 对象须设 `tempFailOnError=false`，使进程不可达时
-Stalwart 直接跳过本检查（ClamAV 对象保持 tempFailOnError=true
-不变）。理由：配额计数器故障不应中断全部邮件流（优先级：邮件不
-丢失/可用性 > 配额严格性）；fail-open 窗口由 ALERT 日志与巡检兜
-底，存储侧另有周期扫描异步把关。进程存活监控：容器 HEALTHCHECK
-（TCP 探活）＋日志 ALERT 巡检。
+MTA 族三入口的附件合计是**硬性实时把关**，故障语义与 ClamAV
+同为 fail-closed：
+
+- 已确认超限 → `554 5.7.1` 永久拒收。
+- milter 服务不可达 → 部署时其 x:MtaMilter 对象须设
+  `tempFailOnError=true`，由 Stalwart 回 4xx 临拒。
+- milter 内部异常、或**计量不完整**（部件数超上限 10,000、嵌套
+  深度超上限 25、单部件头部超 64KiB、无 boundary 参数的
+  multipart、头部块无法解析）→ milter 回
+  `451 4.3.2` 临拒（JMAP 路径为对应的临时错误），并打 ALERT
+  日志。**不完整计量绝不按合规放行。**
+- 4xx 临拒不丢信：邮件未被接受，发信方 MTA/客户端按其退避策略
+  重试，检查恢复后可正常投递——这正是冻结契约要求的「可靠投递
+  与强制限制兼顾」的既有机制。
+- 存储入口（IMAP APPEND / JMAP 草稿 / Email-import）不经 milter，
+  按已定案由周期扫描异步等价落实，不在本组件故障语义内。
+- 进程存活监控：容器 HEALTHCHECK（TCP 探活）＋日志 ALERT 巡检。
 
 ## 部署步骤
 
@@ -62,7 +80,7 @@ Stalwart 直接跳过本检查（ClamAV 对象保持 tempFailOnError=true
 2. 在 Stalwart 管理面新建 x:MtaMilter 对象：
    - host：`attachlimit`（compose 服务名），port：`7360`
    - stages：`{"data": true}`
-   - tempFailOnError：`false`（见上，fail-open 定案）
+   - tempFailOnError：`true`（见上，fail-closed 冻结契约）
    - dataTimeout：`120000`（ms；P1 第一批定版建议值——clamd 冷扫
      最坏实测 37.5s，60s 裕量不足，本组件处理大信的附加延迟为秒级
      以内，120s 留足合理裕量）
@@ -70,7 +88,9 @@ Stalwart 直接跳过本检查（ClamAV 对象保持 tempFailOnError=true
 3. 重启 Stalwart 使 milter 对象生效（MTA 侧配置变更须重启，P0
    第三批实测结论），重启后读回对象确认。
 4. 验收：三入口各发一封附件合计超限信应 554 拒收、各一封合规信
-   应 250；查本容器日志每封一行 JSON、合计与判定正确。
+   应 250；停掉本 milter 后再发信应得 4xx 临拒（不得放行）；
+   解析不完整样本（超多部件/超深嵌套/无 boundary 的 multipart）
+   应得 451；查本容器日志每封一行 JSON、合计与判定正确。
 
 回滚：删除该 x:MtaMilter 对象并重启 Stalwart，附件合计把关即摘
 除（其余限额与 AV 链路不受影响）。
