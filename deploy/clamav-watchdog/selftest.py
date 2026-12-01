@@ -162,6 +162,33 @@ def main():
     check("gate hold cleared: normal auto-restart resumes",
           fake.milter and st["gate_hold"] is None)
 
+    # Unreadable gate hold (P2-06-R1-R1): the file exists but does
+    # not parse. That is NOT 'no hold': the watchdog must keep its
+    # hands off the milter and publish gate_hold_unreadable —
+    # unreadable coordination state must never be read as 'AV
+    # normal / no hold'.
+    fake.milter = False           # gate may have stopped it
+    fake.epoch = time.time()      # fresh sigs: would normally restart
+    with open(hold_path, "w") as f:
+        f.write("{held: true, this is not json")
+    starts_before = fake.starts
+    kills_before = fake.kills
+    st = wd.cycle()
+    check("unreadable hold: milter NOT auto-restarted",
+          not fake.milter and fake.starts == starts_before)
+    check("unreadable hold: no kill either",
+          fake.kills == kills_before)
+    check("unreadable hold: condition published distinctly",
+          st["condition"] == "gate_hold_unreadable"
+          and st["gate_hold"]["unreadable"] is True)
+    check("unreadable hold: alert logged",
+          "gate_hold_unreadable" in log.alerts)
+    os.unlink(hold_path)
+    fake.epoch = time.time()
+    st = wd.cycle()
+    check("unreadable hold removed: normal behavior resumes",
+          fake.milter and st["gate_hold"] is None)
+
     # Dead-man's switch: fresh heartbeat -> alive, nothing happens.
     kills_before = fake.kills
     alive = cw.deadman_check(cfg, fake, logger=log)

@@ -8,7 +8,8 @@ exactly three consumers:
 |---|---|---|---|
 | Realtime AV scanning | Stalwart (mail host) -> clamav-milter (scan host) | milter | 7357 |
 | Storage-entry scanning | storage-scanner (mail host) -> clamd (scan host) | INSTREAM | 3310 |
-| Gate control | backup/restore (mail host) -> gate-ctl (scan host) | SSH | 22 (link address only) |
+| Gate control | backup/upgrade (mail host) -> gate-ctl (scan host) | SSH | 22 (link address only) |
+| AV state replica | av-state-sync (mail host) <- watchdog state (scan host) | SCP pull | 22 (link address only) |
 | Backup transport | backup.sh (mail host) -> restic repository (scan host) | SFTP | 22 (link address only) |
 
 ## Form and authentication
@@ -26,7 +27,21 @@ exactly three consumers:
   key pairs, separate from operator keys: the mail host's backup
   identity can write only the restic repository path (sftp-only
   account), and the gate identity can run only gate-ctl.sh
-  (forced command).
+  (forced command). gate-ctl.sh re-dispatches on
+  `SSH_ORIGINAL_COMMAND` — under a forced command sshd passes
+  no argv, so the subcommand arrives there; both invocation
+  forms (direct and forced) behave identically.
+- Two state flows ride the link in opposite directions, each
+  with a single authoritative source on the scan host:
+  the **gate hold** is pushed by the mail host (gate.sh ssh
+  transport → gate-ctl `hold-set`/`hold-clear`) and takes
+  effect in the scan host's watchdog; **av-state** is pulled
+  by the mail host (`av-state-sync.sh`, read-only identity,
+  60s timer) into a local replica the storage scanner reads.
+  The scan-side accounts need real permissions to match: the
+  gate user must be able to write the AV state directory and
+  reach the Docker socket (it stops/starts the milter), and
+  the avsync user needs read access to `av-state.json`.
 
 ## Failure behavior (fail-closed, by construction)
 

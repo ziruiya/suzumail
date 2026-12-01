@@ -1,0 +1,15 @@
+[Unit]
+Description=SuzuMail AV state replica sync (pull av-state.json from the scan host)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Deploy root of the MAIL host; adjust at install time.
+WorkingDirectory=/srv/suzumail
+ExecStart=/srv/suzumail/host-mail/av-state-sync.sh
+Environment=SUZUMAIL_HOME=/srv/suzumail
+# Dedicated read-only identity on the scan host (can only read
+# the av-state file; see host-scan/README.md).
+Environment=AVSYNC_TARGET=suzumail-avsync@10.8.0.1
+Environment=AVSYNC_IDENTITY=/srv/suzumail/.ssh/avsync_key

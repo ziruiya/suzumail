@@ -34,6 +34,28 @@
 #     performs the rollback when an operator picks it up. Isolation
 #     is only ever released after a verified state:
 #     committed-and-probed, or rolled-back-and-probed.
+#   * Round-2 hardening (GPT P2 review round 2, P2-05-R1-R1):
+#     recover no longer "warns and proceeds" when the isolation
+#     table is missing. Rollback requires PROVEN isolation
+#     continuity (nft table present AND the boot_id recorded at
+#     isolation time equals the host's current boot_id — a reboot
+#     destroys the non-persistent table, so continuity after a
+#     reboot is unprovable by construction). When continuity is
+#     lost or the commit state is ambiguous, recover REFUSES
+#     (exit 5), marks the run `manual-incident-required`, and the
+#     only way forward is the manual incident procedure (fresh
+#     isolation + incremental reconciliation + an explicit
+#     operator attestation, RUNBOOK.md section 3). recover also
+#     refuses committed runs — it is not a bypass around the
+#     post-commit rollback ban. A persistent marker
+#     (state/upgrade-in-progress.json, lib/ops.sh) blocks backup /
+#     restore / new upgrades from entering an unresolved scene
+#     even after the ops lock has been released by process death.
+#   * Commit persists the image into the source the production
+#     compose actually reads: the .env CANDIDATE_IMAGE when the
+#     compose uses ${CANDIDATE_IMAGE} (host-mail form), else the
+#     compose file's image line (legacy form). Rollback restores
+#     BOTH baseline files from the run's pre-upgrade copies.
 #
 # Frozen semantics kept from v1 (M-19): the commit point is the
 # moment production writes are re-admitted (= isolation release
@@ -44,8 +66,12 @@
 # Usage:
 #   TARGET_IMAGE=<repo>@sha256:<digest> ./upgrade.sh run
 #   ./upgrade.sh rollback RUN_ID     (refused after the commit point)
-#   ./upgrade.sh recover  RUN_ID     (finish a rollback for an
-#                                     aborted-isolation-held run)
+#   ./upgrade.sh recover  RUN_ID [--manual-reconciled]
+#                                    (finish a rollback for an
+#                                     aborted-isolation-held run;
+#                                     refuses when isolation
+#                                     continuity is unprovable —
+#                                     see cmd_recover)
 #   ./upgrade.sh status   [RUN_ID]
 # Environment: SUZUMAIL_HOME, SERVICES, OPS_PUBLIC_ADDRS (required —
 #   the mail host's public address(es) the isolation protects),
@@ -113,7 +139,8 @@ local_probe() {
 
 do_rollback() {
   # $1 = RUN_DIR. Whole-directory restore of the run's snapshot.
-  # Caller guarantees: isolation HELD.
+  # Caller guarantees: isolation HELD (and, for recover, continuity
+  # proven or manually attested — see cmd_recover).
   local run_dir="$1" state="$1/state.json"
   local snap_id
   snap_id="$(python3 -c "import json;print(json.load(open('$state'))['snapshot_id'])" 2>/dev/null || true)"
@@ -157,14 +184,63 @@ do_rollback() {
   cp -a "$src_root/stalwart/data" "$SUZUMAIL_HOME/stalwart/data"
   cp -a "$src_root/stalwart/etc" "$SUZUMAIL_HOME/stalwart/etc"
   rm -rf "$tmp"
-  # The baseline compose was never edited pre-commit, so a plain
-  # compose up brings back exactly the old image.
+  # The baseline image pin is only edited at commit time, but a
+  # failure AFTER the persist step (e.g. the baseline proof) lands
+  # here with the pin already pointing at the new image. Restore
+  # BOTH baseline files from the run's pre-upgrade copies so a
+  # plain compose up brings back exactly the old image.
+  [ -f "$run_dir/docker-compose.yml.pre-upgrade" ] \
+    && cp -a "$run_dir/docker-compose.yml.pre-upgrade" docker-compose.yml
+  [ -f "$run_dir/.env.pre-upgrade" ] \
+    && cp -a "$run_dir/.env.pre-upgrade" .env
   rm -f "$run_dir/override.yml"
   docker compose up -d $SERVICES
   sleep 10
   local_probe || { echo "[upgrade] rollback: old version does not answer locally" >&2; return 1; }
   set_phase "$state" rolled-back
   echo "[upgrade] rolled back to snapshot $snap_id (failed tree kept at $aside)"
+}
+
+persist_image() {
+  # $1 = target image reference. Persist it into the source the
+  # production compose actually reads (GPT P2 review round 2,
+  # P2-06-R1-R1 item D): when docker-compose.yml injects the image
+  # via ${CANDIDATE_IMAGE} (the host-mail production form), the pin
+  # lives in .env — editing a compose image line would change
+  # nothing the next plain `docker compose up` reads. Only the
+  # legacy literal-image form is edited in the compose file.
+  local img="$1"
+  if grep -q 'image:[[:space:]]*\${CANDIDATE_IMAGE' docker-compose.yml; then
+    [ -f .env ] || : > .env
+    python3 - "$img" <<'PYEOF'
+import sys
+img = sys.argv[1]
+lines = open(".env").read().splitlines()
+out, done = [], False
+for ln in lines:
+    if ln.startswith("CANDIDATE_IMAGE="):
+        out.append("CANDIDATE_IMAGE=" + img); done = True
+    else:
+        out.append(ln)
+if not done:
+    out.append("CANDIDATE_IMAGE=" + img)
+open(".env", "w").write("\n".join(out) + "\n")
+print(f"[upgrade] baseline .env now pins CANDIDATE_IMAGE={img}")
+PYEOF
+  else
+    python3 - "$img" <<'PYEOF'
+import re, sys
+img = sys.argv[1]
+src = open("docker-compose.yml").read()
+new, n = re.subn(r"(?m)^(\s*image:\s*)\S*stalwart\S*$",
+                 r"\g<1>" + img, src, count=1)
+if n != 1:
+    print("[upgrade] could not locate the stalwart image line in docker-compose.yml", file=sys.stderr)
+    sys.exit(1)
+open("docker-compose.yml", "w").write(new)
+print(f"[upgrade] baseline compose now pins {img}")
+PYEOF
+  fi
 }
 
 cmd_run() {
@@ -175,16 +251,21 @@ cmd_run() {
   run_id="$(date +%Y%m%d-%H%M%S)"
   run_dir="$RUNS_DIR/$run_id"; mkdir -p "$run_dir"
   state="$run_dir/state.json"
-  ops_lock_acquire upgrade
+  ops_lock_acquire upgrade "$run_id"
+  # Persistent scene marker: survives this process; blocks every
+  # other ops tool until the run reaches a terminal phase.
+  ops_upgrade_marker_set "$run_id" upgrade
 
   local committed=0 rolled_back=0
   on_exit() {
     local rc=$?
     if [ $rc -ne 0 ] && [ "$committed" != "1" ] && [ "$rolled_back" != "1" ]; then
       # Abnormal exit: do NOT release isolation, do NOT claim any
-      # end state. Leave everything held for `recover`.
+      # end state. Leave everything held for `recover`. The
+      # upgrade-in-progress marker also stays: the scene is
+      # unresolved and no other ops tool may enter it.
       set_phase "$state" aborted-isolation-held \
-        "{\"note\": \"abnormal exit rc=$rc; isolation left HELD; run upgrade.sh recover $run_id\"}" || true
+        "{\"note\": \"abnormal exit rc=$rc; isolation left HELD; upgrade marker left SET; run upgrade.sh recover $run_id\"}" || true
       echo "[upgrade] ABORTED (rc=$rc). Isolation remains HELD. Recover with: upgrade.sh recover $run_id" >&2
     fi
     ops_lock_release || true
@@ -195,6 +276,7 @@ cmd_run() {
     echo "[upgrade] pre-commit failure: $*" >&2
     if do_rollback "$run_dir"; then
       rolled_back=1
+      ops_upgrade_marker_clear "$run_id" || true
       isolation_off || true
       if ext_probe; then
         echo "[upgrade] rollback complete; external probe OK; isolation released"
@@ -228,12 +310,19 @@ cmd_run() {
     || docker image inspect "$TARGET_IMAGE" >/dev/null \
     || { echo "[upgrade] precheck FAILED: target image unavailable" >&2; exit 1; }
   cp docker-compose.yml "$run_dir/docker-compose.yml.pre-upgrade"
+  [ -f .env ] && cp .env "$run_dir/.env.pre-upgrade"
   set_phase "$state" precheck "{\"run_id\": \"$run_id\", \"from_image\": \"$current_image\", \"target_image\": \"$TARGET_IMAGE\"}"
   echo "[upgrade] precheck ok (from=$current_image)"
 
   # --- 2. establish + VERIFY production write isolation ---------------
   isolation_on "upgrade-$run_id" || exit 1
-  set_phase "$state" isolated
+  # Record the isolation's identity (boot_id + nonce) in the run
+  # state: recover later proves continuity against these values —
+  # a table that merely exists proves nothing (P2-05-R1-R1).
+  local iso_boot iso_nonce
+  iso_boot="$(isolation_boot_id)"
+  iso_nonce="$(isolation_nonce)"
+  set_phase "$state" isolated "{\"isolation_boot_id\": \"$iso_boot\", \"isolation_nonce\": \"$iso_nonce\"}"
   isolation_verify "ext_probe" "local_probe" \
     || { echo "[upgrade] isolation could not be proven; aborting before any change" >&2; exit 1; }
   echo "[upgrade] isolation established and verified (external blocked, local OK)"
@@ -297,20 +386,11 @@ EOF
   fi
 
   # --- 6. COMMIT: persist baseline, then release isolation --------------
-  # 6a. Persist the new image into docker-compose.yml itself, so any
-  # later plain `docker compose up` runs the NEW version.
-  python3 - "$TARGET_IMAGE" <<'PYEOF'
-import re, sys
-img = sys.argv[1]
-src = open("docker-compose.yml").read()
-new, n = re.subn(r"(?m)^(\s*image:\s*)\S*stalwart\S*$",
-                 r"\g<1>" + img, src, count=1)
-if n != 1:
-    print("[upgrade] could not locate the stalwart image line in docker-compose.yml", file=sys.stderr)
-    sys.exit(1)
-open("docker-compose.yml", "w").write(new)
-print(f"[upgrade] baseline compose now pins {img}")
-PYEOF
+  # 6a. Persist the new image into the baseline source the compose
+  # actually reads (.env CANDIDATE_IMAGE in the production form),
+  # so any later plain `docker compose up` runs the NEW version.
+  persist_image "$TARGET_IMAGE" \
+    || fail_precommit "could not persist the new image into the baseline"
   # 6b. Prove it: plain compose up (no override) must run the target.
   rm -f "$run_dir/override.yml"
   docker compose up -d $SERVICES || fail_precommit "post-persist compose up failed"
@@ -323,6 +403,7 @@ PYEOF
   local_probe || fail_precommit "committed version does not answer locally"
   set_phase "$state" committed "{\"committed_at\": \"$(date +%Y-%m-%dT%H:%M:%S%z)\"}"
   committed=1
+  ops_upgrade_marker_clear "$run_id" || true
   # 6c. COMMIT POINT: release isolation = re-admit production writes.
   isolation_off || { echo "[upgrade] COMMITTED but isolation release failed — release manually" >&2; exit 2; }
   ext_probe || { echo "[upgrade] WARNING: external probe failing after commit" >&2; }
@@ -355,21 +436,91 @@ EOF
 }
 
 cmd_recover() {
-  local run_id="${1:?usage: upgrade.sh recover RUN_ID}"
+  local run_id="${1:?usage: upgrade.sh recover RUN_ID [--manual-reconciled]}"
+  local manual="${2:-}"
   local run_dir="$RUNS_DIR/$run_id" state="$RUNS_DIR/$run_id/state.json"
   [ -f "$state" ] || { echo "no such run: $run_id" >&2; exit 1; }
   local phase
   phase="$(python3 -c "import json;print(json.load(open('$state'))['phase'])")"
   case "$phase" in
-    committed|rolled-back)
-      echo "run $run_id already in terminal phase $phase; nothing to recover" >&2
+    committed)
+      # recover must never become a bypass around the post-commit
+      # rollback ban (P2-05-R1-R1).
+      cat >&2 <<'EOF'
+REFUSED: this run has passed the commit point. recover does not
+roll back committed runs — that is exactly the unconditional
+rollback the frozen contract forbids. Forward-fix, or follow the
+incident procedure in RUNBOOK.md section 3.
+EOF
+      exit 4 ;;
+    rolled-back)
+      echo "run $run_id already rolled back; nothing to recover" >&2
       exit 1 ;;
   esac
-  ops_lock_acquire upgrade
-  isolation_active \
-    || echo "[upgrade] WARNING: isolation table missing during recover (host reboot?); proceeding — verify manually that no writes slipped in" >&2
+  ops_lock_acquire upgrade "$run_id"
+
+  # --- isolation continuity gate (P2-05-R1-R1) ----------------------
+  # Automatic rollback is allowed ONLY when isolation continuity is
+  # PROVEN: the nft table is present now AND the boot_id recorded
+  # when isolation was established equals the host's current
+  # boot_id (so the table cannot have vanished in a reboot and the
+  # state cannot have been rewritten since). Anything else —
+  # table missing, boot mismatch, no recorded boot_id, ambiguous
+  # commit state — refuses and hands the scene to a human.
+  local rec_boot cur_boot continuity_ok=1 reason=""
+  rec_boot="$(python3 -c "import json;print(json.load(open('$state')).get('isolation_boot_id',''))" 2>/dev/null || echo "")"
+  cur_boot="$(isolation_boot_id)"
+  if ! isolation_active; then
+    continuity_ok=0
+    reason="isolation table is MISSING (host reboot or manual removal): writes may have been admitted since"
+  elif [ -z "$rec_boot" ]; then
+    continuity_ok=0
+    reason="run state records no isolation boot_id: continuity is unprovable"
+  elif [ "$rec_boot" != "$cur_boot" ]; then
+    continuity_ok=0
+    reason="boot_id changed since isolation was established (recorded $rec_boot, current $cur_boot): the host rebooted and continuity is unprovable"
+  fi
+
+  if [ "$continuity_ok" != "1" ]; then
+    if [ "$manual" = "--manual-reconciled" ] \
+       && [ "${RECOVER_MANUAL_CONFIRM:-}" = "$run_id" ] \
+       && isolation_active; then
+      # The operator has re-established isolation, reconciled the
+      # incremental data by hand, and attests to it explicitly.
+      # This is a human decision recorded in the run state — not
+      # an automatic path, and never available for committed runs
+      # (refused above).
+      echo "[upgrade] MANUAL reconciliation attested for run $run_id (RECOVER_MANUAL_CONFIRM matched; isolation currently held)"
+      set_phase "$state" manual-reconciliation-attested \
+        "{\"reason\": \"$reason\", \"attested_at\": \"$(date +%Y-%m-%dT%H:%M:%S%z)\"}"
+    else
+      set_phase "$state" manual-incident-required \
+        "{\"reason\": \"$reason\"}"
+      cat >&2 <<EOF
+REFUSED: automatic rollback for run $run_id is NOT safe.
+Reason: $reason
+
+While isolation was (or may have been) down, the stack may have
+accepted new mail. Restoring the pre-upgrade snapshot now could
+DESTROY that mail — the exact loss M-19 forbids. This scene is
+now a manual incident (RUNBOOK.md section 3):
+  1. Re-establish isolation:  source lib/isolation.sh; isolation_on manual-incident
+     and prove it (external probe blocked, local probe OK).
+  2. Reconcile: account for every message accepted since the
+     snapshot (queue + mailbox diff against the snapshot).
+  3. Only then, with isolation held, attest and finish:
+       RECOVER_MANUAL_CONFIRM=$run_id upgrade.sh recover $run_id --manual-reconciled
+The upgrade-in-progress marker stays set; no other ops tool can
+enter the scene until this run is resolved.
+EOF
+      ops_lock_release
+      exit 5
+    fi
+  fi
+
   if do_rollback "$run_dir"; then
     isolation_off || true
+    ops_upgrade_marker_clear "$run_id" || true
     ops_lock_release
     echo "[upgrade] recovered: run $run_id rolled back"
   else
@@ -382,9 +533,9 @@ cmd_recover() {
 case "${1:-}" in
   run)      cmd_run ;;
   rollback) cmd_rollback "${2:-}" ;;
-  recover)  cmd_recover "${2:-}" ;;
+  recover)  cmd_recover "${2:-}" "${3:-}" ;;
   status)
     run_id="${2:-$(ls -1t "$RUNS_DIR" 2>/dev/null | head -1)}"
     [ -n "$run_id" ] && cat "$RUNS_DIR/$run_id/state.json" ;;
-  *) echo "usage: upgrade.sh run|rollback RUN_ID|recover RUN_ID|status [RUN_ID]" >&2; exit 64 ;;
+  *) echo "usage: upgrade.sh run|rollback RUN_ID|recover RUN_ID [--manual-reconciled]|status [RUN_ID]" >&2; exit 64 ;;
 esac

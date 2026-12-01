@@ -63,11 +63,63 @@ ISOLATION_STATE="$SUZUMAIL_HOME/state/isolation.json"
 NFT_TABLE_FAMILY="inet"
 NFT_TABLE_NAME="suzumail_ops"
 
+isolation_boot_id() {
+  # Kernel boot identifier: changes on every host boot. Recorded in
+  # the isolation state at activation time so a later checker can
+  # prove the nft table it sees is the SAME activation, not a
+  # table re-created (or a state file left behind) after a reboot
+  # (GPT P2 review round 2, P2-05-R1-R1: table existence alone
+  # proves nothing about continuity).
+  cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo "unknown"
+}
+
 _iso_state_write() {
   mkdir -p "$(dirname "$ISOLATION_STATE")"
-  printf '{"isolated": %s, "by": "%s", "pid": %s, "since": "%s", "addrs": "%s"}\n' \
-    "$1" "${2:-}" "$$" "$(date +%Y-%m-%dT%H:%M:%S%z)" "${OPS_PUBLIC_ADDRS:-}" \
-    > "$ISOLATION_STATE"
+  python3 - "$ISOLATION_STATE" "$1" "${2:-}" "${3:-}" <<'PYEOF'
+import json, sys, time
+path, isolated, by, nonce = sys.argv[1], sys.argv[2] == "true", sys.argv[3], sys.argv[4]
+try:
+    boot_id = open("/proc/sys/kernel/random/boot_id").read().strip()
+except OSError:
+    boot_id = "unknown"
+st = {"isolated": isolated, "by": by, "pid": None,
+      "since": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+      "boot_id": boot_id, "nonce": nonce}
+import os
+st["addrs"] = os.environ.get("OPS_PUBLIC_ADDRS", "")
+json.dump(st, open(path, "w"))
+print(f"[isolation] state: isolated={isolated} boot_id={boot_id} nonce={nonce[:8]}")
+PYEOF
+}
+
+isolation_nonce() {
+  # The nonce recorded in the current isolation state file ("" if
+  # none / unreadable).
+  python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("nonce",""))
+except Exception: print("")' "$ISOLATION_STATE" 2>/dev/null || echo ""
+}
+
+isolation_continuity_ok() {
+  # $1 = boot_id recorded when isolation was established for the
+  # operation now being checked. Returns 0 only when ALL hold:
+  # the nft table exists, the state file says isolated, and the
+  # state file's boot_id equals BOTH the recorded boot_id and the
+  # host's current boot_id. Any doubt -> nonzero (conservative).
+  local expected_boot="$1"
+  [ -n "$expected_boot" ] || return 1
+  isolation_active || return 1
+  local cur_boot state_boot
+  cur_boot="$(isolation_boot_id)"
+  state_boot="$(python3 -c 'import json,sys
+try:
+    st = json.load(open(sys.argv[1]))
+    print(st.get("boot_id","") if st.get("isolated") else "")
+except Exception: print("")' "$ISOLATION_STATE" 2>/dev/null || echo "")"
+  [ -n "$state_boot" ] || return 1
+  [ "$state_boot" = "$cur_boot" ] || return 1
+  [ "$state_boot" = "$expected_boot" ] || return 1
+  return 0
 }
 
 isolation_active() {
@@ -115,7 +167,9 @@ $allow_rules$addr_rules  }
 EOF
   isolation_active \
     || { echo "[isolation] FAILED to install nft table" >&2; return 1; }
-  _iso_state_write true "${1:-manual}"
+  local nonce
+  nonce="$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  _iso_state_write true "${1:-manual}" "$nonce"
   echo "[isolation] ON: mail ports {$ports_nft} to {${OPS_PUBLIC_ADDRS}} dropped except allowlist {$OPS_ALLOW_CIDRS}"
 }
 

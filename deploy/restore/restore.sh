@@ -1,7 +1,22 @@
 #!/usr/bin/env bash
 # SuzuMail restore — materialize a backup recovery point into a
-# scratch instance (or, with --into-production, back into the live
-# deploy root; that path is an incident procedure, see RUNBOOK.md).
+# SCRATCH instance. Scratch is the only automated restore target.
+#
+# The --into-production path was REMOVED (GPT P2 review round 2,
+# P2-04-R1-R1, plan B): it ignored stop failures (`|| true`) and
+# moved only part of the persisted state aside before restoring
+# over the live root — an unsafe automation pointed at the one
+# directory that matters. Production recovery is a controlled,
+# manual incident procedure (RUNBOOK.md section 2): isolation,
+# wholesale move-aside, scratch verification first, manual switch,
+# incremental reconciliation. This script refuses the flag so the
+# dangerous path cannot be reached by habit or by accident.
+#
+# Recovery-point qualification (P2-03-R1-R1, lib/restic-points.sh)
+# applies here too: `latest` resolves to the newest QUALIFIED
+# point (integrity-checked + this instance + registered), and an
+# explicitly named unqualified snapshot is refused unless the
+# operator passes --allow-unverified as the third argument.
 #
 # Rework per GPT P2 review P2-04-R1. The previous implementation
 # extracted tar pieces over whatever was already in the target
@@ -31,12 +46,10 @@
 #     calendar + keys). The phases in between are timestamped.
 #
 # Usage:
-#   ./restore.sh SNAPSHOT_ID|latest TARGET_DIR
-#   ./restore.sh SNAPSHOT_ID --into-production   (incident only)
+#   ./restore.sh SNAPSHOT_ID|latest TARGET_DIR [--allow-unverified]
 # Environment:
 #   RESTIC_REPOSITORY / RESTIC_PASSWORD_FILE   (as backup.sh)
-#   SUZUMAIL_HOME        live deploy root (for the refusal checks
-#                        and the production path)
+#   SUZUMAIL_HOME        live deploy root (for the refusal checks)
 #   SCRATCH_SUBNET       (default 10.253.0.0/24) — explicit because
 #                        Docker's predefined pools can be exhausted
 #   SCRATCH_IP           (output) bridge IP of the scratch instance;
@@ -57,49 +70,59 @@ export SUZUMAIL_HOME
 T0="${DRILL_T0:-$(date +%s)}"
 phase() { echo "[restore] +$(( $(date +%s) - T0 ))s $*"; }
 
-SNAP="${1:?usage: restore.sh SNAPSHOT_ID|latest TARGET_DIR}"
+SNAP="${1:?usage: restore.sh SNAPSHOT_ID|latest TARGET_DIR [--allow-unverified]}"
 MODE="${2:-}"
-[ -n "$MODE" ] || { echo "usage: restore.sh SNAPSHOT_ID|latest TARGET_DIR | SNAPSHOT_ID --into-production" >&2; exit 64; }
+[ -n "$MODE" ] || { echo "usage: restore.sh SNAPSHOT_ID|latest TARGET_DIR [--allow-unverified]" >&2; exit 64; }
+if [ "$MODE" = "--into-production" ]; then
+  cat >&2 <<'EOF'
+REFUSED: automated production restore no longer exists
+(P2-04-R1-R1, plan B). The old path ignored stop failures and
+restored over a partially-moved live tree. Production recovery is
+the manual incident procedure in RUNBOOK.md section 2: isolate,
+stop, move the whole tree aside, restore to SCRATCH with this
+script, verify, switch manually, reconcile incrementally.
+EOF
+  exit 64
+fi
+ALLOW_UNVERIFIED="${3:-}"
 
 restic_cmd() {
   RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$SUZUMAIL_HOME/.restic-password}" \
     restic -r "${RESTIC_REPOSITORY:?RESTIC_REPOSITORY not set}" "$@"
 }
+# shellcheck source=../lib/restic-points.sh
+source "$SCRIPT_DIR/../lib/restic-points.sh"
 
 # --- resolve + verify the recovery point --------------------------------
 phase "resolving snapshot $SNAP"
 if [ "$SNAP" = "latest" ]; then
-  SNAP_ID="$(restic_cmd snapshots --json --latest 1 \
-    | python3 -c 'import json,sys
-snaps = json.load(sys.stdin)
-print(snaps[-1]["short_id"] if snaps else "")')"
+  # `latest` means the newest QUALIFIED recovery point — never an
+  # unchecked snapshot that merely happens to be newest.
+  qp="$(newest_qualified_point)"
+  [ -n "$qp" ] || { echo "[restore] no QUALIFIED recovery point exists for this instance yet (a snapshot qualifies only after its integrity check passes)" >&2; exit 1; }
+  SNAP_ID="${qp#* }"
 else
   SNAP_ID="$(restic_cmd snapshots --json \
     | python3 -c 'import json,sys
 snaps = json.load(sys.stdin)
 want = "'"$SNAP"'"
-m = [s["short_id"] for s in snaps if s["short_id"].startswith(want) or s["id"].startswith(want)]
+m = [s["id"] for s in snaps if s["id"].startswith(want) or s["short_id"].startswith(want)]
 print(m[0] if m else "")')"
 fi
 [ -n "$SNAP_ID" ] || { echo "[restore] snapshot not found: $SNAP" >&2; exit 1; }
-echo "[restore] snapshot: $SNAP_ID"
+if snapshot_is_verified "$SNAP_ID"; then
+  echo "[restore] snapshot: $SNAP_ID (qualified recovery point)"
+else
+  if [ "$ALLOW_UNVERIFIED" = "--allow-unverified" ]; then
+    echo "[restore] WARNING: snapshot $SNAP_ID is NOT a qualified recovery point (no passed integrity check on record); proceeding only because --allow-unverified was given" >&2
+  else
+    echo "[restore] REFUSED: snapshot $SNAP_ID is not a qualified recovery point (it has no passed integrity check recorded in state/verified-points.json). If you accept that risk explicitly, re-run with --allow-unverified." >&2
+    exit 7
+  fi
+fi
 
 # --- target safety --------------------------------------------------------
-if [ "$MODE" = "--into-production" ]; then
-  TARGET="$SUZUMAIL_HOME"
-  echo "[restore] PRODUCTION restore into $TARGET (incident procedure)"
-  # shellcheck source=../lib/ops.sh
-  source "$SCRIPT_DIR/../lib/ops.sh"
-  ops_lock_acquire restore
-  docker compose -f "$SUZUMAIL_HOME/docker-compose.yml" stop >/dev/null 2>&1 || true
-  # Move the live tree aside; never overlay a snapshot onto it.
-  ASIDE="$SUZUMAIL_HOME/.restore-aside-$(date +%Y%m%d-%H%M%S)"
-  mkdir -p "$ASIDE"
-  for d in stalwart/data stalwart/etc; do
-    [ -e "$SUZUMAIL_HOME/$d" ] && mv "$SUZUMAIL_HOME/$d" "$ASIDE/"
-  done
-  echo "[restore] live tree moved aside to $ASIDE"
-else
+{
   TARGET="$MODE"
   TARGET_ABS="$(realpath -m "$TARGET")"
   HOME_ABS="$(realpath -m "$SUZUMAIL_HOME")"
@@ -117,7 +140,7 @@ else
     exit 5
   fi
   mkdir -p "$TARGET"
-fi
+}
 
 # --- materialize (clean room: target is empty by the checks above) --------
 phase "restic restore --verify of $SNAP_ID into $TARGET"
@@ -142,11 +165,6 @@ fi
 [ -d "$TARGET/stalwart/data" ] \
   || { echo "[restore] restored tree has no stalwart/data — wrong snapshot?" >&2; exit 1; }
 phase "materialized and content-verified"
-
-if [ "$MODE" = "--into-production" ]; then
-  echo "[restore] production tree restored from $SNAP_ID; start the stack and verify per RUNBOOK.md section 2."
-  exit 0
-fi
 
 # --- scratch instance -------------------------------------------------------
 IMAGE="${STALWART_IMAGE:-suzumail/stalwart:1.2.0-suzu.1}"

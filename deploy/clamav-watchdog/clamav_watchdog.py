@@ -217,17 +217,31 @@ class Watchdog:
         self._prev_condition = None
 
     def gate_hold(self):
-        """Parsed gate-hold dict, or None when no hold is in force.
-        A malformed hold file is treated as NO hold only after being
-        reported in the state file by the caller; safety-wise the
-        gate itself is the stopped milter + probe, the hold is pure
-        coordination."""
+        """Gate-hold state, three-valued (GPT P2 review round 2,
+        P2-06-R1-R1: state that cannot be read must never be
+        treated as 'no hold / AV normal'):
+
+        * file absent -> None (no hold in force);
+        * file present and parses with held=true -> the hold dict;
+        * file present but UNREADABLE/corrupt -> the sentinel
+          {"held": True, "unreadable": True, ...}. The cycle treats
+          the sentinel exactly like a hold (no kill/start actions)
+          and publishes condition `gate_hold_unreadable`, because
+          the conservative reading of 'someone may have closed the
+          gate' is to keep hands off the milter until a human
+          looks. The old code silently mapped corrupt -> None,
+          which let the watchdog restart a deliberately stopped
+          milter."""
+        if not os.path.exists(self.gate_hold_path):
+            return None
         try:
             with open(self.gate_hold_path) as f:
                 hold = json.load(f)
             return hold if hold.get("held") else None
         except (OSError, ValueError):
-            return None
+            return {"held": True, "unreadable": True,
+                    "held_by": "unknown",
+                    "reason": "gate-hold file present but unreadable"}
 
     def sig_epoch(self):
         override = self.cfg.get("sig_override_file")
@@ -254,14 +268,25 @@ class Watchdog:
         alerts = []
         hold = self.gate_hold()
         if hold is not None:
-            # Deliberate stop (stop-write window): monitor only.
-            if self._prev_condition != "gate_hold":
-                self.log.info(
-                    "gate_hold_active",
-                    held_by=hold.get("held_by"),
-                    detail="milter state is operator-controlled; "
-                           "watchdog will not kill or start it")
-            self._prev_condition = "gate_hold"
+            # Deliberate stop (stop-write window) — or a hold whose
+            # state cannot be read, which is treated the same way
+            # (hands off) and reported distinctly.
+            cond = ("gate_hold_unreadable" if hold.get("unreadable")
+                    else "gate_hold")
+            if self._prev_condition != cond:
+                if hold.get("unreadable"):
+                    self.log.alert(
+                        "gate_hold_unreadable",
+                        detail="gate-hold file exists but cannot be "
+                               "parsed; treating as HOLD (no milter "
+                               "actions) until an operator inspects it")
+                else:
+                    self.log.info(
+                        "gate_hold_active",
+                        held_by=hold.get("held_by"),
+                        detail="milter state is operator-controlled; "
+                               "watchdog will not kill or start it")
+            self._prev_condition = cond
         elif unavailable_needed and milter_ok:
             if self.sys.kill_milter():
                 self._blocked = True
@@ -295,7 +320,9 @@ class Watchdog:
             # Also covers a milter restored by someone else: the
             # blocked flag must never outlive the actual block.
             self._blocked = False
-        condition = ("gate_hold" if hold is not None else
+        condition = ("gate_hold_unreadable"
+                     if hold is not None and hold.get("unreadable") else
+                     "gate_hold" if hold is not None else
                      "stale" if stale else
                      "clamd_down" if not clamd_ok else
                      "unknown" if epoch is None else "ok")

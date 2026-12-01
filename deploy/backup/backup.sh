@@ -5,15 +5,20 @@
 # spec-diff-r2/r3 — this is the contract GPT's P2 review found the
 # previous tar implementation in breach of):
 #
-#   RPO <= 6h, computed from the newest COMPLETE, RECOVERABLE and
-#   OFFSITE-LANDED recovery point — not from a cron schedule. The
-#   start period is derived from the measured cycle time with
-#   margin (see backup/README.md): full stop-write cycle at the
-#   25GB reference scale measured ~3 min, so increments start every
-#   2h; even a failed run plus one retry keeps the newest landed
-#   point far inside 6h. `backup.sh check` measures the ACTUAL
-#   newest-point age and records a violation when it exceeds 6h —
-#   the schedule is never the evidence.
+#   RPO <= 6h, computed from the newest QUALIFIED recovery point
+#   (lib/restic-points.sh: integrity-checked via restic check,
+#   tagged for THIS instance, recorded in the verified-points
+#   registry, still present in the repository) — not from a cron
+#   schedule, and never from a snapshot whose check has not passed
+#   (GPT P2 review round 2, P2-03-R1-R1: an unchecked snapshot
+#   used to count toward RPO). The start period is derived from
+#   the measured cycle time with margin (see backup/README.md):
+#   full stop-write cycle at the 25GB reference scale measured
+#   ~3 min, so increments start every 2h; even a failed run plus
+#   one retry keeps the newest qualified point far inside 6h.
+#   `backup.sh check` measures the ACTUAL newest-qualified-point
+#   age and records a violation when it exceeds 6h — the schedule
+#   is never the evidence.
 #
 #   Every run produces a complete, independently restorable,
 #   consistent recovery point (stop-write window, below). Daily
@@ -51,13 +56,17 @@
 #
 # Failure semantics: ANY abnormal exit — set -e command failure,
 # ERR trap, explicit fail() — runs the same recovery: attempt
-# service restart + gate reopen if this run closed/stopped them,
-# record the failed run in the status file, release the ops lock.
-# There is no path that leaves services stopped or the gate closed
-# silently (P2-03-R1 closing condition). BACKUP_FAIL_AT=<stage> is
+# service restart + gate reopen if this run attempted them, record
+# the failed run in the status file, release the ops lock.
+# Recovery responsibility is registered BEFORE each side effect
+# and the cleanup reads ACTUAL state (services up? gate hold in
+# force?), so partial successes — milter stopped but probe failed,
+# one service stopped then compose errored — are recovered too
+# (P2-03-R1-R1 item B). There is no path that leaves services
+# stopped or the gate closed silently. BACKUP_FAIL_AT=<stage> is
 # a drill hook that forces a failure at a named stage so the
-# recovery path itself is testable (stages: gate, stop, snapshot,
-# check, restart, forget).
+# recovery path itself is testable (stages: gate, gate-probe,
+# stop, stop-partial, snapshot, check, restart, forget).
 #
 # Mutual exclusion: backup / upgrade / production restore share the
 # ops lock (lib/ops.sh) — they never touch the data directory
@@ -98,6 +107,8 @@ export GATE_LOG="${GATE_LOG:-$SUZUMAIL_HOME/backup.log}"
 source "$SCRIPT_DIR/../lib/ops.sh"
 # shellcheck source=../lib/gate.sh
 source "$SCRIPT_DIR/../lib/gate.sh"
+# shellcheck source=../lib/restic-points.sh
+source "$SCRIPT_DIR/../lib/restic-points.sh"
 
 restic_cmd() {
   RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$SUZUMAIL_HOME/.restic-password}" \
@@ -117,28 +128,25 @@ json.dump(st, open(path, "w"), indent=1)
 PYEOF
 }
 
-newest_point() {
-  # epoch of the newest snapshot in the repository (any tag), or ""
-  restic_cmd snapshots --json 2>/dev/null \
-    | python3 -c 'import json,sys
-try:
-    snaps = json.load(sys.stdin)
-    print(max(s["time"] for s in snaps) if snaps else "")
-except Exception:
-    print("")' || true
-}
-
 cmd_check() {
   mkdir -p "$STATUS_DIR"
-  local newest newest_epoch now age ok repo_bytes budget_ok
-  newest="$(newest_point)"
-  now="$(date +%s)"
-  if [ -n "$newest" ]; then
-    newest_epoch="$(date -d "$newest" +%s)"
-    age=$(( now - newest_epoch ))
+  local newest newest_epoch newest_id now age ok repo_bytes budget_ok
+  # RPO is measured from the newest QUALIFIED point only
+  # (lib/restic-points.sh): integrity-checked, this instance's,
+  # still in the repository. An unchecked or foreign snapshot is
+  # invisible here by construction (P2-03-R1-R1).
+  local qp
+  qp="$(newest_qualified_point)"
+  if [ -n "$qp" ]; then
+    newest_epoch="${qp%% *}"
+    newest_id="${qp#* }"
+    newest="$(date -d "@$newest_epoch" +%Y-%m-%dT%H:%M:%S%z)"
   else
+    newest=""; newest_epoch=""; newest_id=""
     age=-1
   fi
+  now="$(date +%s)"
+  [ -n "$newest_epoch" ] && age=$(( now - newest_epoch ))
   ok=true
   { [ "$age" -ge 0 ] && [ "$age" -le "$RPO_LIMIT_S" ]; } || ok=false
   repo_bytes="$(restic_cmd stats --mode raw-data --json 2>/dev/null \
@@ -148,8 +156,8 @@ except Exception: print(-1)')"
   budget_ok=true
   { [ "$repo_bytes" -ge 0 ] && [ "$repo_bytes" -le "$BACKUP_BUDGET_BYTES" ]; } \
     || budget_ok=false
-  write_status "{\"checked_at\": \"$(date +%Y-%m-%dT%H:%M:%S%z)\", \"newest_point_at\": \"$newest\", \"newest_point_age_s\": $age, \"rpo_limit_s\": $RPO_LIMIT_S, \"rpo_ok\": $ok, \"repo_bytes\": $repo_bytes, \"repo_budget_bytes\": $BACKUP_BUDGET_BYTES, \"repo_budget_ok\": $budget_ok}"
-  echo "[backup-check] newest point: ${newest:-NONE} (age ${age}s, limit ${RPO_LIMIT_S}s) rpo_ok=$ok repo=${repo_bytes}B budget_ok=$budget_ok"
+  write_status "{\"checked_at\": \"$(date +%Y-%m-%dT%H:%M:%S%z)\", \"newest_point_at\": \"$newest\", \"newest_point_id\": \"$newest_id\", \"newest_point_age_s\": $age, \"rpo_limit_s\": $RPO_LIMIT_S, \"rpo_ok\": $ok, \"repo_bytes\": $repo_bytes, \"repo_budget_bytes\": $BACKUP_BUDGET_BYTES, \"repo_budget_ok\": $budget_ok}"
+  echo "[backup-check] newest QUALIFIED point: ${newest:-NONE} (age ${age}s, limit ${RPO_LIMIT_S}s) rpo_ok=$ok repo=${repo_bytes}B budget_ok=$budget_ok"
   if [ "$ok" != "true" ]; then
     echo "$(date +%Y-%m-%dT%H:%M:%S%z) RPO VIOLATION: newest landed recovery point age=${age}s exceeds ${RPO_LIMIT_S}s" \
       >> "$VIOLATIONS_FILE"
@@ -175,19 +183,31 @@ cmd_run() {
   mkdir -p "$STATUS_DIR"
 
   local gate_closed=0 stopped=0 snap_id=""
-  # Unified abnormal-exit recovery (P2-03-R1): whatever fails, the
-  # stack is restarted and the gate reopened if WE closed them, the
-  # failure is recorded, and the lock is released by process exit.
+  # Recovery responsibility is registered BEFORE the side effect
+  # it covers (GPT P2 review round 2, P2-03-R1-R1 item B): the old
+  # code set gate_closed/stopped only AFTER the gate/stop call had
+  # fully succeeded, so a PARTIAL success (milter stopped but the
+  # probe failed; one service stopped and compose then errored)
+  # left the flags at 0 and the abnormal-exit cleanup skipped the
+  # very recovery that was needed. Cleanup below is therefore
+  # driven by ACTUAL state (services not Up, gate hold in force),
+  # with the attempted-flags only deciding whether to look.
+  local gate_attempted=0 stop_attempted=0
   on_exit() {
     local rc=$?
     if [ $rc -ne 0 ]; then
       echo "[backup] abnormal exit (rc=$rc): recovering services/gate" >&2
       write_status "{\"last_run_at\": \"$(date +%Y-%m-%dT%H:%M:%S%z)\", \"last_run_type\": \"$btype\", \"last_run_result\": \"failed\", \"last_run_snapshot\": \"$snap_id\"}" || true
-      if [ "$stopped" = "1" ]; then
+      if [ "$stop_attempted" = "1" ] || [ "$gate_attempted" = "1" ]; then
+        # Idempotent: brings up whatever is not running, including
+        # a partially-stopped set.
         docker compose up -d $SERVICES >/dev/null 2>&1 || true
         sleep 5
       fi
-      if [ "$gate_closed" = "1" ]; then
+      if [ "$gate_attempted" = "1" ] && gate_hold_active; then
+        # A hold in force means the milter may be stopped on our
+        # behalf: reopen the gate (starts the milter, clears the
+        # hold local + remote, probes for 250).
         GATE_HOLDER=backup gate_tempfail_off >/dev/null 2>&1 || true
       fi
     fi
@@ -205,7 +225,12 @@ cmd_run() {
 
   # --- 1. close the write gate -------------------------------------
   GATE_CLOSED_AT="$(date +%Y-%m-%dT%H:%M:%S%z)"
-  if [ "${GATE_PROBE:-1}" = "1" ]; then
+  gate_attempted=1
+  if [ "${BACKUP_FAIL_AT:-}" = "gate-probe" ]; then
+    # Drill: the milter stop SUCCEEDS but the verification probe
+    # fails (partial success, overall failure — P2-03-R1-R1 B).
+    GATE_FAIL_MODE=probe GATE_HOLDER=backup gate_tempfail_on || exit 1
+  elif [ "${GATE_PROBE:-1}" = "1" ]; then
     GATE_HOLDER=backup gate_tempfail_on || exit 1
   else
     gate_log "backup: gate probes disabled by GATE_PROBE=0 (unverified gate)"
@@ -217,12 +242,20 @@ cmd_run() {
   sleep "$DRAIN_SECONDS"
 
   # --- 2. stop services ---------------------------------------------
+  stop_attempted=1
+  if [ "${BACKUP_FAIL_AT:-}" = "stop-partial" ]; then
+    # Drill: the first service stops, then compose errors out
+    # (partial success, overall failure — P2-03-R1-R1 B).
+    docker compose stop ${SERVICES%% *} >/dev/null 2>&1 || true
+    echo "[backup] injected failure at stage: stop-partial (only ${SERVICES%% *} stopped)" >&2
+    exit 1
+  fi
   docker compose stop $SERVICES || exit 1
   stopped=1
   maybe_fail stop || exit 1
 
   # --- 3. restic snapshot of the stopped tree ------------------------
-  local tags=(--tag suzumail --tag "$btype")
+  local tags=(--tag suzumail --tag "$btype" --tag "instance-$(ops_instance_id)")
   [ "$btype" = "daily" ] && [ "$(date +%d)" = "01" ] && tags+=(--tag monthly)
   local paths=(stalwart/data stalwart/etc docker-compose.yml)
   [ -d bulwark/data ] && paths+=(bulwark/data)
@@ -271,6 +304,15 @@ for line in sys.stdin:
     restic_cmd check || exit 1
   fi
   maybe_fail check || exit 1
+  # The snapshot becomes a QUALIFIED recovery point only now —
+  # after its integrity check has passed (lib/restic-points.sh).
+  # Before this line it exists in the repository but counts for
+  # nothing: not for RPO, not for restore's `latest`.
+  if [ "$btype" = "daily" ]; then
+    mark_snapshot_verified "$snap_id" "check --read-data-subset 5%"
+  else
+    mark_snapshot_verified "$snap_id" "check"
+  fi
   restic_cmd forget --keep-within 48h --keep-daily 30 --keep-monthly 3 \
     --prune || exit 1
   maybe_fail forget || exit 1

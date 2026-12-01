@@ -17,15 +17,26 @@ force it, wait or investigate the holder instead.
 |---|---|---|
 | `backup.sh run` | backup | sets the **gate hold** while its window is open |
 | `upgrade.sh run/recover` | upgrade | holds **nft isolation**; the gate/milter is not part of upgrade isolation |
-| `restore.sh --into-production` | restore | incident procedure only; scratch restores need no lock |
+| `restore.sh` (scratch only) | — | needs no lock; there is NO automated production restore (§2) |
 
-The **gate hold** (`state/av/gate-hold.json` on the scan host's
-state dir, written via gate.sh) tells the ClamAV watchdog: the
-milter stop is deliberate (a stop-write window) — monitor and
-report `condition: gate_hold`, but do not restart or kill the
-milter. The watchdog NEVER touches upgrade isolation (it has no
+The **gate hold** is authoritative **on the scan host**
+(`state/av/gate-hold.json` in the scan host's state dir): the
+mail host sets and clears it remotely through gate.sh's ssh
+transport (forced-command `gate-ctl.sh` on the scan host); the
+copy under the mail host's own `state/av/` is a mirror for
+observability. It tells the ClamAV watchdog: the milter stop is
+deliberate (a stop-write window) — monitor and report
+`condition: gate_hold`, but do not restart or kill the milter.
+The watchdog NEVER touches upgrade isolation (it has no
 nft access), and isolation is never released by any automatic
 process: only upgrade.sh after a verified commit or rollback.
+
+The watchdog's `av-state.json` reaches the mail host as a
+**replica**: `host-mail/av-state-sync.sh` (timer, 60s) pulls it
+over the link into the mail host's `state/av/av-state.json`,
+which is what the storage scanner reads. A replica whose
+heartbeat is older than 600s reads as `unknown` and the scanner
+defers — a dead link can never masquerade as a healthy scanner.
 
 ## 1. Daily inspection （日常巡检）
 
@@ -45,13 +56,20 @@ process: only upgrade.sh after a verified commit or rollback.
 ## 2. Backup & restore
 
 Lifecycle contract (M-18): RPO ≤ 6h measured from the newest
-complete, restorable, **offsite-landed** point; RTO ≤ 4h from
-fault declaration to verified service. Points are restic
-snapshots of the stop-write window, stored encrypted in the
-repository on the scan host. Cadence and derivation:
-`backup/README.md` (increments every 2h, daily 02:30 — clear of
-the 04:00 blob-purge window — check every 30 min; retention:
-48h all points, daily 30 days, monthly 3 months).
+**qualified** recovery point; RTO ≤ 4h from fault declaration
+to verified service. A snapshot becomes qualified only when
+ALL of these hold: it carries this product's and this
+instance's tags (`suzumail`, `instance-<id>`), its restic
+integrity check has PASSED, and that pass is recorded in
+`state/verified-points.json`. A snapshot that merely landed in
+the repository — check failed, check never ran, foreign
+instance — counts for nothing: not for RPO, not for
+`restore.sh latest`. Points are restic snapshots of the
+stop-write window, stored encrypted in the repository on the
+scan host. Cadence and derivation: `backup/README.md`
+(increments every 2h, daily 02:30 — clear of the 04:00
+blob-purge window — check every 30 min; retention: 48h all
+points, daily 30 days, monthly 3 months).
 
 Normal operation needs no hands. The exceptions:
 
@@ -73,7 +91,11 @@ Normal operation needs no hands. The exceptions:
 Restore drill / real restore:
 
 1. Pick the snapshot id (`restic snapshots`); RTO clock starts
-   at invocation (drills: at fault injection).
+   at invocation (drills: at fault injection). Prefer
+   `restore.sh latest`, which resolves the newest QUALIFIED
+   point. An explicit id that is not qualified is refused
+   (exit 7); `--allow-unverified` overrides with a printed
+   warning — an operator decision, never a default.
 2. Scratch first, always: `restore/restore.sh <id> /srv/suzumail-scratch`.
    The target must be empty (the script refuses otherwise and
    refuses anything inside the live deploy root); the scratch
@@ -85,11 +107,22 @@ Restore drill / real restore:
    hash, account password auth, contacts and calendar counts,
    settings readback, DKIM/TLS object counts. All must PASS;
    the script's printed RTO is the drill number.
-4. Production cutover is an incident procedure, not a drill step:
-   it uses `--into-production` (ops lock, live tree moved aside
-   wholesale — never overlaid), then the same verification
-   against the live ports before reopening. Mail that arrived
-   after the snapshot is NOT in it; reconcile before reopening.
+4. Production recovery is a MANUAL incident procedure — there
+   is deliberately no automated production restore
+   (`--into-production` was removed; the flag now refuses with
+   exit 64). Steps: (a) declare the incident and start the RTO
+   clock; (b) establish write isolation (gate hold, or nft
+   isolation via lib/isolation.sh) so nothing new is accepted;
+   (c) stop the stack and VERIFY it stopped — a failed stop
+   aborts the procedure, never proceeds; (d) move the whole
+   live tree aside wholesale (never overlay a restore onto it);
+   (e) restore the chosen qualified point to scratch with this
+   script and run the full verification suite; (f) switch the
+   verified tree into place by hand and start the stack;
+   (g) reconcile incrementally: mail that arrived after the
+   snapshot is NOT in it — account for it from the set-aside
+   tree before reopening; (h) reopen writes only after the
+   verification passes against the live ports.
 
 ## 3. Upgrade
 
@@ -99,9 +132,12 @@ and `OPS_PUBLIC_ADDRS=<mail host public IP>`. Frozen flow
 (external probe blocked, local probe OK) → stop → restic
 snapshot → trial on the new image (override) → isolated
 verification with test accounts only, isolation re-verified →
-**commit**: the new image is written into `docker-compose.yml`
-itself, a plain `docker compose up` proves the baseline carries
-it, then isolation is released — that release is the commit
+**commit**: the new image is persisted into the source the
+production compose actually reads — `.env`'s `CANDIDATE_IMAGE`
+when the compose injects `${CANDIDATE_IMAGE}` (the production
+form), the compose image line only in the legacy literal form —
+a plain `docker compose up` proves the baseline carries it,
+then isolation is released — that release is the commit
 point.
 
 - Failure before the commit point: automatic whole-directory
@@ -112,8 +148,27 @@ point.
 - **Abnormal exit** (kill, host failure): the run is marked
   `aborted-isolation-held` and isolation stays ON — deliberately:
   nothing may be admitted until a human-chosen end state exists.
-  Finish with `upgrade.sh recover <run-id>` (performs the
-  rollback) after checking `upgrade.sh status`.
+  A persistent marker (`state/upgrade-in-progress.json`) also
+  stays set: while it exists, backup/upgrade/restore all refuse
+  to enter the scene (exit 76) — the flock dying with the
+  process does NOT reopen the scene. Finish with
+  `upgrade.sh recover <run-id>` after checking
+  `upgrade.sh status`.
+- **recover is a hard gate, not a formality.** It rolls back
+  automatically ONLY when isolation continuity is proven: the
+  nft table is present AND the `boot_id` recorded when
+  isolation was established equals the host's current boot_id.
+  If the table is missing or the boot_id differs — host
+  reboot, rules rebuilt, state unclear — recover REFUSES
+  (exit 5), marks the run `manual-incident-required`, and
+  touches nothing: while isolation was down the stack may have
+  accepted mail that a snapshot restore would destroy (M-19).
+  Manual path: re-establish isolation and prove it, reconcile
+  every message accepted since the snapshot, then attest with
+  `RECOVER_MANUAL_CONFIRM=<run-id> upgrade.sh recover <run-id>
+  --manual-reconciled` (the attestation is recorded in the run
+  state). Recover on a committed run refuses as well (exit 4) —
+  it is never a bypass around the post-commit rollback ban.
 - After the commit point, `upgrade.sh rollback` REFUSES — by
   design. Post-commit problems: forward-fix; a restore is only
   allowed via the incident procedure (fresh isolation +
@@ -202,6 +257,21 @@ Disambiguate from the scan host side:
   file; its holder's recovery path normally clears it — if the
   holder is confirmed dead and no ops tool is running, remove
   `gate-hold.json` manually and note it in the ops log.
+- `condition: gate_hold_unreadable` → the hold file on the
+  scan host exists but cannot be parsed. The watchdog treats
+  it as a hold in force (it will not restart or kill the
+  milter) until a human resolves it: inspect the file, fix or
+  remove it deliberately, note it in the ops log. Never script
+  around it — an unreadable hold is a state-uncertainty event,
+  not a parsing inconvenience.
+- Mail host's scanner deferring while the scan host looks
+  healthy → check the replica path: `state/av/av-state-sync.json`
+  on the mail host (`last_result`). The sync timer
+  (`suzumail-av-state-sync.timer`, 60s) pulls the watchdog's
+  state over the link; a stale replica (> 600s heartbeat age)
+  reads `unknown` and the scanner defers by design. Fix the
+  link or the sync unit; do not copy state files by hand as a
+  routine.
 - Signature age and thresholds: `sig_age_s` in av-state.json,
   threshold 259200s (72h).
 
@@ -236,6 +306,9 @@ must alert on the behavior, not on file mtimes alone.
 | `state/scanner/scanner-status.json` | storage scanner | `pending`, `oldest_pending_age_s`, `alerts[]` | `oldest_pending_age_s > 900` → §5 violation handling |
 | `state/backup/backup-status.json` | backup.sh run/check | `newest_point_at`, `newest_point_age_s`, `rpo_ok`, `repo_bytes`, `repo_budget_ok`, `last_run_result` | `rpo_ok=false` → §2 incident. `last_run_result=failed` twice in a row → investigate before the RPO incident arrives |
 | `state/backup/rpo-violations.log` | backup.sh check | append-only violation lines | Any line = an RPO breach happened; reviewed at drill time, never truncated silently |
+| `state/verified-points.json` | backup.sh (after a passed restic check) | qualified snapshot ids + check kind + time | The qualification registry: RPO and `restore.sh latest` count ONLY ids listed here (§2) |
+| `state/upgrade-in-progress.json` | upgrade.sh run/recover | run id + phase | Present = an upgrade scene is unresolved; all ops tools refuse entry (exit 76) until recover resolves it (§3) |
+| `state/av/av-state-sync.json` (mail host) | av-state-sync.sh | `last_result`, `last_success_at` | `last_result != ok` or stale success → the scanner's replica is aging out; §6 replica procedure |
 | `state/isolation.json` + nft table `inet suzumail_ops` | upgrade.sh / lib/isolation.sh | `isolated`, `by`, `since` | `isolated=true` outside an active upgrade run → a run aborted; §3 recover procedure |
 | `state/ops.lock.json` | lib/ops.sh | holder tool/pid/since | Explains an ops-lock refusal (§0); a holder pid that no longer exists means the lock is already free (fd semantics) |
 | `backup.log` / `upgrade.log` | backup.sh / upgrade.sh (via gate/isolation libs) | gate close/open and isolation events with probe results | Audit trail for windows and commit points |

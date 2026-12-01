@@ -20,11 +20,35 @@ the upstream-published image (GPT P2 review P2-06-R1).
 binary and rewrites `candidate-image.env`; the mail-host `.env`
 takes `CANDIDATE_IMAGE` from that file. Rebuilds for future
 versions follow the same chain: source commit + binary sha256 +
-image id are recorded every time, so any running stack can be
-traced back to the exact reviewed source.
+image identity are recorded every time, so any running stack
+can be traced back to the exact reviewed source.
 
-Note: the image *id* above is the build host's local identifier.
-At deployment the image is pushed to the project's registry (or
-transferred as an archive) and the digest read back from the
-registry replaces it in `candidate-image.env` — the binding that
-matters (source commit + binary sha256) is unchanged by transport.
+## Binding rules (P2 rework round 2, P2-06-R1-R1 item D)
+
+Two different identifiers are recorded, and they are not
+interchangeable:
+
+- **Image ID** (`CANDIDATE_IMAGE_ID`) — the build host's LOCAL
+  content identifier. Meaningful only on that host; it is not
+  a deployable reference.
+- **Manifest digest** (`CANDIDATE_MANIFEST_DIGEST`) — the
+  digest the registry serves for the pushed manifest, read
+  back from the pushed reference's RepoDigests entry FOR THIS
+  REGISTRY (never index 0 verbatim: a RepoDigests list can
+  start with the base image's registry entry). The deployable
+  reference is `CANDIDATE_IMAGE=<registry>/suzumail/stalwart@<manifest digest>`,
+  and `CANDIDATE_DEPLOYABLE=true` is recorded only when a push
+  actually produced one. Without a registry the build records
+  `deployable=false` and the tag form — a local-only artifact
+  that production must not consume.
+
+The build inputs are BOUND, not optional: `SOURCE_COMMIT`
+(the reviewed source commit the binary was built from) and
+`EXPECTED_BINARY_SHA256` (the full sha256 of the reviewed
+binary) are both required — the build aborts if either is
+missing, if the binary's actual hash differs, or (when run in
+a git checkout) if the checkout HEAD is not `SOURCE_COMMIT`.
+An upgrade consumes exactly this chain: `upgrade.sh` persists
+the deployed digest reference into the production `.env`
+(`CANDIDATE_IMAGE`), so the running stack, the `.env`, and
+this record cannot silently diverge.

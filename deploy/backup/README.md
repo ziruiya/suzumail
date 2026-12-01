@@ -18,10 +18,20 @@ both in breach. This document is the corrected lifecycle.
   `RESTIC_REPOSITORY=sftp:suzumail-backup@<umidori-link-ip>:/srv/suzumail-restic`
   and `RESTIC_PASSWORD_FILE` (mode 600). Repository contents are
   encrypted by restic; the mail host holds no archive copy.
+- **Qualified** = landed AND integrity-checked AND ours. A
+  snapshot counts as a recovery point only when (a) it carries
+  the tags `suzumail` + `instance-<instance-id>` (the id is
+  persisted in `state/instance-id` on first use), (b) the run's
+  `restic check` has PASSED, and (c) that pass is recorded in
+  `state/verified-points.json` (`lib/restic-points.sh`). The
+  registration happens after the check, never before: a
+  snapshot whose check failed exists in the repository but is
+  invisible to RPO and to `restore.sh latest`.
 - **RPO** is measured, never scheduled: `backup.sh check` reads
-  the newest snapshot time from the repository, compares its age
-  with 21600s, writes `state/backup/backup-status.json`, and on
-  breach appends to `state/backup/rpo-violations.log` and exits 2.
+  the newest QUALIFIED point (registry ∩ repository ∩ tags),
+  compares its age with 21600s, writes
+  `state/backup/backup-status.json`, and on breach appends to
+  `state/backup/rpo-violations.log` and exits 2.
 
 ## Cadence derivation (start period ≠ RPO)
 
@@ -67,18 +77,27 @@ headroom) and reports `repo_budget_ok: false` + exit 3 when over.
 
 ## Failure semantics
 
-backup / upgrade / production restore share the ops lock
-(`lib/ops.sh`) and refuse to run concurrently against the same
-data directory. Any abnormal exit of `backup.sh run` — command
-failure under `set -e`, the ERR trap, or the `BACKUP_FAIL_AT`
-drill hook — runs one recovery path: services restarted and gate
-reopened if this run stopped/closed them, the failed run recorded
-in `backup-status.json`, lock released by process exit. Drill
-stages: `gate`, `stop`, `snapshot`, `check`, `restart`, `forget`.
+backup / upgrade share the ops lock (`lib/ops.sh`) and refuse
+to run concurrently against the same data directory; an
+unresolved upgrade scene additionally blocks backup entirely
+(the upgrade-in-progress marker, exit 76 — RUNBOOK §3). Any
+abnormal exit of `backup.sh run` — command failure under
+`set -e`, the ERR trap, or the `BACKUP_FAIL_AT` drill hook —
+runs one recovery path. Recovery responsibility is registered
+BEFORE the side effect (`gate_attempted` / `stop_attempted`
+are set before the gate call / compose stop, not after they
+succeed), and cleanup is driven by actual state: services are
+brought back up idempotently (including a partially-stopped
+set) and the gate is reopened whenever a hold is in force.
+Drill stages: `gate`, `gate-probe` (milter stop succeeds, the
+verification probe fails — the partial-success case),
+`stop`, `stop-partial` (first service stops, then compose
+errors), `snapshot`, `check`, `restart`, `forget`.
 
-While the gate is closed, the gate hold (`state/av/gate-hold.json`)
-tells the ClamAV watchdog not to restart the milter; the watchdog
-keeps monitoring and reports `condition: gate_hold`.
+While the gate is closed, the gate hold (authoritative on the
+scan host — see RUNBOOK §0) tells the ClamAV watchdog not to
+restart the milter; the watchdog keeps monitoring and reports
+`condition: gate_hold`.
 
 ## Restore
 

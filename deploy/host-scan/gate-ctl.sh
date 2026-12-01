@@ -14,16 +14,30 @@
 #   start-milter   start clamav-milter if not running; wait until
 #                  the process is present
 #   milter-status  print "running" or "stopped"; exit 0/1
+#   hold-set HOLDER [REASON]
+#                  write the gate hold INTO THE SCAN HOST'S OWN
+#                  state directory ($AV_STATE_DIR/gate-hold.json,
+#                  the file this host's watchdog reads). This is
+#                  the authoritative hold (GPT P2 review round 2,
+#                  P2-06-R1-R1 item A): a hold that only exists on
+#                  the mail host cannot stop this host's watchdog
+#                  from restarting the milter.
+#   hold-clear     remove the scan-host gate hold
+#   hold-status    print the hold JSON; exit 1 when no hold
 #
 # Environment:
 #   CLAMAV_CONTAINER   container running clamd + clamav-milter
 #                      (default: suzumail-scan-clamav)
 #   MILTER_CONF        config path inside the container
 #                      (default: /etc/clamav/clamav-milter.conf)
+#   AV_STATE_DIR       watchdog state directory on this host
+#                      (default: /var/lib/suzumail-av)
 set -uo pipefail
 
 CLAMAV_CONTAINER="${CLAMAV_CONTAINER:-suzumail-scan-clamav}"
 MILTER_CONF="${MILTER_CONF:-/etc/clamav/clamav-milter.conf}"
+AV_STATE_DIR="${AV_STATE_DIR:-/var/lib/suzumail-av}"
+HOLD_FILE="$AV_STATE_DIR/gate-hold.json"
 
 _milter_pids() {
   # Live (non-zombie) clamav-milter PIDs. The clamav image's init
@@ -36,6 +50,20 @@ _milter_pids() {
       [ "$st" = "Z" ] || echo "${p#/proc/}"
     done' 2>/dev/null || true
 }
+
+# Forced-command invocation (authorized_keys command=...): sshd
+# runs this script with NO arguments and puts the caller's
+# requested command in SSH_ORIGINAL_COMMAND, whose first word is
+# the remote path the caller used for this script. Re-dispatch on
+# its remaining words so both invocation forms behave the same.
+# (Found by the dual-host simulation: without this, every ssh
+# gate operation died on the usage line and the hold never
+# reached the scan host.)
+if [ -z "${1:-}" ] && [ -n "${SSH_ORIGINAL_COMMAND:-}" ]; then
+  # shellcheck disable=SC2086
+  set -- $SSH_ORIGINAL_COMMAND
+  case "${1:-}" in *gate-ctl.sh) shift ;; esac
+fi
 
 case "${1:-}" in
   stop-milter)
@@ -69,8 +97,25 @@ case "${1:-}" in
     if [ -n "$(_milter_pids)" ]; then echo "running"; exit 0
     else echo "stopped"; exit 1; fi
     ;;
+  hold-set)
+    mkdir -p "$AV_STATE_DIR" || exit 1
+    tmp="$HOLD_FILE.tmp.$$"
+    printf '{"held": true, "held_by": "%s", "pid": null, "since": "%s", "reason": "%s", "origin": "gate-ctl"}\n' \
+      "${2:-ops}" "$(date +%Y-%m-%dT%H:%M:%S%z)" "${3:-write gate closed}" \
+      > "$tmp" || exit 1
+    mv "$tmp" "$HOLD_FILE" || exit 1
+    echo "gate-ctl: gate hold set on scan host ($HOLD_FILE)"
+    ;;
+  hold-clear)
+    rm -f "$HOLD_FILE"
+    echo "gate-ctl: gate hold cleared on scan host"
+    ;;
+  hold-status)
+    if [ -f "$HOLD_FILE" ]; then cat "$HOLD_FILE"
+    else echo "gate-ctl: no hold on scan host"; exit 1; fi
+    ;;
   *)
-    echo "usage: gate-ctl.sh stop-milter|start-milter|milter-status" >&2
+    echo "usage: gate-ctl.sh stop-milter|start-milter|milter-status|hold-set HOLDER [REASON]|hold-clear|hold-status" >&2
     exit 64
     ;;
 esac

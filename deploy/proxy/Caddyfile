@@ -8,16 +8,38 @@
 # under the mail hostname; Bulwark is reachable only through this
 # proxy under the webmail hostname.
 #
-# Management boundary: the management HTTP port (8080) is bound to
-# localhost on the host and is NOT routed here — no /admin, no
-# management API paths are proxied. Administration happens via SSH
-# tunnel to 127.0.0.1:8080 (RUNBOOK.md). What the public 443 does
-# expose is exactly the user surface: JMAP/DAV under the mail
-# hostname and the webmail UI under the webmail hostname, both
-# behind Stalwart/Bulwark authentication. Verification probes for
-# this boundary are listed in README.md (this directory).
+# Management boundary — enforced by THIS file, not by comments
+# (GPT P2 review round 2, P2-06-R1-R1 item C):
+#   * Stalwart's management listener (8080) is published on
+#     127.0.0.1 only (host-mail compose) and has NO route here at
+#     all. Administration happens via SSH tunnel to 127.0.0.1:8080
+#     (RUNBOOK.md).
+#   * On top of that, the management-surface path prefixes are
+#     refused AT THE EDGE on the mail hostname (defense in depth):
+#     the @mgmt matcher below answers 404 from the proxy itself,
+#     so those paths never reach Stalwart whatever its listeners
+#     serve. Verified by unauthenticated probes (README.md in this
+#     directory): /admin -> 404 from the proxy, /jmap/session ->
+#     401 from Stalwart.
+#
+# Upstream TLS (also item C): Caddy verifies the upstream
+# certificate by default — chain to a root in the proxy image's
+# trust store AND name match. `tls_server_name` sets both the SNI
+# and the verification name to the mail hostname, which is what
+# Stalwart's (publicly trusted, ACME-issued) certificate is issued
+# for; the container's service name `stalwart` would fail
+# verification. There is deliberately NO tls_insecure_skip_verify
+# anywhere in this file; the wrong-name/502 probe in README.md
+# proves verification is live. (Simulation note: the bench
+# substitutes the sim CA via tls_trusted_ca_certs in its generated
+# copy — the mechanism under test, name verification, is the
+# same.)
 
 {$MAIL_DOMAIN} {
+	# Management-surface paths: refused at the edge, never proxied.
+	@mgmt path /admin /admin/* /management /management/* /api/admin /api/admin/*
+	respond @mgmt 404
+
 	reverse_proxy stalwart:443 {
 		transport http {
 			# Stalwart's certificate is issued for the mail

@@ -31,10 +31,16 @@
 # The SMTP probe always runs against the mail stack itself — the
 # gate state is verified by an SMTP probe, never assumed.
 #
-# Gate hold: gate_tempfail_on sets the gate hold (lib/ops.sh) so the
-# ClamAV watchdog does not restart the milter mid-window;
-# gate_tempfail_off clears it. The hold is coordination state, not
-# the gate itself: the gate is the stopped milter + the probe.
+# Gate hold: gate_tempfail_on sets the gate hold so the ClamAV
+# watchdog does not restart the milter mid-window;
+# gate_tempfail_off clears it. AUTHORITY (P2-06-R1-R1): the hold
+# lives on the SCAN host, in the watchdog's own state directory —
+# with the ssh transport it is written there by gate-ctl.sh
+# (hold-set/hold-clear) BEFORE the milter is stopped; the mail
+# host's local state/av/gate-hold.json is only a mirror. With the
+# local transport the co-located file written via lib/ops.sh is
+# the hold itself. The hold is coordination state, not the gate:
+# the gate is the stopped milter + the probe.
 #
 # Environment:
 #   GATE_TRANSPORT     local (default) | ssh
@@ -86,16 +92,45 @@ _gate_ctl() {
 }
 
 gate_tempfail_on() {
-  # Set the hold FIRST so there is no window where the watchdog can
-  # restart the milter between our stop and its next cycle.
+  # Cross-host hold (GPT P2 review round 2, P2-06-R1-R1 item A):
+  # with the ssh transport, the gate hold must exist ON THE SCAN
+  # HOST — that is where the watchdog reads it. The old code only
+  # wrote the mail host's local file, so in the real dual-host
+  # form the watchdog never saw the hold and could restart the
+  # milter mid-window. Order matters: remote hold FIRST (if this
+  # fails, nothing has been stopped and the gate simply stays
+  # open), then the local mirror, then the stop. If the stop
+  # fails, both holds are cleared again — a hold without a closed
+  # gate would freeze the watchdog's milter management.
+  if [ "$GATE_TRANSPORT" = "ssh" ]; then
+    if ! _gate_ctl hold-set "${GATE_HOLDER:-ops}" "write gate closed"; then
+      gate_log "tempfail_on: FAILED to set the gate hold on the scan host"
+      return 1
+    fi
+    gate_log "tempfail_on: gate hold set on scan host (ssh transport)"
+  fi
+  # Local mirror (observability on the mail host; in the local
+  # transport this file IS the authoritative hold, same directory
+  # the co-located watchdog reads).
   if [ -n "${SUZUMAIL_HOME:-}" ]; then
     gate_hold_set "${GATE_HOLDER:-ops}" "write gate closed" || true
   fi
   if ! _gate_ctl stop-milter; then
     gate_log "tempfail_on: FAILED to stop clamav-milter"
+    if [ "$GATE_TRANSPORT" = "ssh" ]; then
+      _gate_ctl hold-clear >/dev/null 2>&1 || true
+    fi
+    if [ -n "${SUZUMAIL_HOME:-}" ]; then gate_hold_clear || true; fi
     return 1
   fi
   gate_log "tempfail_on: clamav-milter stopped (transport=$GATE_TRANSPORT)"
+  if [ "${GATE_FAIL_MODE:-}" = "probe" ]; then
+    # Drill hook (P2-03-R1-R1 item B): the stop has SUCCEEDED; only
+    # the verification probe fails. Callers must recover from this
+    # partial state (their cleanup reopens the gate).
+    gate_log "tempfail_on: INJECTED probe failure (GATE_FAIL_MODE=probe)"
+    return 1
+  fi
   # Ground-truth check: an inbound DATA attempt must now get 451.
   if python3 "$GATE_LIB_DIR/probe_smtp.py" --host "$PROBE_HOST" \
        --port "$PROBE_PORT" --rcpt "$PROBE_RCPT" --expect 451 \
@@ -115,11 +150,16 @@ gate_milter_start() {
 gate_tempfail_off() {
   gate_milter_start || return 1
   # The milter process is back: the deliberate stop is over, so the
-  # gate hold clears NOW. (If it stayed until the probe passed, a
+  # gate hold clears NOW — on the scan host first (authoritative),
+  # then the local mirror. (If it stayed until the probe passed, a
   # probe-side problem would leave the watchdog locked out of
   # milter management indefinitely — the hold exists to cover the
   # window, not to outlive it. The probe result is still reported
   # and still decides this function's exit code.)
+  if [ "$GATE_TRANSPORT" = "ssh" ]; then
+    _gate_ctl hold-clear \
+      || gate_log "tempfail_off: WARNING: failed to clear the hold on the scan host"
+  fi
   if [ -n "${SUZUMAIL_HOME:-}" ]; then gate_hold_clear || true; fi
   # Wait until the milter answers again (probe DATA -> 250), ~60s.
   local i
