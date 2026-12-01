@@ -3,10 +3,14 @@
 Frozen-spec gates that a fresh deployment must pass, in order. Items
 marked [P0 定案] come from measured P0/P1/P2 results, not preference.
 
-## Host & stack
+## Host & stack （双宿主，P0 定案 D2)
 
+- [ ] Two hosts: mail host (this checklist's machine) + scan host (UMIDORI) joined by the WireGuard link (`link/LINK.md`); scan services answer ONLY on the link address (milter 7357 / clamd 3310 / ssh) and on no public interface.
 - [ ] Host firewall opens exactly 22/25/465/587/993/443/4190 (install.sh does this). POP3 (110/995), plaintext IMAP (143) and management (8080) are NOT reachable from the internet; 8080 answers on localhost only.
+- [ ] Mail-host resource caps sum ≤ the 2GB host class (host-mail compose: 1920MiB); scan-host ClamAV caps ≥ the measured 1.80GiB signature-reload peak (2560MiB each).
+- [ ] Stalwart runs the CANDIDATE image built from this repository (`candidate/candidate-image.env`; binary sha256 recorded), not the upstream image.
 - [ ] `docker compose config` renders with every third-party image pinned by digest; sidecars built from this repo.
+- [ ] HTTPS topology closed: host 443 is owned by the proxy (`proxy/Caddyfile`) — mail hostname → Stalwart, webmail hostname → Bulwark; Stalwart's own 443 is internal-only; management paths are not routed (probe per `proxy/README.md`).
 - [ ] `python3 config/apply-settings.py` (dry-run) shows no unexplained diffs; then `--apply` and a second dry-run shows zero changes.
 - [ ] Listener readback (`x:NetworkListener`) matches the minimal-open set: smtp 25, submission 465 + 587, imaps 993, https 443, managesieve 4190, management http bound to localhost only. No POP3 listener provisioned (the upstream default set includes one on 995 — remove it, and it is never published), no plaintext IMAP listener, no Exchange/EAS listener. [P0 测试栈读回：默认监听集含 pop3/995、无独立 587——部署时按本条调整并读回]
 - [ ] Milter wiring read back from the management API: two `x:MtaMilter` objects, both `tempFailOnError=true`; attachment milter (port 7360) `dataTimeout=120000`; AV milter (port 7357) `dataTimeout=60000`; `clamav-milter.conf` carries `OnInfected Reject` + `OnFail Defer` [P0 第三批：镜像默认不启 milter 且默认只记录放行，这两行缺一不可].
@@ -34,8 +38,8 @@ marked [P0 定案] come from measured P0/P1/P2 results, not preference.
 
 ## Go-live operations
 
-- [ ] ClamAV watchdog systemd units + dead-man timer installed and `av-state.json` is fresh (< 60s old) in `state/av/`.
+- [ ] ClamAV watchdog systemd units + dead-man timer installed ON THE SCAN HOST and `av-state.json` is fresh (< 60s old) in its `state/av/`; the mail host's view of AV state arrives via the scanner's deferred/rescan behavior and link checks.
 - [ ] Storage scanner is cycling (300s) and `scanner-status.json` is fresh in `state/scanner/`.
-- [ ] Backup cron installed (every 6h, RPO ≤ 6h); one full backup drill AND one scratch restore drill have been run on THIS host and logged (RUNBOOK.md procedures).
+- [ ] Backup cron installed per `backup/README.md` (increments every 2h, daily 02:30, `backup.sh check` every 30 min); `backup-status.json` shows `rpo_ok: true` with an offsite-landed newest point; one full backup drill AND one scratch restore drill have been run on THIS host and logged (RUNBOOK.md procedures).
 - [ ] Blacklist patrol cron installed (`patrol/blacklist_check.py`); server IP checked clean before the first production send.
 - [ ] DNS remains the owner's explicit gate: `dns/cloudflare_mail_dns.py` dry-run output reviewed; `--apply` only on the owner's word; PTR set at the provider.

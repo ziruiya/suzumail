@@ -1,0 +1,160 @@
+# SuzuMail MAIL host (dual-host deployment, P0 determination D2).
+#
+# This host is the small (2GB-class) VPS. It runs everything except
+# ClamAV: virus scanning lives on the scan host (UMIDORI) and is
+# reached over the private link (see ../link/LINK.md). There is NO
+# ClamAV service in this file — the previous single-host compose
+# put two ClamAV containers (caps 1280MiB each, below the measured
+# 1.8GiB signature-reload peak) on the 2GB host; GPT's P2 review
+# (P2-06-R1) rejected that as a breach of the frozen D2 route.
+#
+# Resource budget (caps, mail host):
+#   stalwart          1280 MiB   (frozen 2GB-baseline share)
+#   bulwark            256 MiB
+#   attachlimit        128 MiB
+#   storage-scanner    192 MiB   (was unset in the old compose)
+#   proxy (caddy)       64 MiB
+#   total caps        1920 MiB  <= 2048 MiB host class
+# WireGuard itself is a host service (kernel), no container budget.
+#
+# Stalwart image: the M-20-reviewed SuzuMail candidate built from
+# this repository (../candidate/), pinned via CANDIDATE_IMAGE in
+# .env — never the upstream image, never a floating tag.
+services:
+  stalwart:
+    image: ${CANDIDATE_IMAGE:?set CANDIDATE_IMAGE in .env (see ../candidate/)}
+    container_name: suzumail-stalwart
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ:-Asia/Tokyo}
+      # Bootstrap/emergency only: set in .env for first boot, REMOVE
+      # once the real admin account exists (RUNBOOK.md section 4).
+      STALWART_RECOVERY_ADMIN: "${STALWART_RECOVERY_ADMIN:-}"
+    ports:
+      - "25:25"       # SMTP inbound
+      - "465:465"     # SMTPS submission
+      - "587:587"     # SMTP submission (STARTTLS, auth over TLS only)
+      - "993:993"     # IMAPS
+      - "4190:4190"   # ManageSieve
+      - "127.0.0.1:8080:8080"  # management HTTP — localhost only,
+                               # reached via SSH tunnel, never routed
+                               # by the public proxy (../proxy/)
+      # NOTE: no 443 here. The host 443 belongs to the proxy, which
+      # routes mail.<domain> to stalwart:443 over the internal
+      # network and webmail.<domain> to Bulwark (../proxy/Caddyfile).
+    volumes:
+      - ./stalwart/etc:/etc/stalwart
+      - ./stalwart/data:/var/lib/stalwart
+    mem_limit: 1280m
+    cpus: 2.0
+    networks:
+      - internal
+      - link        # to reach the scan host's milter over the
+                    # private link (production: WireGuard; the
+                    # milter object points at the link address)
+    depends_on:
+      - attachlimit
+
+  bulwark:
+    image: ghcr.io/bulwarkmail/webmail@sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307
+    container_name: suzumail-bulwark
+    restart: unless-stopped
+    environment:
+      JMAP_SERVER_URL: "https://stalwart:443"
+      # Trust the mail server's certificate properly: mount the CA
+      # (or use a public CA cert on Stalwart). NEVER ship
+      # NODE_TLS_REJECT_UNAUTHORIZED=0 outside the P0 test stack.
+      NODE_EXTRA_CA_CERTS: "/certs/ca.pem"
+    volumes:
+      - ./bulwark/data:/app/data
+      - ./certs:/certs:ro
+    mem_limit: 256m
+    cpus: 1.0
+    networks:
+      - internal
+    depends_on:
+      - stalwart
+
+  attachlimit:
+    # Attachment-total milter (P1): DATA-stage, fail-closed. Local
+    # to the mail host (it is a lightweight stream parser, not a
+    # signature engine — the D2 split is about ClamAV's footprint).
+    build: ../milter-attachment-limit
+    image: suzumail/attach-limit-milter:1.0.0
+    container_name: suzumail-attachlimit
+    restart: unless-stopped
+    environment:
+      ATTACH_LIMIT_BYTES: "26214400"
+      ATTACH_LIMIT_PORT: "7360"
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - internal
+
+  storage-scanner:
+    # Storage-entry periodic scanner (P2 batch1). The scheduler and
+    # JMAP side live here (next to the mailboxes); the scan ENGINE
+    # (clamd) lives on the scan host and is reached over the link —
+    # scanner config points clamd at the link address. When the
+    # link or clamd is down the scanner defers and registers mail
+    # as unscanned; it never marks unscanned mail as scanned.
+    build: ../storage-scanner
+    image: suzumail/storage-scanner:1.0.0
+    container_name: suzumail-storage-scanner
+    restart: unless-stopped
+    environment:
+      SUZUMAIL_SCAN_PW_USER: "${SUZUMAIL_SCAN_PW_USER:?set in .env}"
+      SUZUMAIL_SCAN_PW_NOTIFIER: "${SUZUMAIL_SCAN_PW_NOTIFIER:?set in .env}"
+    volumes:
+      - ./storage-scanner.json:/etc/suzumail/storage-scanner.json:ro
+      - ./state/scanner:/var/lib/suzumail-scanner
+      - ./state/av:/var/lib/suzumail-av:ro
+    mem_limit: 192m
+    cpus: 0.5
+    networks:
+      - internal
+      - link
+    depends_on:
+      - stalwart
+
+  proxy:
+    # The single public HTTPS entry (host port 443). Routes:
+    #   mail.<domain>    -> stalwart:443  (JMAP / DAV)
+    #   webmail.<domain> -> bulwark:3000
+    # Management surface is NOT routed here (see ../proxy/).
+    image: caddy:2@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    container_name: suzumail-proxy
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    volumes:
+      - ../proxy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/data:/data
+      - ./caddy/config:/config
+    environment:
+      MAIL_DOMAIN: "${MAIL_DOMAIN:?set in .env}"
+      WEBMAIL_DOMAIN: "${WEBMAIL_DOMAIN:?set in .env}"
+    mem_limit: 64m
+    cpus: 0.25
+    networks:
+      - internal
+    depends_on:
+      - stalwart
+      - bulwark
+
+networks:
+  internal:
+    # Explicit subnet: a restore/upgrade must never depend on
+    # Docker's predefined pool allocation (exhaustion observed on
+    # busy hosts in the P2 drills).
+    ipam:
+      config:
+        - subnet: 10.248.0.0/24
+  link:
+    # Production: this "network" is the WireGuard tunnel to the
+    # scan host — in the host-net form the stalwart container uses
+    # the host's routing and this network is a no-op placeholder.
+    # Test/simulation: an external bridge shared with the scan
+    # project (see host-scan/).
+    external: true
+    name: ${LINK_NETWORK:-suzumail-link}

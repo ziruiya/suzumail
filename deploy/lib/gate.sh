@@ -1,35 +1,62 @@
 #!/usr/bin/env bash
-# SuzuMail write-gate (shared by backup.sh and upgrade.sh).
+# SuzuMail write-gate (shared by backup.sh and restore.sh; upgrade.sh
+# uses lib/isolation.sh instead — see below).
 #
 # 定版操作序列 (p0-determinations-draft.md section 1, "明确停写窗口"):
-#   gate_tempfail_on   -> inbound SMTP gets a genuine 451 at DATA stage
-#                         (sender MTAs queue and retry; nothing bounces,
-#                         nothing is lost), and submissions are tempfailed
-#                         the same way. Implemented by stopping the
-#                         clamav-milter process inside the ClamAV
-#                         container: Stalwart's AV milter object is
-#                         configured OnFail Defer + tempFailOnError=true,
-#                         exactly the mechanism the ClamAV watchdog uses
-#                         for stale signature databases.
-#   (then the caller stops the services -> every remaining write path,
-#    IMAP APPEND / JMAP included, is blocked at the stopped service)
-#   gate_tempfail_off  -> starts clamav-milter again after the services
-#                         are back; callers verify with probe_smtp.py.
+#   gate_tempfail_on   -> inbound SMTP gets a genuine 451 at DATA
+#                         stage (sender MTAs queue and retry; nothing
+#                         bounces, nothing is lost), and submissions
+#                         are tempfailed the same way. Implemented by
+#                         stopping the clamav-milter process:
+#                         Stalwart's AV milter object is configured
+#                         OnFail Defer + tempFailOnError=true, exactly
+#                         the mechanism the ClamAV watchdog uses for
+#                         stale signature databases.
+#   (then the caller stops the services -> every remaining write
+#    path, IMAP APPEND / JMAP included, is blocked at the stopped
+#    service)
+#   gate_tempfail_off  -> starts clamav-milter again after the
+#                         services are back; callers verify with
+#                         probe_smtp.py.
 #
-# The gate state is verified by an SMTP probe, never assumed.
+# Transports (GPT P2 review P2-06-R1: the gate must speak the remote
+# architecture). Where the milter lives decides how it is driven:
+#   GATE_TRANSPORT=local   docker exec against $CLAMAV_CONTAINER on
+#                          this host (single-host test stack only).
+#   GATE_TRANSPORT=ssh     ssh to the scan host and run its
+#                          host-scan/gate-ctl.sh there. This is the
+#                          production dual-host form (D2): ClamAV
+#                          runs on UMIDORI; the mail host never
+#                          issues docker commands against it.
+# The SMTP probe always runs against the mail stack itself — the
+# gate state is verified by an SMTP probe, never assumed.
+#
+# Gate hold: gate_tempfail_on sets the gate hold (lib/ops.sh) so the
+# ClamAV watchdog does not restart the milter mid-window;
+# gate_tempfail_off clears it. The hold is coordination state, not
+# the gate itself: the gate is the stopped milter + the probe.
 #
 # Environment:
-#   CLAMAV_CONTAINER   container running clamd + clamav-milter
-#                      (default: suzumail-clamav)
+#   GATE_TRANSPORT     local (default) | ssh
+#   GATE_SSH_TARGET    e.g. suzumail-scan@10.8.0.2 (ssh transport)
+#   GATE_SSH_IDENTITY  ssh key file (optional)
+#   GATE_CTL_REMOTE    remote gate-ctl.sh path
+#                      (default: /opt/suzumail-scan/gate-ctl.sh)
+#   CLAMAV_CONTAINER   local transport container (default differs by
+#                      topology: suzumail-clamav single-host)
 #   PROBE_HOST/PROBE_PORT/PROBE_RCPT   SMTP probe target
 #                      (defaults: 127.0.0.1 / 25 / probe@nopei.com)
 #   GATE_LOG           file to append gate events to (optional)
 
+: "${GATE_TRANSPORT:=local}"
 : "${CLAMAV_CONTAINER:=suzumail-clamav}"
 : "${PROBE_HOST:=127.0.0.1}"
 : "${PROBE_PORT:=25}"
 : "${PROBE_RCPT:=probe@nopei.com}"
 GATE_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=ops.sh
+[ -n "${SUZUMAIL_HOME:-}" ] && [ -f "$GATE_LIB_DIR/ops.sh" ] \
+  && source "$GATE_LIB_DIR/ops.sh" || true
 
 gate_log() {
   local line="[gate $(date +%Y-%m-%dT%H:%M:%S%z)] $*"
@@ -37,38 +64,38 @@ gate_log() {
   [ -n "${GATE_LOG:-}" ] && echo "$line" >> "$GATE_LOG" || true
 }
 
-_milter_pids() {
-  # PIDs of live (non-zombie) clamav-milter processes in the container.
-  # The clamav image's init does not reap children, so a killed milter
-  # lingers as a zombie; the watchdog learned this the hard way
-  # (p2-batch1) -- state Z must not count as alive.
-  docker exec "$CLAMAV_CONTAINER" sh -c '
-    for p in /proc/[0-9]*; do
-      [ "$(cat $p/comm 2>/dev/null)" = "clamav-milter" ] || continue
-      st=$(awk "{print \$3}" $p/stat 2>/dev/null)
-      [ "$st" = "Z" ] || echo "${p#/proc/}"
-    done' 2>/dev/null || true
+_gate_ctl() {
+  # $1 = stop-milter|start-milter|milter-status
+  case "$GATE_TRANSPORT" in
+    local)
+      CLAMAV_CONTAINER="$CLAMAV_CONTAINER" \
+        "$GATE_LIB_DIR/../host-scan/gate-ctl.sh" "$1"
+      ;;
+    ssh)
+      local idargs=()
+      [ -n "${GATE_SSH_IDENTITY:-}" ] && idargs=(-i "$GATE_SSH_IDENTITY")
+      ssh -o BatchMode=yes -o ConnectTimeout=10 "${idargs[@]}" \
+        "${GATE_SSH_TARGET:?GATE_SSH_TARGET required for ssh transport}" \
+        "${GATE_CTL_REMOTE:-/opt/suzumail-scan/gate-ctl.sh} $1"
+      ;;
+    *)
+      gate_log "unknown GATE_TRANSPORT=$GATE_TRANSPORT"
+      return 2
+      ;;
+  esac
 }
 
 gate_tempfail_on() {
-  local pids i
-  pids="$(_milter_pids)"
-  if [ -z "$pids" ]; then
-    gate_log "tempfail_on: clamav-milter already stopped"
-  else
-    docker exec "$CLAMAV_CONTAINER" sh -c "kill $pids" \
-      || { gate_log "tempfail_on: FAILED to stop clamav-milter"; return 1; }
-    gate_log "tempfail_on: stop signal sent to clamav-milter pid(s) $pids"
-    # clamav-milter can take seconds to actually exit; wait for the
-    # process to be gone (zombie-aware) before probing, max ~30s.
-    for i in $(seq 1 15); do
-      [ -z "$(_milter_pids)" ] && break
-      sleep 2
-    done
-    [ -z "$(_milter_pids)" ] \
-      || { gate_log "tempfail_on: milter still alive after 30s"; return 1; }
-    gate_log "tempfail_on: clamav-milter confirmed stopped"
+  # Set the hold FIRST so there is no window where the watchdog can
+  # restart the milter between our stop and its next cycle.
+  if [ -n "${SUZUMAIL_HOME:-}" ]; then
+    gate_hold_set "${GATE_HOLDER:-ops}" "write gate closed" || true
   fi
+  if ! _gate_ctl stop-milter; then
+    gate_log "tempfail_on: FAILED to stop clamav-milter"
+    return 1
+  fi
+  gate_log "tempfail_on: clamav-milter stopped (transport=$GATE_TRANSPORT)"
   # Ground-truth check: an inbound DATA attempt must now get 451.
   if python3 "$GATE_LIB_DIR/probe_smtp.py" --host "$PROBE_HOST" \
        --port "$PROBE_PORT" --rcpt "$PROBE_RCPT" --expect 451 \
@@ -81,30 +108,20 @@ gate_tempfail_on() {
 }
 
 gate_milter_start() {
-  # Process-only milter start (no probe): used by upgrade.sh after the
-  # image swap, so isolated verification runs against a fully
-  # functional stack while the deployment is still network-isolated.
-  local i
-  if [ -n "$(_milter_pids)" ]; then
-    gate_log "milter_start: clamav-milter already running"
-    return 0
-  fi
-  docker exec -d "$CLAMAV_CONTAINER" \
-    clamav-milter -c /etc/clamav/clamav-milter.conf \
-    || { gate_log "milter_start: FAILED to start clamav-milter"; return 1; }
-  for i in $(seq 1 15); do
-    [ -n "$(_milter_pids)" ] && break
-    sleep 2
-  done
-  [ -n "$(_milter_pids)" ] \
-    || { gate_log "milter_start: milter process did not appear"; return 1; }
-  gate_log "milter_start: clamav-milter running"
+  # Process-only milter start (no probe).
+  _gate_ctl start-milter
 }
 
 gate_tempfail_off() {
-  local i
   gate_milter_start || return 1
-  # Wait until the milter answers again (probe DATA -> 250), max ~60s.
+  # The milter process is back: the deliberate stop is over, so the
+  # gate hold clears NOW. (If it stayed until the probe passed, a
+  # probe-side problem would leave the watchdog locked out of
+  # milter management indefinitely — the hold exists to cover the
+  # window, not to outlive it. The probe result is still reported
+  # and still decides this function's exit code.)
+  if [ -n "${SUZUMAIL_HOME:-}" ]; then gate_hold_clear || true; fi
+  # Wait until the milter answers again (probe DATA -> 250), ~60s.
   local i
   for i in $(seq 1 12); do
     if python3 "$GATE_LIB_DIR/probe_smtp.py" --host "$PROBE_HOST" \

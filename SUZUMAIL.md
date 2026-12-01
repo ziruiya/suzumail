@@ -35,11 +35,13 @@
 
 剔除时 `crates/scim`、`crates/scim-proto` 两 crate 被整 crate 剔空（全部源文件属 SEL），只剩 Cargo.toml 空壳仍留在 workspace 与依赖图中，致 cargo 在 manifest 加载阶段失败。本次修复只动清单：从根 Cargo.toml 的 members/default-members、crates/main 与 crates/http 的依赖与 enterprise feature 中摘除 scim 引用，删除两个空壳 crate 目录，Cargo.lock 相应剪枝（821→817 包），零 .rs 源码改动。修复后本树以社区组 feature 构建成功，产物 /api/schema 的 sha256 与上游源码 schema_oss.json.gz 完全一致、JMAP 能力集 18 项与上游社区构建逐项对齐——即本树可构建出与上游社区版能力面一致的社区版。证据：构建差分与修复全过程留档于部署侧 research/p0-build-diff.md 与 p0-build-fix.md。
 
-## 部署外层 deploy/（2026-12-01，P2 定版成套）
+## 部署外层 deploy/（2026-12-01，P2 定版成套；P2 返工批按 GPT 关账复审修订）
 
-`deploy/` 已按冻结规格（SPEC v0.3）定版成套，全部在 UMIDORI 测试栈实景演练后冻结，细节见 `deploy/README.md`、`deploy/RUNBOOK.md`、`deploy/DEPLOY-CHECKLIST.md`：
+`deploy/` 已按冻结规格（SPEC v0.3）定版成套，全部在 UMIDORI 测试台实景演练后冻结，细节见 `deploy/README.md`、`deploy/RUNBOOK.md`、`deploy/DEPLOY-CHECKLIST.md`：
 
-- **全栈 compose**：Stalwart（digest 钉版）＋ Bulwark ＋ ClamAV milter ＋ 附件合计 milter（P1）＋ 扫描侧 clamd ＋ 存储入口周期扫描器（P2）；特征库看门狗以宿主 systemd 运行。协议最小开放：只发布 25/465/587/993/443/4190，POP3 默认关、明文认证禁止、无 Exchange、管理口仅 localhost。
+- **双宿主部署（P0 定案 D2）**：邮件宿主（2GB 级 VPS）跑 Stalwart（候选镜像）＋Bulwark＋附件 milter＋存储扫描器＋HTTPS 代理（compose 上限合计 1920MiB）；扫描宿主（UMIDORI）跑 ClamAV 实时＋存储双引擎（上限各 2560MiB，覆盖实测 1.80GiB 签名重载峰值）＋看门狗/死手＋异地备份仓。两宿主以 WireGuard 私有链路相连（`deploy/link/`），链路断开即入站 451 临拒（fail-closed）。Stalwart 镜像为本仓 M-20 审查树的候选构建（`deploy/candidate/`，二进制 sha256 与镜像 id 钉版），不再直用上游镜像。
 - **配置定版**：`deploy/config/settings-manifest.json` ＋ `apply-settings.py`（幂等、默认 dry-run）承载全部定版值——限额表（缓存合计 451MiB 等）、`x:MtaStageData.maxMessageSize=41,943,044`（δ 补偿，有效线长上限恰 40MiB）、authBan 10 次/1h＋封禁 1200s、发件域→收件人节流 200/h、双 milter fail-closed 与 dataTimeout 定版（附件 120s / AV 60s）。
-- **备份/恢复/升级**：共用「明确停写窗口」机制（关闸＝停 AV milter 使 SMTP DATA 真 451 临拒、探针验证 → 停机一致性快照 data/blob/config/密钥四件＋sha256 清单）。契约 RPO ≤6h（6 小时 cron）、RTO ≤4h（25GB/10 万封演练实测：备份全程 2 分 52 秒、scratch 恢复至可验证 1 分 49 秒）。`upgrade.sh` 实现提交点语义：提交点（解除写入隔离）前失败自动整目录回滚，提交点后脚本硬编码拒绝无条件回滚。
+- **备份生命周期（M-18）**：停写窗口一致性恢复点改用 restic 落异地加密仓（UMIDORI）；RPO 以「最新已落地恢复点年龄」实测判定（`backup.sh check`＋违规记录），增量每 2 小时（周期由实测周期时间推导、与 RPO 解耦）、每日全备、保留 48h/日 30 天/月 3 个月，去重存储消除全量 tar 的容量爆炸；备份/升级/恢复共用 ops 互斥锁，看门狗尊重 gate hold 不与停写窗口抢 milter。
+- **恢复**：强制空目录干净恢复（拒绝覆盖与误指生产目录）、scratch 网络出站隔离（恢复队列物理上不可外投）、验证套件含附件/联系人/日历/认证/密钥对账，RTO 计时边界定版。
+- **升级**：nftables 网络层写入隔离（脚本建立并探针验证、与 AV 进程状态独立、看门狗无权解除）→快照→隔离验证→提交时把新镜像持久化进基线 compose 并实证→解除隔离为提交点；回滚为整目录恢复（失败树整棵移走）；异常退出保持隔离待 `recover`，提交后硬编码拒绝无条件回滚。
 - **管理员紧急恢复**：M-16 契约经用户 2026-12-01 批准变更——Stalwart TOTP 无用户恢复码，正式恢复路径为管理面替换凭据（步骤见 RUNBOOK §4，P0 第九批实测走通）。

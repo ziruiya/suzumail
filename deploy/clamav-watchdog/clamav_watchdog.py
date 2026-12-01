@@ -205,8 +205,29 @@ class Watchdog:
         self.state_path = os.path.join(self.state_dir, "av-state.json")
         self.heartbeat_path = os.path.join(self.state_dir,
                                            "watchdog-heartbeat")
+        # Gate hold (lib/ops.sh): while a stop-write window is open,
+        # backup/restore stop the milter ON PURPOSE. The watchdog
+        # must not fight them — it keeps monitoring and publishing
+        # state, but performs no kill/start actions. Path defaults to
+        # <state_dir>/gate-hold.json (same file gate.sh writes).
+        self.gate_hold_path = cfg.get(
+            "gate_hold_path",
+            os.path.join(self.state_dir, "gate-hold.json"))
         self._blocked = False       # we made the milter unavailable
         self._prev_condition = None
+
+    def gate_hold(self):
+        """Parsed gate-hold dict, or None when no hold is in force.
+        A malformed hold file is treated as NO hold only after being
+        reported in the state file by the caller; safety-wise the
+        gate itself is the stopped milter + probe, the hold is pure
+        coordination."""
+        try:
+            with open(self.gate_hold_path) as f:
+                hold = json.load(f)
+            return hold if hold.get("held") else None
+        except (OSError, ValueError):
+            return None
 
     def sig_epoch(self):
         override = self.cfg.get("sig_override_file")
@@ -231,7 +252,17 @@ class Watchdog:
             sig_status = "fresh"
         unavailable_needed = stale or not clamd_ok or epoch is None
         alerts = []
-        if unavailable_needed and milter_ok:
+        hold = self.gate_hold()
+        if hold is not None:
+            # Deliberate stop (stop-write window): monitor only.
+            if self._prev_condition != "gate_hold":
+                self.log.info(
+                    "gate_hold_active",
+                    held_by=hold.get("held_by"),
+                    detail="milter state is operator-controlled; "
+                           "watchdog will not kill or start it")
+            self._prev_condition = "gate_hold"
+        elif unavailable_needed and milter_ok:
             if self.sys.kill_milter():
                 self._blocked = True
                 # SIGTERM exit is not instantaneous (and a zombie can
@@ -248,7 +279,7 @@ class Watchdog:
                         "clamd unreachable or signature state unknown"))
                 alerts.append(a)
                 self.log.alert("milter_blocked", detail=a)
-        if not unavailable_needed and not milter_ok:
+        if hold is None and not unavailable_needed and not milter_ok:
             if self.sys.start_milter():
                 for _ in range(20):
                     milter_ok = self.sys.milter_running()
@@ -260,11 +291,12 @@ class Watchdog:
                     alerts.append(a)
                     self.log.alert("milter_restored", detail=a)
                     self._blocked = False
-        if not unavailable_needed and milter_ok:
+        if hold is None and not unavailable_needed and milter_ok:
             # Also covers a milter restored by someone else: the
             # blocked flag must never outlive the actual block.
             self._blocked = False
-        condition = ("stale" if stale else
+        condition = ("gate_hold" if hold is not None else
+                     "stale" if stale else
                      "clamd_down" if not clamd_ok else
                      "unknown" if epoch is None else "ok")
         if condition != self._prev_condition:
@@ -281,6 +313,7 @@ class Watchdog:
             "clamd_ok": clamd_ok,
             "milter_running": milter_ok,
             "milter_blocked_by_watchdog": self._blocked,
+            "gate_hold": hold,
             "condition": condition,
             "alerts": alerts,
         }

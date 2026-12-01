@@ -1,37 +1,155 @@
 #!/usr/bin/env bash
-# SuzuMail restore — materialize a backup snapshot into a scratch
-# instance (or, with --into-production, back into the live deploy root;
-# that path is an incident procedure, see RUNBOOK.md).
+# SuzuMail restore — materialize a backup recovery point into a
+# scratch instance (or, with --into-production, back into the live
+# deploy root; that path is an incident procedure, see RUNBOOK.md).
 #
-# Scratch form (default): extracts data/config/keys into TARGET_DIR,
-# writes a scratch compose file with offset ports, and starts ONLY the
-# stalwart service so the restored data can be verified (login, counts,
-# sampled content, settings readback) without touching the live stack.
+# Rework per GPT P2 review P2-04-R1. The previous implementation
+# extracted tar pieces over whatever was already in the target
+# (overlay restore — files absent from the snapshot survived) and
+# reported success even when the instance never answered. Now:
+#
+#   * TARGET must be nonexistent or an EMPTY directory; a non-empty
+#     target is refused (exit 5). A target that resolves to the
+#     live deploy root, or is mounted by a running container, is
+#     refused (exit 6) — a restore can never land on the active
+#     production tree by mistake.
+#   * restic restore --verify re-checks every restored file's
+#     content hash against the repository; checksum/verify failure,
+#     startup failure and readiness timeout all exit nonzero.
+#   * The scratch instance is OUTBOUND-ISOLATED: its compose
+#     network is `internal: true` (no NAT, no egress) and no SMTP
+#     port is published, so a restored outbound queue cannot
+#     deliver anything anywhere — no duplicate deliveries, ever.
+#     Verification of this property is part of the drill
+#     (restore/README.md).
+#   * RTO timing is defined and printed: t0 = this script's start
+#     (in a real incident: the moment the restore is invoked after
+#     fault declaration; in a drill: the fault-injection moment is
+#     recorded by the driver and passed as DRILL_T0). t_end = the
+#     moment the verification suite passes (service answering +
+#     auth + counts + sampled content + attachments + contacts +
+#     calendar + keys). The phases in between are timestamped.
 #
 # Usage:
-#   ./restore.sh SNAPSHOT_DIR TARGET_DIR
+#   ./restore.sh SNAPSHOT_ID|latest TARGET_DIR
+#   ./restore.sh SNAPSHOT_ID --into-production   (incident only)
 # Environment:
-#   SCRATCH_HTTP_PORT   (default 29080)  management/JMAP http
-#   SCRATCH_HTTPS_PORT  (default 28443)
-#   SCRATCH_IMAPS_PORT  (default 28993)
-#   STALWART_IMAGE      (default: production digest pin)
-#   STALWART_RECOVERY_ADMIN  passed through if set (bootstrap/emergency)
-set -euo pipefail
+#   RESTIC_REPOSITORY / RESTIC_PASSWORD_FILE   (as backup.sh)
+#   SUZUMAIL_HOME        live deploy root (for the refusal checks
+#                        and the production path)
+#   SCRATCH_SUBNET       (default 10.253.0.0/24) — explicit because
+#                        Docker's predefined pools can be exhausted
+#   SCRATCH_IP           (output) bridge IP of the scratch instance;
+#                        verification addresses it there: published
+#                        ports have no working return path on an
+#                        internal:true network (P2 drill finding),
+#                        while host->container via the bridge works
+#                        and container->outside stays impossible.
+#   STALWART_IMAGE       image for the scratch instance (default:
+#                        the candidate pin from candidate/)
+#   VERIFY_CMD           verification command run at the end
+#                        (default: python3 restore/verify_restore.py)
+set -Eeuo pipefail
 
-SNAP="${1:?usage: restore.sh SNAPSHOT_DIR TARGET_DIR}"
-TARGET="${2:?usage: restore.sh SNAPSHOT_DIR TARGET_DIR}"
-IMAGE="${STALWART_IMAGE:-stalwartlabs/stalwart@sha256:79ea09d25baad7e074d8df53db474571c5dc62621298e35e09e9cfd764333ed8}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+SUZUMAIL_HOME="${SUZUMAIL_HOME:-$(cd "$SCRIPT_DIR/.." && pwd)}"
+export SUZUMAIL_HOME
+T0="${DRILL_T0:-$(date +%s)}"
+phase() { echo "[restore] +$(( $(date +%s) - T0 ))s $*"; }
 
-[ -d "$SNAP" ] || { echo "snapshot dir not found: $SNAP" >&2; exit 1; }
-( cd "$SNAP" && sha256sum -c SHA256SUMS ) \
-  || { echo "snapshot checksum verification FAILED — refusing to restore" >&2; exit 1; }
-echo "[restore] snapshot checksums OK"
+SNAP="${1:?usage: restore.sh SNAPSHOT_ID|latest TARGET_DIR}"
+MODE="${2:-}"
+[ -n "$MODE" ] || { echo "usage: restore.sh SNAPSHOT_ID|latest TARGET_DIR | SNAPSHOT_ID --into-production" >&2; exit 64; }
 
-mkdir -p "$TARGET"
-tar -xf "$SNAP/data.tar"   -C "$TARGET"
-tar -xf "$SNAP/config.tar" -C "$TARGET"
-if [ -f "$SNAP/keys.tar" ]; then tar -xf "$SNAP/keys.tar" -C "$TARGET"; fi
+restic_cmd() {
+  RESTIC_PASSWORD_FILE="${RESTIC_PASSWORD_FILE:-$SUZUMAIL_HOME/.restic-password}" \
+    restic -r "${RESTIC_REPOSITORY:?RESTIC_REPOSITORY not set}" "$@"
+}
 
+# --- resolve + verify the recovery point --------------------------------
+phase "resolving snapshot $SNAP"
+if [ "$SNAP" = "latest" ]; then
+  SNAP_ID="$(restic_cmd snapshots --json --latest 1 \
+    | python3 -c 'import json,sys
+snaps = json.load(sys.stdin)
+print(snaps[-1]["short_id"] if snaps else "")')"
+else
+  SNAP_ID="$(restic_cmd snapshots --json \
+    | python3 -c 'import json,sys
+snaps = json.load(sys.stdin)
+want = "'"$SNAP"'"
+m = [s["short_id"] for s in snaps if s["short_id"].startswith(want) or s["id"].startswith(want)]
+print(m[0] if m else "")')"
+fi
+[ -n "$SNAP_ID" ] || { echo "[restore] snapshot not found: $SNAP" >&2; exit 1; }
+echo "[restore] snapshot: $SNAP_ID"
+
+# --- target safety --------------------------------------------------------
+if [ "$MODE" = "--into-production" ]; then
+  TARGET="$SUZUMAIL_HOME"
+  echo "[restore] PRODUCTION restore into $TARGET (incident procedure)"
+  # shellcheck source=../lib/ops.sh
+  source "$SCRIPT_DIR/../lib/ops.sh"
+  ops_lock_acquire restore
+  docker compose -f "$SUZUMAIL_HOME/docker-compose.yml" stop >/dev/null 2>&1 || true
+  # Move the live tree aside; never overlay a snapshot onto it.
+  ASIDE="$SUZUMAIL_HOME/.restore-aside-$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$ASIDE"
+  for d in stalwart/data stalwart/etc; do
+    [ -e "$SUZUMAIL_HOME/$d" ] && mv "$SUZUMAIL_HOME/$d" "$ASIDE/"
+  done
+  echo "[restore] live tree moved aside to $ASIDE"
+else
+  TARGET="$MODE"
+  TARGET_ABS="$(realpath -m "$TARGET")"
+  HOME_ABS="$(realpath -m "$SUZUMAIL_HOME")"
+  if [ "$TARGET_ABS" = "$HOME_ABS" ] || [[ "$TARGET_ABS" == "$HOME_ABS"/* ]]; then
+    echo "[restore] REFUSED: target is inside the live deploy root ($HOME_ABS)" >&2
+    exit 6
+  fi
+  if docker ps --format '{{.Mounts}}' | tr ',' '\n' | grep -qx "$TARGET_ABS"; then
+    echo "[restore] REFUSED: target is mounted by a running container" >&2
+    exit 6
+  fi
+  if [ -e "$TARGET" ] && [ -n "$(ls -A "$TARGET" 2>/dev/null)" ]; then
+    echo "[restore] REFUSED: target directory is not empty: $TARGET" >&2
+    echo "[restore] restores are clean-room only; pick an empty target." >&2
+    exit 5
+  fi
+  mkdir -p "$TARGET"
+fi
+
+# --- materialize (clean room: target is empty by the checks above) --------
+phase "restic restore --verify of $SNAP_ID into $TARGET"
+restic_cmd restore "$SNAP_ID" --target "$TARGET" --verify \
+  || { echo "[restore] restic restore/verify FAILED" >&2; exit 1; }
+# restic recreates the snapshot's original absolute path hierarchy
+# under the target. Flatten it: the snapshot holds exactly one tree
+# (the deploy root at backup time); move its contents to the target
+# root so the layout is ./stalwart/..., ./docker-compose.yml, ...
+if [ ! -d "$TARGET/stalwart" ]; then
+  FOUND="$(find "$TARGET" -maxdepth 8 -type d -name stalwart -print -quit)"
+  if [ -n "$FOUND" ]; then
+    SRC_ROOT="$(dirname "$FOUND")"
+    shopt -s dotglob
+    mv "$SRC_ROOT"/* "$TARGET"/
+    shopt -u dotglob
+    # prune the now-empty hierarchy
+    find "$TARGET" -depth -type d -empty -delete 2>/dev/null || true
+    echo "[restore] flattened restored tree from $SRC_ROOT"
+  fi
+fi
+[ -d "$TARGET/stalwart/data" ] \
+  || { echo "[restore] restored tree has no stalwart/data — wrong snapshot?" >&2; exit 1; }
+phase "materialized and content-verified"
+
+if [ "$MODE" = "--into-production" ]; then
+  echo "[restore] production tree restored from $SNAP_ID; start the stack and verify per RUNBOOK.md section 2."
+  exit 0
+fi
+
+# --- scratch instance -------------------------------------------------------
+IMAGE="${STALWART_IMAGE:-suzumail/stalwart:1.2.0-suzu.1}"
 cat > "$TARGET/docker-compose.scratch.yml" <<EOF
 name: suzumail-scratch
 services:
@@ -41,21 +159,19 @@ services:
     restart: "no"
     environment:
       STALWART_RECOVERY_ADMIN: "${STALWART_RECOVERY_ADMIN:-}"
-    ports:
-      - "127.0.0.1:${SCRATCH_HTTP_PORT:-29080}:8080"
-      - "127.0.0.1:${SCRATCH_HTTPS_PORT:-28443}:443"
-      - "127.0.0.1:${SCRATCH_IMAPS_PORT:-28993}:993"
     volumes:
       - ./stalwart/etc:/etc/stalwart
       - ./stalwart/data:/var/lib/stalwart
     networks:
       - scratch
-# Explicit subnet: on hosts running many Compose projects, Docker's
-# predefined address pools can be exhausted ("all predefined address
-# pools have been fully subnetted" — hit in the P2 restore drill);
-# a scratch restore must not depend on pool allocation.
+# internal: true = no egress at all. A restored outbound queue can
+# never deliver: this is the duplicate-delivery guarantee, enforced
+# by the network, not by configuration discipline. Explicit subnet:
+# Docker's predefined address pools can be exhausted on busy hosts
+# (hit in the P2 drill); a restore must not depend on pool allocation.
 networks:
   scratch:
+    internal: true
     ipam:
       config:
         - subnet: "${SCRATCH_SUBNET:-10.253.0.0/24}"
@@ -63,20 +179,50 @@ EOF
 
 cd "$TARGET"
 docker compose -f docker-compose.scratch.yml up -d
-echo "[restore] scratch instance starting; waiting for JMAP port"
+phase "scratch instance starting (outbound-isolated network)"
+SCRATCH_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' suzumail-scratch-stalwart)"
+export SCRATCH_IP
+echo "[restore] scratch bridge IP: ${SCRATCH_IP:-unknown}"
+ready=0
 for i in $(seq 1 36); do
-  if curl -sk -o /dev/null "http://127.0.0.1:${SCRATCH_HTTP_PORT:-29080}/jmap/session" \
-     || curl -sk -o /dev/null "https://127.0.0.1:${SCRATCH_HTTPS_PORT:-28443}/jmap/session"; then
-    echo "[restore] scratch instance is answering"
+  if [ -n "$SCRATCH_IP" ] && curl -sk -o /dev/null "http://${SCRATCH_IP}:8080/jmap/session"; then
+    ready=1
     break
   fi
   sleep 5
 done
-docker compose -f docker-compose.scratch.yml ps
+if [ "$ready" != "1" ]; then
+  echo "[restore] FAILED: scratch instance did not answer within 180s" >&2
+  docker compose -f docker-compose.scratch.yml logs --tail 50 >&2 || true
+  exit 1
+fi
+phase "scratch instance answering"
+
+# Outbound-isolation proof: from inside the container, a TCP
+# connection to a public address must fail. (bash is used
+# explicitly: /dev/tcp is a bashism — with dash this check would
+# "pass" vacuously on a missing feature, a false positive.)
+if docker exec suzumail-scratch-stalwart bash -c \
+     'timeout 5 bash -c "echo > /dev/tcp/1.1.1.1/25" 2>/dev/null'; then
+  echo "[restore] FAILED: scratch instance has outbound connectivity — isolation broken" >&2
+  exit 1
+fi
+phase "outbound isolation proven (no egress from scratch network)"
+
+# --- verification suite ------------------------------------------------------
+VERIFY_CMD="${VERIFY_CMD:-python3 $SCRIPT_DIR/verify_restore.py}"
+echo "[restore] verification: $VERIFY_CMD"
+# eval so the operator's command can reference $SCRATCH_IP, which
+# only exists at this point in the run.
+if eval "$VERIFY_CMD"; then
+  phase "verification suite PASSED"
+else
+  echo "[restore] verification suite FAILED" >&2
+  exit 1
+fi
 cat <<EOF
-[restore] scratch instance up from snapshot $SNAP
-  http  127.0.0.1:${SCRATCH_HTTP_PORT:-29080}   https 127.0.0.1:${SCRATCH_HTTPS_PORT:-28443}   imaps 127.0.0.1:${SCRATCH_IMAPS_PORT:-28993}
-Verify per RUNBOOK.md (login / counts / sampled content / settings /
-keys), then tear down with:
-  docker compose -f "$TARGET/docker-compose.scratch.yml" down
+[restore] DONE. snapshot=$SNAP_ID target=$TARGET
+  RTO (t0=restore invocation -> verification passed): $(( $(date +%s) - T0 ))s
+  scratch reachable from this host only, via bridge IP $SCRATCH_IP (http :8080, https :443, imaps :993)
+  Tear down with: docker compose -f "$TARGET/docker-compose.scratch.yml" down
 EOF

@@ -131,6 +131,37 @@ def main():
     check("external restore: blocked flag cleared",
           st["milter_blocked_by_watchdog"] is False and fake.milter)
 
+    # Gate hold (stop-write window): the watchdog must not fight a
+    # deliberate milter stop — no auto-restart while the hold is in
+    # force, no kill either, state reports gate_hold; clearing the
+    # hold restores normal behavior.
+    fake.milter = False           # operator (gate) stopped it
+    fake.epoch = time.time()      # signatures fresh: normally the
+                                  # watchdog would restart it now
+    hold_path = os.path.join(tmp, "gate-hold.json")
+    with open(hold_path, "w") as f:
+        json.dump({"held": True, "held_by": "backup", "pid": 4242,
+                   "since": "2026-12-01T00:00:00+0900",
+                   "reason": "stop-write window"}, f)
+    starts_before = fake.starts
+    st = wd.cycle()
+    check("gate hold: milter NOT auto-restarted",
+          not fake.milter and fake.starts == starts_before)
+    check("gate hold: state reports hold",
+          st["condition"] == "gate_hold"
+          and st["gate_hold"]["held_by"] == "backup")
+    fake.epoch = time.time() - 73 * 3600   # stale sigs during hold
+    kills_before = fake.kills
+    st = wd.cycle()
+    check("gate hold: no kill either (already stopped, no action)",
+          fake.kills == kills_before
+          and st["condition"] == "gate_hold")
+    os.unlink(hold_path)
+    fake.epoch = time.time()
+    st = wd.cycle()
+    check("gate hold cleared: normal auto-restart resumes",
+          fake.milter and st["gate_hold"] is None)
+
     # Dead-man's switch: fresh heartbeat -> alive, nothing happens.
     kills_before = fake.kills
     alive = cw.deadman_check(cfg, fake, logger=log)

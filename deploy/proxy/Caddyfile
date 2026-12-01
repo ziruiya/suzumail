@@ -1,0 +1,33 @@
+# SuzuMail public HTTPS entry — the ONLY thing on host port 443.
+#
+# Topology closure (GPT P2 review P2-06-R1): in the old single-host
+# compose, Stalwart published host 443 AND Bulwark was to be exposed
+# "through the host HTTPS reverse proxy" on the same 443 — an
+# unclosed loop. Now: this proxy owns 443; Stalwart's own 443 is
+# reachable only on the internal network and through this proxy
+# under the mail hostname; Bulwark is reachable only through this
+# proxy under the webmail hostname.
+#
+# Management boundary: the management HTTP port (8080) is bound to
+# localhost on the host and is NOT routed here — no /admin, no
+# management API paths are proxied. Administration happens via SSH
+# tunnel to 127.0.0.1:8080 (RUNBOOK.md). What the public 443 does
+# expose is exactly the user surface: JMAP/DAV under the mail
+# hostname and the webmail UI under the webmail hostname, both
+# behind Stalwart/Bulwark authentication. Verification probes for
+# this boundary are listed in README.md (this directory).
+
+{$MAIL_DOMAIN} {
+	reverse_proxy stalwart:443 {
+		transport http {
+			# Stalwart's certificate is issued for the mail
+			# hostname; verify against that name, not the
+			# container's service name.
+			tls_server_name {$MAIL_DOMAIN}
+		}
+	}
+}
+
+{$WEBMAIL_DOMAIN} {
+	reverse_proxy bulwark:3000
+}

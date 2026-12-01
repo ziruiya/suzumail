@@ -1,0 +1,84 @@
+# SuzuMail SCAN host (dual-host deployment, P0 determination D2).
+#
+# Runs on UMIDORI (32GB host, co-hosted with other projects under
+# their own limits). Everything ClamAV lives here:
+#   clamav        clamd + clamav-milter — the realtime MTA-path
+#                 scanner. The mail host's Stalwart points its AV
+#                 milter object at this service over the private
+#                 link (port 7357, milter protocol).
+#   clamav-scan   second clamd with AlertEncrypted/AlertExceedsMax
+#                 — the storage-entry scanner's engine (port 3310),
+#                 reached by the mail host's storage-scanner over
+#                 the link.
+#
+# Resource budget (caps, scan host): signature-database reload
+# peaks at ~1.80GiB per instance (P0 batch3 measurement), so each
+# ClamAV instance is capped at 2560MiB — the old single-host
+# compose capped them at 1280MiB, below the measured peak.
+#   clamav        2560 MiB
+#   clamav-scan   2560 MiB
+#   total         5120 MiB on a 32GB host (watchdog is a host
+#                 process, negligible)
+#
+# Neither service publishes host ports. On the production host the
+# containers attach to the host network segment that faces the
+# WireGuard interface only; in simulation they attach to the
+# shared `suzumail-link` bridge. Access control is the link itself
+# (WireGuard peer keys) plus the fact that these ports exist
+# nowhere else (../link/LINK.md).
+services:
+  clamav:
+    image: clamav/clamav@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
+    container_name: suzumail-scan-clamav
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_MILTERD: "false"
+    volumes:
+      # OnInfected Reject / OnFail Defer live in this file; the
+      # frozen wiring is incomplete without it (P0 batch3 lesson).
+      - ../clamav/clamav-milter.conf:/etc/clamav/clamav-milter.conf:ro
+      - clamav-db:/var/lib/clamav
+    mem_limit: 2560m
+    cpus: 1.0
+    networks:
+      link:
+        aliases:
+          - clamav
+
+  # Storage-scan clamd: same signatures, separate process so bulk
+  # re-scans cannot starve the realtime milter path. It keeps its
+  # OWN database volume: the image entrypoint chowns the DB dir,
+  # so sharing the milter instance's volume read-only kills the
+  # container at startup (P2 sim finding). Both instances run
+  # freshclam; minor signature-version drift between them is
+  # acceptable for a re-scan engine.
+  clamav-scan:
+    image: clamav/clamav@sha256:55e069d518bf0306ed598f1b8a3c686ec48dfa58361af2515ecc95df1ae0e9a8
+    container_name: suzumail-scan-clamd
+    restart: unless-stopped
+    environment:
+      CLAMAV_NO_MILTERD: "true"
+    volumes:
+      - ../storage-scanner/clamd-scan.conf:/etc/clamav/clamd.conf:ro
+      - clamav-scan-db:/var/lib/clamav
+    mem_limit: 2560m
+    cpus: 1.0
+    networks:
+      link:
+        aliases:
+          - clamav-scan
+
+# The ClamAV watchdog + dead-man switch run on this host as systemd
+# units (../clamav-watchdog/): they must be able to act when
+# containers are down, and the dead-man switch must live outside
+# the thing it watches. The write gate for this host is driven
+# remotely by the mail host via gate-ctl.sh (this directory).
+
+networks:
+  link:
+    external: true
+    name: ${LINK_NETWORK:-suzumail-link}
+
+volumes:
+  clamav-db:
+  clamav-scan-db:
