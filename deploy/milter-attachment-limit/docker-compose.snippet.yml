@@ -1,0 +1,14 @@
+# Merge into the mail stack's docker-compose.yml (same Compose project as
+# the Stalwart service, so Stalwart can resolve the service name).
+services:
+  attachlimit:
+    build: ./milter-attachment-limit
+    image: suzumail/attach-limit-milter:1.0.0
+    container_name: suzumail-attachlimit
+    restart: unless-stopped
+    environment:
+      ATTACH_LIMIT_BYTES: "26214400"
+      ATTACH_LIMIT_PORT: "7360"
+    # No published ports: only Stalwart (same Compose network) connects.
+    mem_limit: 128m
+    cpus: 0.5
