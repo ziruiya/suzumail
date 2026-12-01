@@ -39,14 +39,31 @@ docker build -t suzumail/bulwark:1.22.1-suzu.1 deploy/bulwark-i18n-overlay/
 
 镜像标签规则：`suzumail/bulwark:<上游版本>-suzu.<n>`。部署侧
 （deploy/host-mail 的 Bulwark 服务）引用此标签，不再直接引用
-ghcr.io 上游标签。
+ghcr.io 上游标签。`deploy/install.sh` 会在拉取镜像前自动构建
+本覆盖层（P3 返工补齐接线），手动构建命令同上。
+
+## 产物身份（P3 返工登记，GPT P3-04）
+
+- **基础镜像**：`ghcr.io/bulwarkmail/webmail:1.22.1`，digest 钉版
+  `sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307`
+  （与演示站/测试栈运行容器 RepoDigests 及 `docker images --digests`
+  双法核对一致，2026-12-02）。Dockerfile 的 FROM 已带此 digest，
+  标签仅作可读提示。
+- **覆盖层产物**：`suzumail/bulwark:1.22.1-suzu.1`。构建来源＝本仓库
+  `deploy/bulwark-i18n-overlay/`（Dockerfile＋translations.json＋
+  patch-bulwark-i18n.mjs，随仓库提交钉版）。UMIDORI 测试栈实建
+  镜像 ID `sha256:18e2f5eac03b390638645273ba196fd587a8a090e56f7f72bd05df038ebaab74`
+  （2026-12-01 构建，即 P3 终验与样品站所用产物；重建后镜像 ID
+  应与此一致，不一致时先查基础镜像 digest 与补丁脚本是否被改动）。
 
 ## 升级维护（每次 Bulwark 升版必走）
 
 1. 先查上游新版 `locales/zh/common.json` 与 `locales/ja/common.json`
    的 `settings.language_region.time_zone`：若上游已译，**退役本
    覆盖层**，部署侧改回上游标签并在本文件记一笔。
-2. 若仍未译：把 Dockerfile 的 FROM 改为新版标签后重跑构建。构建
+2. 若仍未译：把 Dockerfile 的 FROM 改为新版标签＋新 digest（先
+   `docker pull` 后以 RepoDigests 读回 digest 填入，不许只写标签）
+   后重跑构建。构建
    内含 `--check` 自检，失败即构建失败；若报退出码 2，先人工核对
    新版 chunk 结构再更新 `translations.json` 的 `source_block`。
 3. 升版后按 P3 终验同法复验：zh、ja 各开一次设置页截图存档，

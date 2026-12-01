@@ -72,9 +72,19 @@ mkdir -p stalwart/etc stalwart/data bulwark/data certs keys \
 docker network inspect suzumail-link >/dev/null 2>&1 \
   || docker network create suzumail-link >/dev/null
 
-echo "== build sidecars & pull images =="
+echo "== build sidecars & local images =="
 docker compose build attachlimit storage-scanner
-docker compose pull
+# Bulwark runs the SuzuMail i18n overlay image (P3). It exists only
+# as a local build — the compose file references the local tag and
+# no registry serves it, so it MUST be built here, before start
+# (GPT P3-04: this wiring was missing; a bare `docker compose pull`
+# both failed to provide the image and aborted on it).
+docker build -t suzumail/bulwark:1.22.1-suzu.1 bulwark-i18n-overlay/
+# Only the proxy image comes from a registry. The stalwart service
+# uses the locally built candidate image (CANDIDATE_IMAGE in .env,
+# see candidate/) and bulwark the overlay above — neither is
+# pullable, so do NOT `docker compose pull` the whole project.
+docker compose pull proxy
 
 echo "== start =="
 docker compose up -d
