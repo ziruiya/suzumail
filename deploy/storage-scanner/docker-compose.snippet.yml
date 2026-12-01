@@ -1,0 +1,37 @@
+# SuzuMail P2 sidecars: storage scanner + scanner-side clamd.
+# Merge into the mail host's compose file (or run standalone on the
+# host that can reach the mail server's JMAP port and the ClamAV host).
+#
+# The scanner-side clamd is a SEPARATE clamd instance with its own
+# config (clamd-scan.conf): AlertEncrypted / AlertExceedsMax are on so
+# content that cannot be fully inspected is reported instead of
+# silently passing (p0-determinations-r2 section 3). It shares the
+# signature database directory with the milter clamd (read-only here;
+# freshclam runs with the main ClamAV deployment).
+services:
+  clamav-scan:
+    image: clamav/clamav:1.4
+    environment:
+      CLAMAV_NO_MILTERD: "true"
+    volumes:
+      - ./clamd-scan.conf:/etc/clamav/clamd.conf:ro
+      - clamav-db:/var/lib/clamav:ro
+    # no published ports: reachable only on the compose network
+  storage-scanner:
+    build: ./storage-scanner
+    image: suzumail/storage-scanner:1.0.0
+    environment:
+      SUZUMAIL_SCAN_PW_USER: "${SUZUMAIL_SCAN_PW_USER:?set in .env}"
+      SUZUMAIL_SCAN_PW_NOTIFIER: "${SUZUMAIL_SCAN_PW_NOTIFIER:?set in .env}"
+    volumes:
+      - ./storage-scanner.json:/etc/suzumail/storage-scanner.json:ro
+      - scanner-state:/var/lib/suzumail-scanner
+      - av-state:/var/lib/suzumail-av:ro
+    depends_on:
+      - clamav-scan
+volumes:
+  clamav-db:
+    external: true
+  scanner-state:
+  av-state:
+    external: true

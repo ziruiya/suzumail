@@ -1,0 +1,7 @@
+[Unit]
+Description=SuzuMail ClamAV watchdog dead-man's switch check
+
+[Service]
+Type=oneshot
+# Exit code 3 = heartbeat stale, milter blocked, alert logged.
+ExecStart=/usr/bin/python3 /opt/suzumail/clamav-watchdog/clamav_watchdog.py --config /etc/suzumail/clamav-watchdog.json --deadman-check

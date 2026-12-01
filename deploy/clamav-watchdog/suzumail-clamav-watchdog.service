@@ -1,0 +1,13 @@
+[Unit]
+Description=SuzuMail ClamAV watchdog
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /opt/suzumail/clamav-watchdog/clamav_watchdog.py --config /etc/suzumail/clamav-watchdog.json
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
