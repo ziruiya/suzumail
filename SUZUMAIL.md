@@ -27,9 +27,9 @@
 - **硬约束（用户 2026-11-24 亲令）：zone 保持干净——现在不加任何解析记录（现为 0 条）；部署阶段配 MX / SPF / DKIM 之前须等用户明确发话，不提前动。**
 - 备查：`suzu.mail` 不可注册——`.mail` 后缀被 ICANN 以内网命名冲突为由无限期搁置，从未开放。
 
-## 状态（2026-12-01）
+## 状态（2026-12-02）
 
-仓库施工状态：规格 v0.3 冻结（GPT 四轮审查）；P0 定案关闭（GPT 签收 P0_CLOSE: APPROVED）；P1 仓库施工签收（P1_REPOSITORY_CLOSE: APPROVED）；P2 仓库施工签收（GPT 六轮复审收敛，7/7 关闭，P2_REPOSITORY_CLOSE: APPROVED）；**P3 首轮关账被 GPT 判 REVISE（五项必修 P3-01～05），返工第一轮已完成、待 GPT 复审签收（P3_REPOSITORY_CLOSE: 待复审）**——返工证据在部署侧 research/p3-batch2-rework.md，P3 终验证据在 research/p3-final-verification.md。**生产部署未执行**（PRODUCTION_RELEASE / DEPLOYMENT: NOT_AUTHORIZED）——无宿主、无 DNS 记录（zone 仍 0 条）、无中继账号。
+仓库施工状态：规格 v0.3 冻结（GPT 四轮审查；§5 性能门于 2026-12-02 经用户批准方案 B 修订：LAN 冷启 LCP ≤3.5s、Fast 4G 冷启 LCP ≤15s、热启 ≤1s 不变，SPEC_CHANGE: APPROVED）；P0 定案关闭（P0_CLOSE: APPROVED）；P1 仓库施工签收（P1_REPOSITORY_CLOSE: APPROVED）；P2 仓库施工签收（7/7 关闭，P2_REPOSITORY_CLOSE: APPROVED）；**P3 仓库施工签收（GPT 四轮复审收敛，5/5 关闭，P3_REPOSITORY_CLOSE: APPROVED；REPOSITORY_COMPLETION: APPROVED——P0～P3 仓库施工全部完成并签收）**。证据在部署侧 research/（p3-final-verification.md、p3-batch2-rework.md、p3-batch3-perf.md、gpt-p3-review-01～04.md、p3-spec-change-decision.md）。**尚未关闭（不属仓库施工）**：冷/热启动最终性能认证转入实机验收台账（待独占环境，COLD/WARM_START_CERTIFICATION: PENDING_LIVE）；两个功能差距待用户裁决（外链图片按发件人长期放行未实现、恢复联网后原会话不自动增量同步，均未被默认接受）；P1/P2/P3 实机验收 PENDING；产品最终完工未签收（PRODUCT_COMPLETION: NOT_APPROVED）。**生产部署未执行**（PRODUCTION_RELEASE / DEPLOYMENT: NOT_AUTHORIZED）——无宿主、无 DNS 记录（zone 仍 0 条）、无中继账号。
 
 **实机验收待办（部署阶段，均为 PENDING）**：72 小时稳定性运行；DNS 红绿自检；mail-tester ≥9 分；三家真实邮箱入箱验证；SPF/DKIM/DMARC 三 pass 实测；后台 Web Push；登录正式三轮采样；生产宿主上客户端指标复测（冷启动/热启动）。面试展示样品站已上线：https://suzumail-demo.suzu.life（虚构数据，登录页标注演示账号）。
 
