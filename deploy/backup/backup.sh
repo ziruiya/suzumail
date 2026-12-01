@@ -8,7 +8,9 @@
 #   RPO <= 6h, computed from the newest QUALIFIED recovery point
 #   (lib/restic-points.sh: integrity-checked via restic check,
 #   tagged for THIS instance, recorded in the verified-points
-#   registry, still present in the repository) — not from a cron
+#   registry AND that registration persisted offsite —
+#   OFFSITE_QUALIFIED, not merely LOCAL_VERIFIED — still present
+#   in the repository) — not from a cron
 #   schedule, and never from a snapshot whose check has not passed
 #   (GPT P2 review round 2, P2-03-R1-R1: an unchecked snapshot
 #   used to count toward RPO). The start period is derived from
@@ -131,6 +133,15 @@ PYEOF
 cmd_check() {
   mkdir -p "$STATUS_DIR"
   local newest newest_epoch newest_id now age ok repo_bytes budget_ok
+  # Self-healing first: a registration left LOCAL_VERIFIED by a
+  # failed registry sync is promoted to OFFSITE_QUALIFIED as
+  # soon as the repository is reachable again — BEFORE RPO is
+  # judged, so a recovered sync takes effect in this very check
+  # (P2-03-R1-R1-R1-R1). A failed attempt stays visible via
+  # state/registry-sync.json + stderr, and RPO below simply does
+  # not advance — the `|| true` guards only this monitor's exit
+  # semantics, never the fact.
+  points_registry_promote_pending || true
   # RPO is measured from the newest QUALIFIED point only
   # (lib/restic-points.sh): integrity-checked, this instance's,
   # still in the repository. An unchecked or foreign snapshot is
@@ -305,13 +316,20 @@ for line in sys.stdin:
   fi
   maybe_fail check || exit 1
   # The snapshot becomes a QUALIFIED recovery point only now —
-  # after its integrity check has passed (lib/restic-points.sh).
-  # Before this line it exists in the repository but counts for
-  # nothing: not for RPO, not for restore's `latest`.
+  # after its integrity check has passed AND that qualification
+  # has been persisted offsite (lib/restic-points.sh two-state
+  # rule). Before this line it exists in the repository but
+  # counts for nothing: not for RPO, not for restore's `latest`.
+  # If the offsite registry sync fails, mark_snapshot_verified
+  # returns nonzero and this run FAILS VISIBLY (status records
+  # it, the trap's abnormal-exit path runs): the snapshot stays
+  # LOCAL_VERIFIED and is promoted by the next successful sync.
   if [ "$btype" = "daily" ]; then
-    mark_snapshot_verified "$snap_id" "check --read-data-subset 5%"
+    mark_snapshot_verified "$snap_id" "check --read-data-subset 5%" \
+      || { echo "[backup] FAILED: snapshot $snap_id could not be OFFSITE-QUALIFIED (registry sync); it does not count toward RPO" >&2; exit 1; }
   else
-    mark_snapshot_verified "$snap_id" "check"
+    mark_snapshot_verified "$snap_id" "check" \
+      || { echo "[backup] FAILED: snapshot $snap_id could not be OFFSITE-QUALIFIED (registry sync); it does not count toward RPO" >&2; exit 1; }
   fi
   restic_cmd forget --keep-within 48h --keep-daily 30 --keep-monthly 3 \
     --prune || exit 1

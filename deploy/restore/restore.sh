@@ -93,6 +93,13 @@ restic_cmd() {
 # shellcheck source=../lib/restic-points.sh
 source "$SCRIPT_DIR/../lib/restic-points.sh"
 
+# A registration left LOCAL_VERIFIED by a failed registry sync
+# is promoted as soon as the repository is reachable again,
+# before any point is resolved (P2-03-R1-R1-R1-R1); a failed
+# attempt is visible via state/registry-sync.json + stderr and
+# simply leaves the pending point unresolvable below.
+points_registry_promote_pending || true
+
 # --- resolve + verify the recovery point --------------------------------
 phase "resolving snapshot $SNAP"
 if [ "$SNAP" = "latest" ]; then
@@ -116,7 +123,7 @@ else
   if [ "$ALLOW_UNVERIFIED" = "--allow-unverified" ]; then
     echo "[restore] WARNING: snapshot $SNAP_ID is NOT a qualified recovery point (no passed integrity check on record); proceeding only because --allow-unverified was given" >&2
   else
-    echo "[restore] REFUSED: snapshot $SNAP_ID is not a qualified recovery point (it has no passed integrity check recorded in state/verified-points.json). If you accept that risk explicitly, re-run with --allow-unverified." >&2
+    echo "[restore] REFUSED: snapshot $SNAP_ID is not a qualified recovery point (no OFFSITE_QUALIFIED registration for it in state/verified-points.json — a passed check that was never persisted offsite, or no passed check at all, does not qualify). If you accept that risk explicitly, re-run with --allow-unverified." >&2
     exit 7
   fi
 fi

@@ -60,10 +60,16 @@ Lifecycle contract (M-18): RPO ≤ 6h measured from the newest
 to verified service. A snapshot becomes qualified only when
 ALL of these hold: it carries this product's and this
 instance's tags (`suzumail`, `instance-<id>`), its restic
-integrity check has PASSED, and that pass is recorded in
-`state/verified-points.json`. A snapshot that merely landed in
-the repository — check failed, check never ran, foreign
-instance — counts for nothing: not for RPO, not for
+integrity check has PASSED, that pass is recorded in
+`state/verified-points.json`, AND the registration itself is
+persisted offsite. The registration has two states:
+**LOCAL_VERIFIED** (check passed, recorded locally — counts
+for NOTHING) and **OFFSITE_QUALIFIED** (the registry entry has
+landed offsite in a registry snapshot in its qualified state —
+the only state RPO and `restore.sh latest` recognise). A
+snapshot that merely landed in the repository — check failed,
+check never ran, foreign instance, or its qualification never
+made it offsite — counts for nothing: not for RPO, not for
 `restore.sh latest`. Points are restic snapshots of the
 stop-write window, stored encrypted in the repository on the
 scan host. Cadence and derivation: `backup/README.md`
@@ -78,10 +84,26 @@ the registry and the instance id are ALSO pushed, at every
 registration and at the instance id's creation, as a dedicated
 registry snapshot stream (tags `suzumail` + `registry`) holding
 just `state/instance-id` and `state/verified-points.json`.
-Sync health is in `state/registry-sync.json` (`ok: false` means
-the newest registration exists only locally until the next
-successful sync — investigate the repository path, do not
-ignore it). A host with no local registry recovers both files
+The sync is two-phase: the registry is pushed as-is, pending
+LOCAL_VERIFIED entries are flipped to OFFSITE_QUALIFIED, and
+the registry is pushed again — the qualified state itself is
+what must land offsite. If either push fails, the flip is
+rolled back and the entries stay LOCAL_VERIFIED. Sync health
+is in `state/registry-sync.json`. **While a sync failure is
+unresolved (`ok: false`), the affected snapshots do not
+advance RPO**: `backup.sh check` keeps measuring from the
+newest OFFSITE_QUALIFIED point, and if that point ages past
+6h the check exits 2 like any other RPO breach — a pending
+registration is never silently counted to make the number
+look healthy. The registration's own backup run also fails
+visibly (nonzero exit, `last_run_result: failed`) when its
+sync fails. Promotion is automatic once the repository is
+reachable again: `backup.sh check` and `restore.sh` attempt
+it before resolving any point, and the next registration's
+sync promotes everything pending. To promote by hand, run
+`backup.sh check` — no separate tool exists. Investigate the
+repository path when `ok: false` persists; do not ignore it.
+A host with no local registry recovers both files
 from the newest registry snapshot automatically the first time
 anything resolves a point (`backup.sh check`, `restore.sh`),
 and `ops_instance_id` fetches BEFORE it would ever generate an

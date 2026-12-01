@@ -18,15 +18,22 @@ both in breach. This document is the corrected lifecycle.
   `RESTIC_REPOSITORY=sftp:suzumail-backup@<umidori-link-ip>:/srv/suzumail-restic`
   and `RESTIC_PASSWORD_FILE` (mode 600). Repository contents are
   encrypted by restic; the mail host holds no archive copy.
-- **Qualified** = landed AND integrity-checked AND ours. A
-  snapshot counts as a recovery point only when (a) it carries
-  the tags `suzumail` + `instance-<instance-id>` (the id is
-  persisted in `state/instance-id` on first use), (b) the run's
-  `restic check` has PASSED, and (c) that pass is recorded in
-  `state/verified-points.json` (`lib/restic-points.sh`). The
-  registration happens after the check, never before: a
-  snapshot whose check failed exists in the repository but is
-  invisible to RPO and to `restore.sh latest`.
+- **Qualified** = landed AND integrity-checked AND ours AND
+  the qualification itself persisted offsite. A snapshot counts
+  as a recovery point only when (a) it carries the tags
+  `suzumail` + `instance-<instance-id>` (the id is persisted in
+  `state/instance-id` on first use), (b) the run's `restic
+  check` has PASSED, (c) that pass is recorded in
+  `state/verified-points.json` (`lib/restic-points.sh`), and
+  (d) the registration is OFFSITE_QUALIFIED: the registry entry
+  has been persisted offsite in a registry snapshot. A passed
+  check alone makes the entry LOCAL_VERIFIED, which does NOT
+  count — if the offsite registry sync fails, the backup run
+  fails visibly and the point stays invisible to RPO and to
+  `restore.sh latest` until a successful sync promotes it
+  (RUNBOOK §2). The registration happens after the check, never
+  before: a snapshot whose check failed exists in the
+  repository but is invisible to RPO and to `restore.sh latest`.
 - **RPO** is measured, never scheduled: `backup.sh check` reads
   the newest QUALIFIED point (registry ∩ repository ∩ tags),
   compares its age with 21600s, writes
