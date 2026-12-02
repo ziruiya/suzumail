@@ -3,6 +3,14 @@
 契约正本：SUZUMAIL-SALES-V1.0（`~/workspace/suzumail-deploy/research/sales-contract-v1-20261202.md`）。
 部署形态（契约 §A）：独立容器 `suzumail-sales`（FastAPI＋前端同服务、SQLite WAL、独立用户/订单库，不与 Xboard 同步）。
 
+## SALES-03 批次增量（支付链，§D/U-04）
+
+- `sales_api/migrations/0008_payments.sql`：payment_attempts / payment_events / refunds 三表（资金事实以 payment_events 为准、退款以 refunds 台账为准；商户密钥绝不落库）。
+- `sales_api/payments.py`：cilipay 经典协议客户端（mapi 下单/查单/退款，transport 可注入）；MD5 签名与金额整数分换算；支付尝试（同尝试复用 out_trade_no、确定失败才换号）；通知处理（验签→核 pid→金额→交易号冲突→单事务落事件＋mark_paid＋锁转 PAID_PROVISIONING＋幂等入队，落账后才回 success；重复事件只落 DUPLICATE 行）；迟到付款进 LATE_PAYMENT_REVIEW、同订单第二笔真实付款自动登记退款台账；主动对账（15 分钟内 45 秒节奏、期限必查、其后每小时、过期后 24 小时内续查）；退款链（U-04 必退四类＋无理由政策拒绝、审核/执行两步、部分退款、网关失败与结果未知分别处置）；每日资金汇总。
+- `sales_api/app.py`：落地 `GET|POST /api/v1/payments/cilipay/notify`（商户配置只从环境变量 SALES_CILIPAY_PID/KEY/API_BASE 注入，未配置一律回 fail）。
+- 测试：`tests/test_sales03_payments.py`、`tests/test_sales03_refunds.py`、`tests/payment_fixtures.py`（假网关）。
+- 未做（按批界）：新 pid 未在 cilipay 生产开设（准备清单在部署侧 research/sales-03-pid-prep-20261202.md，待父级确认后执行）；J-02 真金实测不在本批。
+
 ## SALES-01 批次范围（本目录当前状态）
 
 只含后端基础层：**独立数据库、价表引擎、库存投影、锁名、容量准入**。
