@@ -383,3 +383,15 @@ sales02-gpt-verdict-r4-20261202.txt，3,431 字）：两项残余主体
   tests/test_sales02_rework_r5.py 2 项）；handcalc 仍 20 例 0
   不一致；活体证据已随本候选复跑（见 research/
   sales-02-live-evidence-20261202.md R5 复跑段）。
+
+## SALES-02 关账（GPT R5 签收，2026-12-02）
+
+GPT R5 裁决（全文存档 research/sales02-gpt-verdict-r5-20261202.txt）：
+**SALES02: ACCEPTED、SALES02_FINAL_SIGNOFF: APPROVED**——累计
+必修 8/8 关闭、五项义务 5/5 CLOSED（活体同步/哈希导入与凭据
+生命周期/20GB 配额写读/committed 真实绑定/Saga 幂等与执行权）、
+剩余必修 0 项、不开启 R6。批准候选 c5b609b3（pytest 160 passed、
+handcalc 20 例 0 不一致、活体 11/11 PASS）。**SALES03_
+CONSTRUCTION: AUTHORIZED**（cilipay 订单/支付验签/通知/查单
+对账/资金异常处理）；PRODUCTION_RELEASE 与 DEPLOYMENT 仍未
+授权，真实商业开放与真金实测另行走门。
