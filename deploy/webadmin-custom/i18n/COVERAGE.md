@@ -1,4 +1,4 @@
-# WebAdmin 中文化覆盖率报告（BRAND-03，2026-12-02）
+# WebAdmin 中文化覆盖率报告（BRAND-03，2026-12-02；2026-12-03 返工附录见文末）
 
 ## 口径一：客户端 UI 字典（i18next）
 - 上游唯一语言资源 `src/i18n/en.json`：679 个叶子键（678 原有 + 本批新增 `language`）。
@@ -44,3 +44,37 @@ singularName/pluralName；layouts: name/title；objects: description）
 以上缺口不影响中英硬门中的「UI 静态文案中文默认 + 可切英」；schema 区
 为「主要设置区已覆盖、长尾未覆盖」状态，后续批次可按频次表继续扩字典
 （频次表生成方法见 build 记录：/api/schema 抽取 → Counter 排序）。
+
+---
+
+## 返工附录（2026-12-03，GPT 技术审查 M-01 关闭）
+
+上文四项「已知缺口」已在本批全部关闭，口径如下（数据源：候选同版实例
+实际下发的 /api/schema，1,003,436 B，与生产同为 v1.2.0 社区版候选）：
+
+- 扩展盘点（walk 键集扩充后）：不同显示串 **7,433** 条——forms
+  title/label/keyLabel/description/**subtitle/placeholder/valueLabel**、
+  lists title/subtitle/label/singularName/pluralName、layouts name/title、
+  objects description、fields properties 的 **description**、enums 的
+  **label 与 explanation**、schemas 的 **variants[].label**。
+- 字典 `i18n/schema-zh.json`：**6,854** 条（原 425 条全部保留、冲突 0），
+  覆盖盘点内 6,830 条；其余 604 条为按口径保留原文（协议名、配置常量、
+  时区标识、无字母串等，含字典内恒等条目 318 条）；**未覆盖 0**；
+  占位符（`{...}`/`%s` 等）不一致 0。
+- 缺口 1（enum label）关闭：enums 仅映射 label/explanation，**name（提交
+  值）永不映射**。实证：管理界面把账户区域设置由英文标签改为中文标签
+  「日本的日语区域设置。」保存后，服务器存储值读回为 `ja-JP`。
+- 缺口 2（长句 description）关闭：fields description 与 schemas
+  variants label 均已纳入 walk 并全量翻译；判别器（@type）选择器标签
+  来自 schemas variants label，已实测全中文。
+- 缺口 3（长尾）关闭：全量盘点未覆盖 0（见上）。
+- 缺口 4（动态错误）关闭：`src/lib/jmapErrors.ts` 新增
+  `localizeServerError`——仅 zh 生效；精确映射表＋模式映射表（枚举越界、
+  解析失败、已存在、必填为空等），未知错误保留服务器原文并加后缀
+  「（服务器原文提示）」（i18n 键 `jmapErrors.serverOriginalNote`，en/zh
+  字典各 680 叶子键齐平）。实证：创建非法域名时界面显示
+  「Invalid domain name （服务器原文提示）」。
+- 验收形态：候选实例实登 WebAdmin（中文）逐面核查——账户列表、账户编辑
+  表单（区段/字段/说明/判别器/枚举下拉 400+ 项）、设置页 x:Http（含
+  subtitle）、创建域名表单，均为中文；英文模式不受影响（映射层仅 zh
+  生效）。证据：suzumail-deploy/research/brand-rework-evidence-20261203.md。

@@ -33,6 +33,19 @@ on top of the BRAND-01 + BRAND-04a manifests.
 | Layout base | upstream image `stalwartlabs/stalwart@sha256:79ea09d2…` with `/usr/local/bin/stalwart` replaced by the tree-built binary |
 | Status | PENDING_TECHNICAL_REVIEW — not deployed anywhere; isolated-instance verification passed 2026-12-03 (fresh bootstrap at `/root/suzumail-brand04c-verify`, data retained, instance removed): SMTP greeting `SuzuMail ESMTP`, IMAP greeting `SuzuMail IMAP4rev2 at your service.` + ID response name/vendor `SuzuMail` with no upstream URL, POP3 greeting `SuzuMail POP3 at your service.`, ManageSieve greeting + `IMPLEMENTATION "SuzuMail ManageSieve"`, JMAP sieve capability implementation `SuzuMail v1.0.0`, inbound Received header `(SuzuMail SMTP)`, login page 200 / `lang="zh-CN"` / SuzuMail bundle. Test-stack data stores created by the upstream (SEL) edition cannot be opened by this community binary (verified 2026-12-02), so any future swap needs an edition-migration plan |
 
+BRAND rework batch (2026-12-03, GPT technical-review mustfixes
+M-01–M-06): the Stalwart binary and image above are **unchanged**.
+Only the WebAdmin bundle was rebuilt — `deploy/webadmin-custom/
+webui.zip` sha256 `b3f51271…` → `332cd12c…` (schema dictionary
+expanded to full coverage + server-error localization; identity
+record in `deploy/webadmin-custom/README.md`, coverage in
+`deploy/webadmin-custom/i18n/COVERAGE.md`). All six mustfixes were
+verified on an isolated instance running this exact binary/image
+plus the new bundle; evidence in the deploy research record
+`brand-rework-evidence-20261203.md`. Status remains
+PENDING_TECHNICAL_REVIEW pending the GPT re-review of the closure
+evidence.
+
 Previous candidate (BRAND-04a): binary `stalwart-brand04a-community`
 sha256 `bbf3b44386a7be4c3e077cd98cff866ce2c8f7987f477d1591fbc0139974f18e`,
 image `suzumail/stalwart:1.2.0-suzu.2` id sha256

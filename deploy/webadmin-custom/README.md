@@ -14,7 +14,7 @@ Application 默认包（上游 Stalwart WebUI），正式路线＝源码构建�
 | bundle manifest | `{"id":"webui","version":"2.1.2","minServerVersion":"1.0.0"}`（服务器 verify_manifest 要求 id=webui、major=2） |
 | 兼容服务器 | Stalwart **1.2.0**（minServerVersion 1.0.0 ≤ 1.2.0；major 校验通过） |
 | Application 种子 | description `Stalwart Web Interface`，resource_url `https://github.com/stalwartlabs/webui/releases/download/v2/webui.zip`，url_prefix `{/admin, /account}`（defaults.rs:58-76） |
-| 自有 ZIP | webui.zip，sha256 `b3f51271089c6e16a9bcd4ca61a1e6cf452d4a1d2849e219c9656f1f7b87724e`，884,541 B，56 文件（构建于 UMIDORI，node v24.11.1 / npm 11.6.2） |
+| 自有 ZIP | webui.zip，sha256 `332cd12c56cfbf59d3c64dfdedfe69d1158732269ac3a81a4644da057b3e88a8`，1,060,080 B，56 文件（构建于 UMIDORI，node v24.11.1 / npm 11.6.2；2026-12-03 品牌返工批 M-01 重建：schema 字典扩至 6,854 条全覆盖＋动态错误本地化，见 i18n/COVERAGE.md 返工附录） |
 | 补丁 | `patches/brand03.patch`（53 文件：+1,406 / −3,044，含 SEL 删除） |
 
 生产同版确证（探针 0a）：Sakura 生产机（133.125.53.50，本机裸进程
@@ -79,8 +79,14 @@ stalwart --config /etc/stalwart/config.json，回环 127.0.0.1:8080）
     （简体中文 / English）。
 12. `src/i18n/schemaZh.ts` + `src/i18n/schema-zh.json`（新增）+
     `src/stores/schemaStore.ts`：新增 schema 显示文案映射层（机制与
-    覆盖率见 i18n/COVERAGE.md；字典 425 条，主要设置区出现频次覆盖
-    59.3%，全量键覆盖 7.9%——缺口如实记录于 COVERAGE.md）。
+    覆盖率见 i18n/COVERAGE.md）。2026-12-03 返工批（M-01）扩充：
+    字典 6,854 条，扩展盘点 7,433 个不同显示串未覆盖 0；walk 键集扩至
+    forms subtitle/placeholder/valueLabel、fields description、enums
+    label/explanation、schemas variants label；另在
+    `src/lib/jmapErrors.ts` 新增服务器动态错误本地化（已知映射给中文、
+    未知保留原文＋「（服务器原文提示）」后缀）。提交值（枚举 name、
+    配置键、字段 name）永不翻译——实证：UI 选中文标签保存后服务器存储
+    值为枚举代码 ja-JP。
 
 SEL 排除（契约 E 步②）：
 13. 删除 SEL-only 文件 32 个：`src/features/dashboard/`（18）、

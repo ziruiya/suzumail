@@ -338,7 +338,8 @@
     "unsupportedFilter": "服务器不支持此过滤器。",
     "unsupportedSort": "服务器不支持按此列排序。",
     "requestTooLarge": "请求过大。请尝试选择更少的项。",
-    "stateMismatch": "服务器上的数据已变化。请重新加载后重试。"
+    "stateMismatch": "服务器上的数据已变化。请重新加载后重试。",
+    "serverOriginalNote": "（服务器原文提示）"
   },
   "list": {
     "actions": "操作",
