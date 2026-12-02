@@ -9,7 +9,7 @@ from sales_api import orders, payments
 from sales_api.payments import CilipayClient, PaymentConfig, handle_notify
 
 from conftest import NOW
-from payment_fixtures import KEY, PID, FakeGateway, make_unpaid_order, signed_notify
+from payment_fixtures import KEY, PID, FakeGateway, force_attempt_status, make_unpaid_order, signed_notify
 
 CONFIG = PaymentConfig(pid=PID, key=KEY)
 
@@ -146,10 +146,16 @@ def test_refund_transport_unknown_goes_manual_review(conn):
         "event_type='PAYMENT_MANUAL_REVIEW' AND subject_ref=?", (order_no,)
     ).fetchone()["n"]
     assert alerts == 1
-    # 经明确对账重批后才可再执行（此时网关恢复，退款成功）
+    # 普通批准入口不得为结果未知退款重新开执行权（M-04-R1）
+    with pytest.raises(ValueError):
+        payments.approve_refund(conn, refund["id"], "operator:ops", NOW)
+    # 经对账裁决确认未退款后才可再执行（此时网关恢复，退款成功）
     fake.fail_transport = False
-    payments.approve_refund(conn, refund["id"], "operator:ops", NOW,
-                            decision_reason="已与网关对账确认未退款")
+    payments.adjudicate_refund(
+        conn, refund["id"], outcome="CONFIRMED_NOT_REFUNDED",
+        evidence_ref="gateway-console-check-001",
+        operator_id="operator:ops", now=NOW,
+    )
     done = payments.execute_refund(conn, CilipayClient(CONFIG, transport=fake), refund["id"], NOW)
     assert done["refund_status"] == "SUCCEEDED"
     assert len(fake.refund_calls) == 1
@@ -159,9 +165,11 @@ def test_duplicate_payment_refund_keeps_order_entitlement(conn):
     fake = FakeGateway()
     order_no = make_unpaid_order(conn)
     a1 = payments.create_attempt(conn, order_no, "alipay", "203.0.113.7", NOW)
-    a2 = payments.create_attempt(conn, order_no, "wxpay", "203.0.113.7", NOW)
     payments.submit_attempt(conn, CilipayClient(CONFIG, transport=fake), a1["id"], NOW)
+    force_attempt_status(conn, a1["id"], "FAILED")
+    a2 = payments.create_attempt(conn, order_no, "wxpay", "203.0.113.7", NOW)
     payments.submit_attempt(conn, CilipayClient(CONFIG, transport=fake), a2["id"], NOW)
+    force_attempt_status(conn, a1["id"], "SUBMITTED")
     handle_notify(conn, CONFIG, signed_notify(a1["out_trade_no"], trade_no=fake.orders[a1["out_trade_no"]]["trade_no"]), NOW)
     handle_notify(conn, CONFIG, signed_notify(a2["out_trade_no"], trade_no=fake.orders[a2["out_trade_no"]]["trade_no"]), NOW)
     orders.set_fulfillment(conn, order_no, "COMPLETED", NOW, order_status="COMPLETED")

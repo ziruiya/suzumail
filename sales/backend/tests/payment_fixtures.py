@@ -157,3 +157,16 @@ def signed_notify(
     params["sign"] = epay_sign(params, key)
     params["sign_type"] = "MD5"
     return params
+
+
+def force_attempt_status(conn, attempt_id: str, status: str) -> None:
+    """构造历史交错状态：旧尝试曾被判 FAILED、买家改用另一方式
+    下单后旧单又在网关被支付——M-07-R1 禁换号后，两个不同方式的
+    存活尝试只能经这种历史产生，测试以直接改状态模拟该历史。"""
+    from sales_api.db import immediate
+
+    with immediate(conn):
+        conn.execute(
+            "UPDATE payment_attempts SET attempt_status=? WHERE id=?",
+            (status, attempt_id),
+        )

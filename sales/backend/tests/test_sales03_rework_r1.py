@@ -24,7 +24,11 @@ from sales_api.payments import (
 
 from conftest import NOW
 from jmap_emulator import JmapEmulator, make_client
-from payment_fixtures import KEY, PID, FakeGateway, make_unpaid_order, signed_notify
+from payment_fixtures import KEY, PID, FakeGateway, force_attempt_status, make_unpaid_order, signed_notify
+
+
+def _force_attempt_status(conn, attempt_id: str, status: str) -> None:
+    force_attempt_status(conn, attempt_id, status)
 from test_sales03_concurrency import _file_db
 
 CONFIG = PaymentConfig(pid=PID, key=KEY)
@@ -60,9 +64,11 @@ def test_m01_concurrent_distinct_trade_nos_single_application(tmp_path):
     fake = FakeGateway()
     order_no = make_unpaid_order(conn)
     a1 = payments.create_attempt(conn, order_no, "alipay", "203.0.113.7", NOW)
-    a2 = payments.create_attempt(conn, order_no, "wxpay", "203.0.113.7", NOW)
     payments.submit_attempt(conn, client(fake), a1["id"], NOW)
+    _force_attempt_status(conn, a1["id"], "FAILED")  # 历史：旧单曾判失败
+    a2 = payments.create_attempt(conn, order_no, "wxpay", "203.0.113.7", NOW)
     payments.submit_attempt(conn, client(fake), a2["id"], NOW)
+    _force_attempt_status(conn, a1["id"], "SUBMITTED")  # 旧单实际仍存活
     conn.close()
     params = [
         signed_notify(a1["out_trade_no"],
@@ -165,9 +171,11 @@ def test_m03_replay_via_other_attempt_is_conflict(conn):
     fake = FakeGateway()
     order_no = make_unpaid_order(conn)
     a1 = payments.create_attempt(conn, order_no, "alipay", "203.0.113.7", NOW)
-    a2 = payments.create_attempt(conn, order_no, "wxpay", "203.0.113.7", NOW)
     payments.submit_attempt(conn, client(fake), a1["id"], NOW)
+    _force_attempt_status(conn, a1["id"], "FAILED")
+    a2 = payments.create_attempt(conn, order_no, "wxpay", "203.0.113.7", NOW)
     payments.submit_attempt(conn, client(fake), a2["id"], NOW)
+    _force_attempt_status(conn, a1["id"], "SUBMITTED")
     t1 = fake.orders[a1["out_trade_no"]]["trade_no"]
     body, _ = handle_notify(
         conn, CONFIG, signed_notify(a1["out_trade_no"], trade_no=t1), NOW
@@ -345,10 +353,12 @@ def test_m06_other_attempt_unknown_blocks_expiry(conn):
     order_no = make_unpaid_order(conn, deadline_minutes=15)
     a1 = payments.create_attempt(conn, order_no, "alipay", "203.0.113.7", NOW)
     payments.submit_attempt(conn, client(fake), a1["id"], NOW)
+    _force_attempt_status(conn, a1["id"], "FAILED")
     a2 = payments.create_attempt(conn, order_no, "wxpay", "203.0.113.7", NOW)
     fake.fail_transport = True
     unknown = payments.submit_attempt(conn, client(fake), a2["id"], NOW)
     assert unknown["attempt_status"] == "UNKNOWN"
+    _force_attempt_status(conn, a1["id"], "SUBMITTED")
     fake.fail_transport = False
     after = NOW + timedelta(minutes=16)
     outcome = payments.reconcile_attempt(conn, client(fake), a1["id"], after)
@@ -449,11 +459,13 @@ def test_m08_completed_order_second_payment_still_discovered(conn):
     fake = FakeGateway()
     order_no = make_unpaid_order(conn)
     a1 = payments.create_attempt(conn, order_no, "alipay", "203.0.113.7", NOW)
-    a2 = payments.create_attempt(conn, order_no, "wxpay", "203.0.113.7", NOW)
     payments.submit_attempt(conn, client(fake), a1["id"], NOW)
+    _force_attempt_status(conn, a1["id"], "FAILED")
+    a2 = payments.create_attempt(conn, order_no, "wxpay", "203.0.113.7", NOW)
     fake.fail_transport = True
     payments.submit_attempt(conn, client(fake), a2["id"], NOW)
     fake.fail_transport = False
+    _force_attempt_status(conn, a1["id"], "SUBMITTED")
     body, _ = handle_notify(
         conn, CONFIG,
         signed_notify(a1["out_trade_no"],

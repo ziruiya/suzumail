@@ -53,37 +53,40 @@ def create_app(
         return {"status": "ok"}
 
     async def _cilipay_notify(request: Request) -> PlainTextResponse:
-        config = payment_config or payment_config_from_env()
-        if config is None:
-            return PlainTextResponse("fail")
-        # 原始参数集合严格校验（M-09）：转字典前先查重复字段——同一
-        # 请求出现多个 money/trade_no/pid 等重复参数，或同名字段在
-        # GET 与 POST 冲突，一律拒绝（fail），绝不靠字典覆盖后验签。
-        query_items = request.query_params.multi_items()
-        query_keys = [k for k, _ in query_items]
-        if len(set(query_keys)) != len(query_keys):
-            return PlainTextResponse("fail")
-        params: dict[str, str] = dict(query_items)
-        if request.method == "POST":
-            form = await request.form()
-            form_items = [(str(k), str(v)) for k, v in form.multi_items()]
-            form_keys = [k for k, _ in form_items]
-            if len(set(form_keys)) != len(form_keys):
-                return PlainTextResponse("fail")
-            if any(k in params for k in form_keys):
-                return PlainTextResponse("fail")
-            params.update(form_items)
-        conn = connect(db_path)
+        # 完整异常边界（M-09-R1）：配置读取、请求解析、数据库连接
+        # 与资金处理全部纳入同一捕获范围——任何异常统一回 fail
+        # 让网关重试，端点不裸抛 500、不回 success。
         try:
-            body, _outcome = handle_notify(
-                conn, config, params, datetime.now(timezone.utc)
-            )
+            config = payment_config or payment_config_from_env()
+            if config is None:
+                return PlainTextResponse("fail")
+            # 原始参数集合严格校验（M-09）：转字典前先查重复字段——
+            # 同一请求出现多个 money/trade_no/pid 等重复参数，或同
+            # 名字段在 GET 与 POST 冲突，一律拒绝（fail），绝不靠
+            # 字典覆盖后验签。
+            query_items = request.query_params.multi_items()
+            query_keys = [k for k, _ in query_items]
+            if len(set(query_keys)) != len(query_keys):
+                return PlainTextResponse("fail")
+            params: dict[str, str] = dict(query_items)
+            if request.method == "POST":
+                form = await request.form()
+                form_items = [(str(k), str(v)) for k, v in form.multi_items()]
+                form_keys = [k for k, _ in form_items]
+                if len(set(form_keys)) != len(form_keys):
+                    return PlainTextResponse("fail")
+                if any(k in params for k in form_keys):
+                    return PlainTextResponse("fail")
+                params.update(form_items)
+            conn = connect(db_path)
+            try:
+                body, _outcome = handle_notify(
+                    conn, config, params, datetime.now(timezone.utc)
+                )
+            finally:
+                conn.close()
         except Exception:
-            # 持久化失败/处理异常：绝不回 success，统一 fail 让网关
-            # 按重试梯度重发（资金事实未落账前不确认收款）。
             return PlainTextResponse("fail")
-        finally:
-            conn.close()
         return PlainTextResponse(body)
 
     app.add_api_route(

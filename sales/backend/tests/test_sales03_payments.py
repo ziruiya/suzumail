@@ -18,7 +18,7 @@ from sales_api.payments import (
 )
 
 from conftest import NOW
-from payment_fixtures import KEY, PID, FakeGateway, make_unpaid_order, signed_notify
+from payment_fixtures import KEY, PID, FakeGateway, force_attempt_status, make_unpaid_order, signed_notify
 
 CONFIG = PaymentConfig(pid=PID, key=KEY)
 
@@ -229,10 +229,12 @@ def test_duplicate_payment_creates_refund_ledger_row(conn):
     fake = FakeGateway()
     order_no = make_unpaid_order(conn)
     a1 = payments.create_attempt(conn, order_no, "alipay", "203.0.113.7", NOW)
+    payments.submit_attempt(conn, client(fake), a1["id"], NOW)
+    force_attempt_status(conn, a1["id"], "FAILED")
     a2 = payments.create_attempt(conn, order_no, "wxpay", "203.0.113.7", NOW)
     assert a1["id"] != a2["id"]
-    payments.submit_attempt(conn, client(fake), a1["id"], NOW)
     payments.submit_attempt(conn, client(fake), a2["id"], NOW)
+    force_attempt_status(conn, a1["id"], "SUBMITTED")
     body, _ = handle_notify(
         conn, CONFIG,
         signed_notify(a1["out_trade_no"], trade_no=fake.orders[a1["out_trade_no"]]["trade_no"]),
