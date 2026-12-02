@@ -409,3 +409,23 @@ handcalc 20 例 0 不一致、活体 11/11 PASS）。**SALES03_
 CONSTRUCTION: AUTHORIZED**（cilipay 订单/支付验签/通知/查单
 对账/资金异常处理）；PRODUCTION_RELEASE 与 DEPLOYMENT 仍未
 授权，真实商业开放与真金实测另行走门。
+
+## SALES-05 口径（找回全链收口，2026-12-03）
+
+- 账户访问链接的唯一规范构造＝`account_access.build_access_link`：
+  令牌只进 URL 片段（`#token=…`），永不进查询串——片段不上送
+  服务器、不进访问日志、不经 Referer 外带。生产 sender
+  （DEPLOY 批）与一切通知面必须经此构造，不得自拼 `?token=`；
+  前端三页（重置/验证/续租）片段优先读令牌、读后即抹地址栏；
+  后端 uvicorn.access 装令牌脱敏过滤器作纵深防线。M-08 剩余
+  （Caddy 访问日志配置、生产 sender 落地）仍归 DEPLOY 批。
+- 改密走 StalwartClient 指针 patch（只换主密码 secret，TOTP
+  保全）；改密后撤销步删除全部二级凭据并做一次新密码登录
+  验证；撤销失败落 PASSWORD_RESET_REVOCATION_FAILED 审计，
+  不静默、不回滚改密。会话撤销原生/补强矩阵与 SMTP 原生限制
+  见 research/sales-05-live-evidence-20261203.md。
+- 人工解除改密锁的 evidence 必须是 executor_termination_records
+  的记录 id（绑定账户＋当前执行者、单次消费）；任意文本无效。
+- 无恢复邮箱走 recovery_cases 人工核验案件：VERIFIED 才可
+  执行，执行签发普通找回令牌走既有确认链，确认后回填撤销
+  结果关案。

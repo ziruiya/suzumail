@@ -931,6 +931,29 @@ def reset_token_view(conn: sqlite3.Connection, token: str, now: datetime) -> dic
     }
 
 
+def _write_audit(
+    conn: sqlite3.Connection,
+    actor: str,
+    event_type: str,
+    subject_ref: str,
+    detail: dict,
+    now: datetime,
+) -> None:
+    with immediate(conn):
+        conn.execute(
+            "INSERT INTO audit_events (id, actor, event_type, "
+            "subject_ref, detail_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                uuid.uuid4().hex,
+                actor,
+                event_type,
+                subject_ref,
+                json.dumps(detail),
+                utc_iso(now),
+            ),
+        )
+
+
 def confirm_password_reset(
     conn: sqlite3.Connection,
     token: str,
@@ -938,15 +961,27 @@ def confirm_password_reset(
     password_confirm: str,
     changer,
     now: datetime,
+    *,
+    revoker=None,
 ) -> dict:
     """确认重置：验令牌/归属/epoch/当前恢复身份 → 原子消费取得一次性
-    执行权 → 改密（受控管理 API）。
+    执行权 → 改密（受控管理 API）→ 会话撤销步 → 安全通知。
 
     changer(principal_id, phc_hash) 由 HTTP 层注入（生产/测试均为
-    StalwartClient.set_password_hash）。消费先行（M-02）：并发请求
-    最多一个取得执行权；远端改密结果未知时令牌已消费、不得无保护
-    重演，用户须重新申请链接。会话与令牌撤销的完整实证归
-    SALES-05。
+    StalwartClient.set_password_hash，指针 patch 只换主密码 secret，
+    TOTP/通行密钥保全）。消费先行（M-02）：并发请求最多一个取得
+    执行权；远端改密结果未知时令牌已消费、不得无保护重演，用户须
+    重新申请链接。
+
+    revoker(account, new_password)（SALES-05）：改密落定后的会话
+    撤销步——删除二级凭据（应用密码/API 密钥）并以新密码做一次
+    用户认证触发服务器侧令牌缓存重建；原生即时失效面（OAuth
+    访问/刷新令牌、主密码既有会话）由 p0 活体实证背书（见
+    research/sales-05-live-evidence）。撤销步失败不回滚已落定的
+    改密（密码已变是事实），写 PASSWORD_RESET_REVOCATION_FAILED
+    审计待运营重跑，绝不静默。成功后向已验证恢复邮箱发
+    PASSWORD_CHANGED 安全通知（无令牌、无秘密），并回填在途的
+    人工核验案件（recovery case）的撤销结果。
     """
     row = access_mod.find_token(conn, token, access_mod.PURPOSE_PASSWORD_RESET)
     state = access_mod.token_state(row, now)
@@ -999,7 +1034,52 @@ def confirm_password_reset(
         conn, account["id"], row["id"], exec_now
     ):
         raise StorefrontError(ERR_STATE)
-    return {"address": f"{account['normalized_address']}@{DOMAIN}"}
+    address = f"{account['normalized_address']}@{DOMAIN}"
+    # ---- SALES-05：改密后会话撤销步（失败不回滚改密、必落审计） ----
+    revocation: dict = {"status": "NOT_CONFIGURED"}
+    if revoker is not None:
+        try:
+            revocation = dict(revoker(account, password))
+            revocation.setdefault("status", "DONE")
+            _write_audit(
+                conn, "system", "PASSWORD_RESET_SESSIONS_REVOKED",
+                account["id"], {"revocation": revocation}, exec_now,
+            )
+        except Exception as exc:  # noqa: BLE001 — 撤销失败必须可见可重跑
+            revocation = {
+                "status": "FAILED",
+                "error": type(exc).__name__,
+            }
+            _write_audit(
+                conn, "system", "PASSWORD_RESET_REVOCATION_FAILED",
+                account["id"], {"error": type(exc).__name__}, exec_now,
+            )
+    # ---- 安全通知：向已验证恢复邮箱发 PASSWORD_CHANGED（无秘密） ----
+    identity = conn.execute(
+        "SELECT email, verified_at FROM recovery_identities WHERE id=?",
+        (account["recovery_identity_id"],),
+    ).fetchone()
+    if identity is not None and identity["verified_at"] is not None:
+        with immediate(conn):
+            conn.execute(
+                "INSERT INTO notification_outbox (id, kind, recipient, "
+                "payload_json, status, created_at, token_id) VALUES "
+                "(?, 'PASSWORD_CHANGED', ?, ?, 'PENDING', ?, NULL)",
+                (
+                    uuid.uuid4().hex,
+                    identity["email"],
+                    json.dumps({"address": address}),
+                    utc_iso(exec_now),
+                ),
+            )
+    # ---- 人工核验案件回填（无在途案件时为空操作） ----
+    from . import recovery as recovery_mod
+
+    recovery_mod.complete_case_for_account(
+        conn, account_id=account["id"], revocation_result=revocation,
+        now=exec_now,
+    )
+    return {"address": address}
 
 
 def session_view(

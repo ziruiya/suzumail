@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api, navigate, LOGIN_URL } from "../api.js";
+import { api, navigate, LOGIN_URL, readAccessToken } from "../api.js";
 import { useI18n } from "../i18n.jsx";
 import { Logo, Spinner } from "../components/common.jsx";
 import "./pages.css";
@@ -8,7 +8,7 @@ export function VerifyRecovery() {
   const { t } = useI18n();
   const [status, setStatus] = useState("doing");
   useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get("token") || "";
+    const token = readAccessToken();
     if (!token) {
       setStatus("fail");
       return;

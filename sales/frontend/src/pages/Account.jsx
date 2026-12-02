@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { api, navigate, LOGIN_URL } from "../api.js";
+import { api, navigate, LOGIN_URL, readAccessToken } from "../api.js";
 import { useI18n } from "../i18n.jsx";
 import { Logo, PasswordField, Spinner } from "../components/common.jsx";
 import "./pages.css";
@@ -65,9 +65,7 @@ export function ForgotPassword() {
 
 export function ResetPassword() {
   const { t } = useI18n();
-  const [token] = useState(
-    () => new URLSearchParams(window.location.search).get("token") || ""
-  );
+  const [token] = useState(() => readAccessToken());
   const [state, setState] = useState(null); // {state, address}
   const [password, setPassword] = useState("");
   const [password2, setPassword2] = useState("");

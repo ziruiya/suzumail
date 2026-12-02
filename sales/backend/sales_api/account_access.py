@@ -461,6 +461,56 @@ def finalize_password_reset_unknown(
     return True
 
 
+def record_executor_termination(
+    conn: sqlite3.Connection,
+    account_id: str,
+    *,
+    kind: str,
+    detail: str,
+    recorded_by: str,
+    now: datetime,
+) -> str:
+    """登记一条执行者终止/隔离记录（SALES-05 运营纪律）。
+
+    人工解除改密执行锁的唯一有效证据：记录必须绑定账户与账户当前
+    的执行者（令牌 id），kind ∈ {TERMINATED, ISOLATED}，登记人非空。
+    返回记录 id；账户无在途执行者或参数不合法时抛 ValueError——
+    没有真实终止/隔离处置就不存在可登记的记录。
+    """
+    if kind not in ("TERMINATED", "ISOLATED"):
+        raise ValueError("kind must be TERMINATED or ISOLATED")
+    if not detail or not detail.strip():
+        raise ValueError("detail is required")
+    if not recorded_by or not recorded_by.strip():
+        raise ValueError("recorded_by is required")
+    row = conn.execute(
+        "SELECT password_reset_state, password_reset_executor "
+        "FROM mail_accounts WHERE id=?",
+        (account_id,),
+    ).fetchone()
+    if row is None:
+        raise ValueError("account not found")
+    if row["password_reset_state"] == "IDLE" or not row["password_reset_executor"]:
+        raise ValueError("account has no active password-reset executor")
+    record_id = uuid.uuid4().hex
+    with immediate(conn):
+        conn.execute(
+            "INSERT INTO executor_termination_records (id, account_id, "
+            "executor, kind, detail, recorded_by, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                record_id,
+                account_id,
+                row["password_reset_executor"],
+                kind,
+                detail.strip(),
+                recorded_by.strip(),
+                utc_iso(now),
+            ),
+        )
+    return record_id
+
+
 def release_password_reset_lock(
     conn: sqlite3.Connection,
     account_id: str,
@@ -470,12 +520,14 @@ def release_password_reset_lock(
     expected_executor: str,
     now: datetime,
 ) -> bool:
-    """受控人工解除（M-02-R1-R1-R1／R1-R1-R1-R1 硬门）：操作者与
-    终止/隔离证明必须非空非纯空白；解除须核对预期执行者与账户
-    当前执行者一致（旧核实记录不得解除后来产生的执行锁）；仅
-    EXECUTING/UNKNOWN 可解除。任一校验失败不改变状态、不写解除
-    记录。成功解除写审计 PASSWORD_RESET_LOCK_RELEASED（含操作者
-    与证据原文）。无自动超时解除路径。"""
+    """受控人工解除（M-02-R1-R1-R1／R1-R1-R1-R1 硬门 + SALES-05
+    证据收紧）：操作者必须非空；evidence 必须是
+    record_executor_termination 登记的终止/隔离记录 id——任意非空
+    字符串不构成证明（GPT SALES-03 R6 附言）。记录须同时满足：
+    属本账户、针对账户当前执行者且与 expected_executor 一致、未被
+    消费。解除同一事务内消费该记录并写审计；任一校验失败不改变
+    状态、不写解除记录。仅 EXECUTING/UNKNOWN 可解除，无自动超时
+    解除路径。"""
     if not actor or not actor.strip():
         return False
     if not evidence or not evidence.strip():
@@ -492,6 +544,19 @@ def release_password_reset_lock(
             return False
         if row["password_reset_executor"] != expected_executor:
             return False
+        record = conn.execute(
+            "SELECT id, kind, detail, recorded_by FROM "
+            "executor_termination_records WHERE id=? AND account_id=? "
+            "AND executor=? AND consumed_at IS NULL",
+            (evidence.strip(), account_id, expected_executor),
+        ).fetchone()
+        if record is None:
+            return False
+        conn.execute(
+            "UPDATE executor_termination_records SET consumed_at=? "
+            "WHERE id=?",
+            (utc_iso(now), record["id"]),
+        )
         conn.execute(
             "UPDATE mail_accounts SET password_reset_state='IDLE', "
             "password_reset_executor=NULL, updated_at=? WHERE id=?",
@@ -509,7 +574,10 @@ def release_password_reset_lock(
                     {
                         "from_state": row["password_reset_state"],
                         "executor": row["password_reset_executor"],
-                        "evidence": evidence,
+                        "evidence": record["id"],
+                        "evidence_kind": record["kind"],
+                        "evidence_detail": record["detail"],
+                        "evidence_recorded_by": record["recorded_by"],
                     }
                 ),
                 utc_iso(now),
@@ -527,3 +595,11 @@ def account_for_address(
         (normalized_address,),
     ).fetchone()
     return dict(row) if row is not None else None
+
+
+def build_access_link(base_url: str, page_path: str, token: str) -> str:
+    """账户访问链接的唯一规范构造（SALES-05 / M-08）：令牌只进 URL
+    片段（#token=…），永不进查询串——片段不发送给服务器、不进访问
+    日志、不经 Referer 外带。生产 sender（DEPLOY 批）与一切通知面
+    必须经此构造链接，不得自拼 ?token=。"""
+    return f"{base_url.rstrip('/')}{page_path}#token={token}"

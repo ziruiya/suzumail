@@ -88,6 +88,22 @@ export const api = {
 
 export const LOGIN_URL = "https://login.nopei.com";
 
+// 账户访问令牌读取（SALES-05 / M-08）：规范链接把令牌放在片段
+// （#token=…，不上送服务器、不进日志）；兼容旧查询串链接。读到后
+// 立即把地址栏抹成裸路径，令牌不留在可见 URL 里。
+export function readAccessToken() {
+  let token = "";
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  token = hash.get("token") || "";
+  if (!token) {
+    token = new URLSearchParams(window.location.search).get("token") || "";
+  }
+  if (token) {
+    window.history.replaceState({}, "", window.location.pathname);
+  }
+  return token;
+}
+
 export function navigate(path) {
   window.history.pushState({}, "", path);
   window.dispatchEvent(new PopStateEvent("popstate"));

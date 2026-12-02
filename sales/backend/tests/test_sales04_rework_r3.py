@@ -462,9 +462,14 @@ def test_m02r5_executing_blocks_second_executor(stack):
             "SELECT password_reset_executor FROM mail_accounts "
             "WHERE normalized_address='ume'"
         ).fetchone()["password_reset_executor"]
+        record_id = access_mod.record_executor_termination(
+            conn, account["id"], kind="TERMINATED",
+            detail="A aborted before remote call, verified by log",
+            recorded_by="ops-admin", now=_now(),
+        )
         assert access_mod.release_password_reset_lock(
             conn, account["id"], actor="ops-admin",
-            evidence="A aborted before remote call, verified by log",
+            evidence=record_id,
             expected_executor=executor,
             now=_now(),
         )
@@ -516,9 +521,14 @@ def test_m02r5_unknown_state_persists_until_manual_release(stack):
             "SELECT password_reset_executor FROM mail_accounts "
             "WHERE normalized_address='ume'"
         ).fetchone()["password_reset_executor"]
+        record_id = access_mod.record_executor_termination(
+            conn, account["id"], kind="ISOLATED",
+            detail="remote state verified manually via admin API",
+            recorded_by="ops-admin", now=_now(),
+        )
         assert access_mod.release_password_reset_lock(
             conn, account["id"], actor="ops-admin",
-            evidence="remote state verified manually via admin API",
+            evidence=record_id,
             expected_executor=executor,
             now=_now(),
         )
@@ -631,8 +641,13 @@ def test_m02r6_late_finalize_does_not_touch_new_executor(stack):
             conn, row_a["id"], _now(), advance_generation=True
         )
         # 人工解除 A 的锁，B 领取成为新执行者
+        record_id = access_mod.record_executor_termination(
+            conn, account["id"], kind="TERMINATED",
+            detail="A wedged, killed",
+            recorded_by="ops", now=_now(),
+        )
         assert access_mod.release_password_reset_lock(
-            conn, account["id"], actor="ops", evidence="A wedged, killed",
+            conn, account["id"], actor="ops", evidence=record_id,
             expected_executor=row_a["id"], now=_now(),
         )
         token_b = _issue_reset_token_direct(stack, conn)

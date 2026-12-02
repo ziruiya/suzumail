@@ -135,6 +135,8 @@ class JmapEmulator:
                 for cred in (obj.get("credentials") or {}).values():
                     if isinstance(cred, dict) and "secret" in cred:
                         cred["secret"] = "****"
+                    if isinstance(cred, dict) and "otpUrl" in cred:
+                        cred["otpUrl"] = "****"
                 out.append(obj)
             else:
                 not_found.append(pid)
@@ -181,12 +183,31 @@ class JmapEmulator:
                 if pid not in self.accounts:
                     not_updated[pid] = {"type": "notFound"}
                     continue
-                if "quotas" in patch:
-                    self.accounts[pid]["quotas"] = dict(patch["quotas"])
-                if "credentials" in patch:
-                    self.accounts[pid]["credentials"] = copy.deepcopy(
-                        patch["credentials"]
-                    )
+                account = self.accounts[pid]
+                for key, value in patch.items():
+                    if key == "quotas":
+                        account["quotas"] = dict(value)
+                    elif key == "credentials":
+                        # 整图替换（与真实服务器整对象 patch 语义一致）
+                        account["credentials"] = copy.deepcopy(value)
+                    elif key.startswith("credentials/"):
+                        # 指针 patch（SALES-05 活体定版语义）：只动被
+                        # 指的条目/字段，其余凭据保全；置 null 删条目
+                        parts = key.split("/")
+                        creds = account.setdefault("credentials", {})
+                        if len(parts) == 2:
+                            if value is None:
+                                creds.pop(parts[1], None)
+                            else:
+                                creds[parts[1]] = copy.deepcopy(value)
+                        elif len(parts) == 3:
+                            entry = creds.setdefault(parts[1], {})
+                            if value is None:
+                                entry.pop(parts[2], None)
+                            else:
+                                entry[parts[2]] = copy.deepcopy(value)
+                    else:
+                        account[key] = copy.deepcopy(value)
                 updated[pid] = None
             result["updated"] = updated
             if not_updated:

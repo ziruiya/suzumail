@@ -22,7 +22,9 @@ SALES-04 落地店面：/api/v1/sales/* 公开业务接口（查名/展示池/
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -106,6 +108,49 @@ def _default_password_changer():
     return client.set_password_hash
 
 
+def _default_session_revoker():
+    """SALES-05 改密后会话撤销步（默认实现，走 StalwartClient）：
+    删除账户全部二级凭据（应用密码/API 密钥）+ 以新密码做一次
+    用户认证（新密码可登录的证据，并触发服务器侧令牌缓存重建）。
+    TOTP 账户的 Basic 认证无法提供 MFA 令牌，verified=False 记为
+    「该面不可用此法验证」，不算撤销失败。"""
+    from .stalwart_client import StalwartClient
+
+    client = StalwartClient()
+
+    def revoker(account: dict, new_password: str) -> dict:
+        principal_id = account["stalwart_principal_id"]
+        revoked = client.revoke_secondary_credentials(principal_id)
+        address = f"{account['normalized_address']}@nopei.com"
+        verified = client.verify_user_login(address, new_password)
+        return {
+            "secondary_credentials_revoked": revoked,
+            "new_password_login_verified": verified,
+        }
+
+    return revoker
+
+
+class _TokenRedactingLogFilter(logging.Filter):
+    """访问日志脱敏（M-08 / SALES-05）：任何进入日志的访问链接令牌
+    一律抹除——查询串 ?token= 与片段 #token= 两种形态都处理。
+    规范链接已改片段式（片段本不上送服务器），此过滤是纵深防线，
+    防旧链接/手拼链接把令牌写进访问日志。"""
+
+    _pattern = re.compile(r"([?&#]token=)[^&\s\"']+")
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            message = record.getMessage()
+        except Exception:
+            return True
+        redacted = self._pattern.sub(r"\1[REDACTED]", message)
+        if redacted != message:
+            record.msg = redacted
+            record.args = ()
+        return True
+
+
 def create_app(
     db_path: str | Path,
     payment_config: PaymentConfig | None = None,
@@ -113,6 +158,7 @@ def create_app(
     gateway_transport=None,
     admission_provider=None,
     password_changer=None,
+    session_revoker=None,
     frontend_dir: str | Path | None = None,
     mock_gateway: bool = False,
     cookie_secure: bool = True,
@@ -124,6 +170,8 @@ def create_app(
         conn.close()
 
     app = FastAPI(title="SuzuMail Sales", version="0.4.0")
+    # M-08 访问日志脱敏：uvicorn.access 不得落盘任何令牌原文
+    logging.getLogger("uvicorn.access").addFilter(_TokenRedactingLogFilter())
 
     @app.middleware("http")
     async def _security_headers(request: Request, call_next):
@@ -142,6 +190,15 @@ def create_app(
         password_changer if password_changer is not None
         else _default_password_changer()
     )
+    # 撤销步默认装配：仅当改密执行也是默认装配（生产形态）时启用；
+    # 测试注入自定义 changer 时撤销步默认关闭，测试须显式注入
+    # session_revoker 才启用——避免既有测试被真实客户端调用污染。
+    if session_revoker is not None:
+        revoker_fn = session_revoker
+    elif password_changer is None:
+        revoker_fn = _default_session_revoker()
+    else:
+        revoker_fn = None
 
     mock: MockGateway | None = None
     if mock_gateway:
@@ -479,6 +536,7 @@ def create_app(
                 _s(body, "password_confirm", max_len=256),
                 changer_fn,
                 _now(),
+                revoker=revoker_fn,
             )
 
         return _run(request, fn)

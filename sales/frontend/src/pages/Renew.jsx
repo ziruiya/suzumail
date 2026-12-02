@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { api, navigate } from "../api.js";
+import { api, navigate, readAccessToken } from "../api.js";
 import { useI18n, formatMoney } from "../i18n.jsx";
 import { Spinner } from "../components/common.jsx";
 import "./pages.css";
@@ -30,7 +30,7 @@ export default function Renew() {
 
   // 邮件确认链接 /renew?token=... → 绑定会话授权
   useEffect(() => {
-    const token = new URLSearchParams(window.location.search).get("token");
+    const token = readAccessToken() || null;
     if (!token) {
       // 已有授权时直接读信息
       api.renewalInfo().then(setInfo).catch(() => {});

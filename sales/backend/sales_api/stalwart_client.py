@@ -355,37 +355,81 @@ class StalwartClient:
         if principal_id not in (args.get("updated") or {}):
             raise StalwartMethodError("配额写入响应未确认更新")
 
-    def set_password_hash(self, principal_id: str, phc_hash: str) -> None:
-        """写入正式凭据哈希（SALES-04 找回密码执行步；PHC 原样存入＝
-        导入，与 create_account 同口径）。会话/令牌撤销归 SALES-05。"""
+    def get_account_credentials(self, principal_id: str) -> dict:
+        """读回账户凭据图（secret/otpUrl 均为掩码，只用结构信息）。"""
+        account = self.get_account(principal_id)
+        if account is None:
+            raise StalwartMethodError("账户不存在，无法读取凭据图")
+        return dict(account.get("credentials") or {})
+
+    def _account_patch(self, principal_id: str, patch: dict) -> None:
         args = self._args(
             self.call(
-                [
-                    [
-                        "x:Account/set",
-                        {
-                            "update": {
-                                principal_id: {
-                                    "credentials": {
-                                        "0": {
-                                            "@type": "Password",
-                                            "secret": phc_hash,
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        "s",
-                    ]
-                ]
+                [["x:Account/set", {"update": {principal_id: patch}}, "s"]]
             ),
             "x:Account/set",
         )
         not_updated = args.get("notUpdated") or {}
         if principal_id in not_updated:
-            raise StalwartRejected("凭据写入被拒", detail=not_updated[principal_id])
+            raise StalwartRejected("账户更新被拒", detail=not_updated[principal_id])
         if principal_id not in (args.get("updated") or {}):
-            raise StalwartMethodError("凭据写入响应未确认更新")
+            raise StalwartMethodError("账户更新响应未确认")
+
+    def set_password_hash(self, principal_id: str, phc_hash: str) -> None:
+        """改密（SALES-05 收口）：对 Password 凭据做指针 patch 只换
+        secret——整对象写 credentials 会整图替换（删应用密码、抹
+        TOTP），已经 p0 活体证伪；指针 patch 保全 TOTP 与通行密钥
+        结构（p0 活体实证，见 research/sales-05-live-evidence）。
+        PHC 原样存入＝哈希导入，与 create_account 同口径。"""
+        credentials = self.get_account_credentials(principal_id)
+        password_keys = [
+            key for key, cred in credentials.items()
+            if isinstance(cred, dict) and cred.get("@type") == "Password"
+        ]
+        if len(password_keys) != 1:
+            raise StalwartMethodError(
+                f"Password 凭据数量异常：{len(password_keys)}"
+            )
+        self._account_patch(
+            principal_id, {f"credentials/{password_keys[0]}/secret": phc_hash}
+        )
+
+    def revoke_secondary_credentials(self, principal_id: str) -> int:
+        """撤销全部二级凭据（AppPassword/ApiKey）：指针置 null 删除
+        （SALES-05 改密后会话撤销的销售侧补强——应用密码会话在凭据
+        删除后失效，p0 活体实证）。Password/Passkey 不动。返回删除
+        条数。"""
+        credentials = self.get_account_credentials(principal_id)
+        patch = {
+            f"credentials/{key}": None
+            for key, cred in credentials.items()
+            if isinstance(cred, dict)
+            and cred.get("@type") in ("AppPassword", "ApiKey")
+        }
+        if not patch:
+            return 0
+        self._account_patch(principal_id, patch)
+        return len(patch)
+
+    def verify_user_login(self, address: str, password: str) -> bool:
+        """以用户身份做一次 Basic 认证取 JMAP 会话：新密码可登录的
+        直接证据，同时触发服务器侧令牌缓存按新凭据重建。带 TOTP
+        的账户 Basic 认证无法提供 MFA 令牌会返回 False——那是协议
+        设计而非密码错误，调用方按「不可用此法验证」记录，不得
+        据此判定改密失败。"""
+        if not self.base_url:
+            raise StalwartMethodError("SALES_STALWART_API_URL 未配置")
+        try:
+            with httpx.Client(
+                timeout=self.timeout, transport=self._transport
+            ) as client:
+                resp = client.get(
+                    f"{self.base_url}/jmap/session",
+                    auth=httpx.BasicAuth(address, password),
+                )
+        except httpx.HTTPError as exc:
+            raise StalwartUnavailable(f"传输失败：{type(exc).__name__}") from exc
+        return resp.status_code == 200
 
     def disk_quota_of(self, account: dict) -> int | None:
         quotas = account.get("quotas") or {}
