@@ -36,10 +36,27 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+_TXN_DEPTH: dict[int, int] = {}
+
+
 @contextmanager
 def immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
-    """BEGIN IMMEDIATE 事务：进时取写锁，出时提交、异常回滚。"""
+    """BEGIN IMMEDIATE 事务：进时取写锁，出时提交、异常回滚。
+
+    可重入（M-03-R1 共同事务）：已在事务内时内层调用只增减深度、不再
+    BEGIN/COMMIT，使多个模块原语能由外层组合成一个共同事务统一提交/回滚。
+    """
+    key = id(conn)
+    depth = _TXN_DEPTH.get(key, 0)
+    if depth > 0:
+        _TXN_DEPTH[key] = depth + 1
+        try:
+            yield conn
+        finally:
+            _TXN_DEPTH[key] = depth
+        return
     conn.execute("BEGIN IMMEDIATE")
+    _TXN_DEPTH[key] = 1
     try:
         yield conn
     except BaseException:
@@ -47,6 +64,8 @@ def immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise
     else:
         conn.execute("COMMIT")
+    finally:
+        _TXN_DEPTH.pop(key, None)
 
 
 def migrate(conn: sqlite3.Connection) -> list[str]:

@@ -1,11 +1,18 @@
-"""容量准入闸门（契约 §E 的 U-07；R1 返工 M-03/M-07）。
+"""容量准入闸门（契约 §E 的 U-07；R1 返工 M-03/M-07；R2 返工 M-03-R1/M-07-R1）。
 
-失败关闭（M-07）：销售开关缺失/非 true、既有承诺未知、备份不足、中继
-不可确认、宿主不健康——任一成立即拒绝准入。首次初始化销售默认关闭，
-须运营显式开启。
+失败关闭：销售开关缺失/非 true、既有承诺未知、备份不足、中继不可确认、
+宿主不健康、容量输入过期——任一成立即拒绝准入。首次初始化与版本升级
+（迁移 0003）都强制销售默认关闭，须运营显式开启。
+输入契约（M-07-R1）：全部外部输入打包为 AdmissionInputs 并带 observed_at，
+超过 INPUTS_MAX_AGE_SECONDS 的观察结果一律视为失效拒绝；磁盘停售百分比
+硬顶 80%（冻结上限，配置写更高也不突破）。
 原子准入（M-03）：admit_and_reserve 在同一 BEGIN IMMEDIATE 事务内重算并
-写入预留，杜绝「先查后订」的并发超售；admission_check 仅作只读预览。
-已付容量（PAID）不得经普通释放接口释放，须走退款批准路径。
+写入预留；无准入的预留写入只剩内部原语 _insert_reservation（须在调用方
+事务内使用），没有可独立调用的公开入口。db.immediate() 可重入，
+create_claim＋admit_and_reserve 可由外层包成共同事务统一提交/回滚。
+交接（M-07-R1）：已付预留经 handover_paid_reservation 交给账户后状态转
+HANDED_OVER、不再计入 active 预留（改由 committed 侧记账，防双计）。
+已付容量释放须基于实际资金补偿裁决（compensation_approved）。
 quota_bytes 按字节精确记账，必须为正整数。
 """
 
@@ -24,6 +31,10 @@ from .db import immediate, utc_iso
 DEFAULT_PLAN_CODE = "mail20"
 DEFAULT_PLAN_QUOTA_BYTES = 20_000_000_000  # 20GB 的字节精确定义（见 README 对账说明）
 
+DISK_STOP_HARD_CAP_PERCENT = 80
+INPUTS_MAX_AGE_SECONDS = 300
+INPUTS_FUTURE_SKEW_SECONDS = 60
+
 REASON_OK = "OK"
 REASON_SALES_DISABLED = "SALES_DISABLED"
 REASON_HOST_NOT_OK = "HOST_NOT_OK"
@@ -32,6 +43,7 @@ REASON_COMMITTED_UNKNOWN = "COMMITTED_UNKNOWN"
 REASON_BACKUP_INSUFFICIENT = "BACKUP_INSUFFICIENT"
 REASON_RELAY_UNCONFIRMED = "RELAY_UNCONFIRMED"
 REASON_INVALID_QUOTA = "INVALID_QUOTA"
+REASON_INPUTS_STALE = "INPUTS_STALE"
 
 
 class DiskProbe(Protocol):
@@ -52,6 +64,17 @@ class OsDiskProbe:
 
 
 @dataclass(frozen=True)
+class AdmissionInputs:
+    """容量准入的外部输入契约：数值＋观察时间，缺一不可（M-07-R1）。"""
+
+    committed_quota_bytes: int | None
+    host_ok: bool
+    backup_ok: bool | None
+    relay_ok: bool | None
+    observed_at: datetime | None
+
+
+@dataclass(frozen=True)
 class AdmissionResult:
     admitted: bool
     reason: str
@@ -62,7 +85,7 @@ class AdmissionResult:
 def seed_capacity_config(conn: sqlite3.Connection) -> None:
     conn.executemany(
         "INSERT OR IGNORE INTO capacity_config (key, value) VALUES (?, ?)",
-        # M-07：首次初始化销售默认关闭，运营核完容量/备份/中继后显式开启
+        # 首次初始化销售默认关闭，运营核完容量/备份/中继后显式开启
         [("sales_enabled", "false"), ("disk_stop_percent", "80")],
     )
 
@@ -90,6 +113,7 @@ def set_config(conn: sqlite3.Connection, key: str, value: str) -> None:
 
 
 def active_reserved_quota(conn: sqlite3.Connection) -> int:
+    """在册预留配额：RESERVED＋PAID（HANDED_OVER 已交接、RELEASED 已释放，不计）。"""
     row = conn.execute(
         "SELECT COALESCE(SUM(quota_bytes), 0) AS s FROM capacity_reservations "
         "WHERE status IN ('RESERVED', 'PAID')"
@@ -101,30 +125,34 @@ def _decide(
     conn: sqlite3.Connection,
     new_quota_bytes: int,
     disk: DiskProbe,
-    committed_quota_bytes: int | None,
-    host_ok: bool,
-    backup_ok: bool | None,
-    relay_ok: bool | None,
+    inputs: AdmissionInputs,
+    now: datetime,
 ) -> AdmissionResult:
-    """准入判定本体（预览与原子入口共用）。任一必要输入缺失/未知即拒绝。"""
+    """准入判定本体（预览与原子入口共用）。任一必要输入缺失/过期/未知即拒绝。"""
     total = disk.total_bytes()
-    stop_percent = int(get_config(conn, "disk_stop_percent") or "80")
+    configured = int(get_config(conn, "disk_stop_percent") or "80")
+    stop_percent = min(configured, DISK_STOP_HARD_CAP_PERCENT)  # 冻结上限不可突破
     limit = total * stop_percent // 100
-    committed = committed_quota_bytes if committed_quota_bytes is not None else 0
+    committed = inputs.committed_quota_bytes or 0
     projected = (
         disk.used_bytes() + committed + active_reserved_quota(conn) + new_quota_bytes
     )
     if not isinstance(new_quota_bytes, int) or new_quota_bytes <= 0:
         return AdmissionResult(False, REASON_INVALID_QUOTA, projected, limit)
+    if inputs.observed_at is None:
+        return AdmissionResult(False, REASON_INPUTS_STALE, projected, limit)
+    age = (now - inputs.observed_at).total_seconds()
+    if age > INPUTS_MAX_AGE_SECONDS or age < -INPUTS_FUTURE_SKEW_SECONDS:
+        return AdmissionResult(False, REASON_INPUTS_STALE, projected, limit)
     if get_config(conn, "sales_enabled") != "true":
         return AdmissionResult(False, REASON_SALES_DISABLED, projected, limit)
-    if not host_ok:
+    if not inputs.host_ok:
         return AdmissionResult(False, REASON_HOST_NOT_OK, projected, limit)
-    if committed_quota_bytes is None or committed_quota_bytes < 0:
+    if inputs.committed_quota_bytes is None or inputs.committed_quota_bytes < 0:
         return AdmissionResult(False, REASON_COMMITTED_UNKNOWN, projected, limit)
-    if backup_ok is not True:
+    if inputs.backup_ok is not True:
         return AdmissionResult(False, REASON_BACKUP_INSUFFICIENT, projected, limit)
-    if relay_ok is not True:
+    if inputs.relay_ok is not True:
         return AdmissionResult(False, REASON_RELAY_UNCONFIRMED, projected, limit)
     if projected > limit:
         return AdmissionResult(False, REASON_DISK_THRESHOLD, projected, limit)
@@ -135,15 +163,35 @@ def admission_check(
     conn: sqlite3.Connection,
     new_quota_bytes: int,
     disk: DiskProbe,
-    committed_quota_bytes: int | None,
-    host_ok: bool,
-    backup_ok: bool | None = None,
-    relay_ok: bool | None = None,
+    inputs: AdmissionInputs,
+    now: datetime,
 ) -> AdmissionResult:
     """只读预览（不落预留）。正式下单必须走 admit_and_reserve 原子入口。"""
-    return _decide(
-        conn, new_quota_bytes, disk, committed_quota_bytes, host_ok, backup_ok, relay_ok
+    return _decide(conn, new_quota_bytes, disk, inputs, now)
+
+
+def _insert_reservation(
+    conn: sqlite3.Connection,
+    normalized_address: str,
+    quota_bytes: int,
+    now: datetime,
+    order_id: str | None = None,
+) -> str:
+    """预留写入原语（内部）：假定调用方已持有写事务，不做准入判定。
+
+    没有公开的无准入预留入口（M-03-R1）；外部只能经 admit_and_reserve。
+    """
+    if not isinstance(quota_bytes, int) or quota_bytes <= 0:
+        raise ValueError("quota_bytes 必须为正整数")
+    rid = uuid.uuid4().hex
+    ts = utc_iso(now)
+    conn.execute(
+        "INSERT INTO capacity_reservations (id, normalized_address, order_id, "
+        "quota_bytes, status, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, 'RESERVED', ?, ?)",
+        (rid, normalized_address, order_id, quota_bytes, ts, ts),
     )
+    return rid
 
 
 def admit_and_reserve(
@@ -151,56 +199,22 @@ def admit_and_reserve(
     normalized_address: str,
     quota_bytes: int,
     disk: DiskProbe,
-    committed_quota_bytes: int | None,
-    host_ok: bool,
-    backup_ok: bool | None,
-    relay_ok: bool | None,
+    inputs: AdmissionInputs,
     now: datetime,
     order_id: str | None = None,
 ) -> tuple[AdmissionResult, str | None]:
     """原子准入＋预留：同一写事务内重算容量并写入 capacity_reservations。
 
-    并发请求被写锁串行化，后到者看到先到者的预留，杜绝超售（M-03）。
+    并发请求被写锁串行化，后到者看到先到者的预留，杜绝超售。
+    可与 claims.create_claim 由外层 immediate() 组成共同事务（可重入）。
     返回 (判定, 预留 id 或 None)。
     """
-    ts = utc_iso(now)
     with immediate(conn):
-        result = _decide(
-            conn, quota_bytes, disk, committed_quota_bytes, host_ok, backup_ok, relay_ok
-        )
+        result = _decide(conn, quota_bytes, disk, inputs, now)
         if not result.admitted:
             return result, None
-        rid = uuid.uuid4().hex
-        conn.execute(
-            "INSERT INTO capacity_reservations (id, normalized_address, order_id, "
-            "quota_bytes, status, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, 'RESERVED', ?, ?)",
-            (rid, normalized_address, order_id, quota_bytes, ts, ts),
-        )
+        rid = _insert_reservation(conn, normalized_address, quota_bytes, now, order_id)
     return result, rid
-
-
-def reserve_capacity(
-    conn: sqlite3.Connection,
-    normalized_address: str,
-    quota_bytes: int,
-    now: datetime,
-    order_id: str | None = None,
-) -> str:
-    """低层预留写入（不做准入判定）。正式入口是 admit_and_reserve；
-    本函数保留给已完成准入判定的内部流程与测试使用。"""
-    if not isinstance(quota_bytes, int) or quota_bytes <= 0:
-        raise ValueError("quota_bytes 必须为正整数")
-    rid = uuid.uuid4().hex
-    ts = utc_iso(now)
-    with immediate(conn):
-        conn.execute(
-            "INSERT INTO capacity_reservations (id, normalized_address, order_id, "
-            "quota_bytes, status, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, 'RESERVED', ?, ?)",
-            (rid, normalized_address, order_id, quota_bytes, ts, ts),
-        )
-    return rid
 
 
 def mark_paid_capacity(conn: sqlite3.Connection, reservation_id: str, now: datetime) -> bool:
@@ -213,8 +227,28 @@ def mark_paid_capacity(conn: sqlite3.Connection, reservation_id: str, now: datet
     return cur.rowcount == 1
 
 
+def handover_paid_reservation(
+    conn: sqlite3.Connection,
+    reservation_id: str,
+    account_id: str,
+    now: datetime,
+) -> bool:
+    """已付预留交接给已开通账户：状态转 HANDED_OVER 并记账户引用。
+
+    交接后该配额改由 committed_quota_bytes（Stalwart 既有承诺）一侧记账，
+    active_reserved_quota 不再计入，避免双边双计（M-07-R1）。
+    """
+    with immediate(conn):
+        cur = conn.execute(
+            "UPDATE capacity_reservations SET status='HANDED_OVER', "
+            "handover_account_id=?, updated_at=? WHERE id=? AND status='PAID'",
+            (account_id, utc_iso(now), reservation_id),
+        )
+    return cur.rowcount == 1
+
+
 def release_capacity(conn: sqlite3.Connection, reservation_id: str, now: datetime) -> bool:
-    """普通释放：只许 RESERVED；PAID 拒绝（须走 release_paid_capacity 退款路径）。"""
+    """普通释放：只许 RESERVED；PAID 拒绝（须走 release_paid_capacity 裁决路径）。"""
     with immediate(conn):
         cur = conn.execute(
             "UPDATE capacity_reservations SET status='RELEASED', updated_at=? "
@@ -228,10 +262,11 @@ def release_paid_capacity(
     conn: sqlite3.Connection,
     reservation_id: str,
     now: datetime,
-    refund_approved: bool,
+    compensation_approved: bool,
 ) -> bool:
-    """已付容量释放：必须退款已批准（refund_approved=True）才放行。"""
-    if not refund_approved:
+    """已付容量释放：compensation_approved 必须是已落记录的实际资金补偿
+    裁决（退款/补偿流程的裁决结果），不是界面开关；False 一律拒绝。"""
+    if not compensation_approved:
         return False
     with immediate(conn):
         cur = conn.execute(

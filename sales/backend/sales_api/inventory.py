@@ -54,8 +54,12 @@ def sync_inventory(
     now: datetime,
     started_at: datetime | None = None,
 ) -> SyncResult:
-    """全量同步 Stalwart 占用到投影。失败只记 last_error，不推进成功时间。
+    """全量同步 Stalwart 占用到投影。
 
+    失败处理（M-04-R1）：真实同步失败记 last_attempt（时间＋ok=0）并毒化
+    新鲜度——is_fresh 立即转假，未知地址回落 UNKNOWN_STALE，不再按旧成功
+    时间报新鲜；旧投影保留。superseded（迟到作废）不记 attempt，不毒化
+    已落库的新快照。
     防迟到覆盖（M-04）：若在本轮同步开始（started_at，默认 now）之后已有
     更新的成功同步落库，本轮结果作废（superseded），不覆盖新快照。
     占用记录按（地址＋来源）复合主键并存，同步只替换 stalwart:* 来源行，
@@ -67,11 +71,12 @@ def sync_inventory(
     try:
         entries = source.list_occupied()
         version = source.source_version()
-    except Exception as exc:  # 来源不可用：保留旧投影与旧成功时间
+    except Exception as exc:  # 来源不可用：保留旧投影，记录失败尝试并毒化新鲜度
         with immediate(conn):
             conn.execute(
-                "UPDATE inventory_sync_state SET last_error=? WHERE id=1",
-                (f"{type(exc).__name__}: {exc}",),
+                "UPDATE inventory_sync_state SET last_error=?, last_attempt_at=?, "
+                "last_attempt_ok=0 WHERE id=1",
+                (f"{type(exc).__name__}: {exc}", ts),
             )
         return SyncResult(ok=False, count=0, error=str(exc))
     with immediate(conn):
@@ -98,8 +103,9 @@ def sync_inventory(
         )
         conn.execute(
             "UPDATE inventory_sync_state SET last_successful_sync_at=?, "
-            "last_source_version=?, last_error=NULL WHERE id=1",
-            (ts, version),
+            "last_source_version=?, last_error=NULL, last_attempt_at=?, "
+            "last_attempt_ok=1 WHERE id=1",
+            (ts, version, ts),
         )
     return SyncResult(ok=True, count=len(entries), error=None)
 
@@ -152,9 +158,23 @@ def last_successful_sync_at(conn: sqlite3.Connection) -> datetime | None:
 def is_fresh(
     conn: sqlite3.Connection, now: datetime, window_seconds: int = FRESH_WINDOW_SECONDS
 ) -> bool:
-    last = last_successful_sync_at(conn)
-    if last is None:
+    """新鲜 = 最近一次同步尝试成功且成功时间在窗口内（M-04-R1）。
+
+    最近一次尝试失败（last_attempt_ok=0）即不新鲜，哪怕旧成功时间还在
+    窗口内；attempt 字段为空（旧版数据）同样按不新鲜处理（失败关闭）。
+    """
+    _ensure_state_row(conn)
+    row = conn.execute(
+        "SELECT last_successful_sync_at, last_attempt_ok "
+        "FROM inventory_sync_state WHERE id=1"
+    ).fetchone()
+    if row is None or row["last_successful_sync_at"] is None:
         return False
+    if row["last_attempt_ok"] != 1:
+        return False
+    from .db import parse_iso
+
+    last = parse_iso(row["last_successful_sync_at"])
     return (now - last).total_seconds() <= window_seconds
 
 

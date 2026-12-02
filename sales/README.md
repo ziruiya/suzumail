@@ -126,3 +126,44 @@ GPT R1 裁决：SALES01 REJECTED、MUSTFIX 7（P0×3/P1×4）、解释项 9/9 �
   16 项对 GPT 冻结清单）；handcalc 双法核对仍 **20 例 0 不一致**；
   同名并发锁名测试加压至 20 线程恰好 1 成功；容量并发争最后一份配额
   8 线程恰好 1 个预留（test_rework）。
+
+## R2 返工记录（GPT R2 复审 REJECT → M-01-R1～M-07-R1，范围冻结）
+
+GPT R2 裁决：SALES01 REJECTED、残余 MUSTFIX 7（均为 -R1 深化项，NEW 0）、
+PRICING_USER_APPROVAL: CLOSED；M-04 多来源并集、M-05 多个子项、M-07 五子项
+已 PASS。返工逐项对应（迁移 0003）：
+
+- **M-01-R1 正式锁默认保护**：phase=CHECKOUT 的 claim 创建/转正即
+  funds_unresolved=1——TTL 只结束支付窗口、不解除归属；到期不被 sweep
+  释放、不可被覆盖，须 mark_paid 或 release_claim(funds_safe=True) 解除。
+  预锁保持 0、到期正常释放。
+- **M-02-R1 归属联合约束**：mark_paid 要求 claim 已绑定同一 order_id
+  （空订单锁不得被认领）、类型 CHECKOUT＋阶段 CHECKOUT＋代次全符，同订单
+  重复通知幂等返回 True；release_claim 新增 owner_ref 必填（须等于
+  order_id 或 checkout_session_id），且只许释放 claim_type=CHECKOUT，
+  ACCOUNT/RESERVED/TOMBSTONE/PAID 一律拒绝；convert 强制 order_id 非空。
+- **M-03-R1 预留内部化＋共同事务**：删除公开 reserve_capacity，只剩内部
+  原语 _insert_reservation（调用方事务内使用）；db.immediate() 改可重入，
+  create_claim＋admit_and_reserve 可由外层包成共同事务（回滚联动已测）；
+  release_paid_capacity 的放行参数改名 compensation_approved，口径为已落
+  记录的实际资金补偿裁决。
+- **M-04-R1 同步失败毒化新鲜度**：inventory_sync_state 加 last_attempt_at/
+  last_attempt_ok（迁移 0003）；真实同步失败置 ok=0，is_fresh 立即转假
+  （未知地址回落 UNKNOWN_STALE）；superseded 不记 attempt、不毒化新快照；
+  成功同步置 ok=1 恢复新鲜。
+- **M-05-R1 档位最低租期＋人工价版本绑定＋旧库兼容**：新增
+  pricing_tier_policies（版本化，首发全档 1 个月），quote() 取档位与单
+  地址两者更严；人工价须 premium.pricing_version 与报价版本一致（列在
+  0001 已存在、另带 approved_by/at 授权记录，存量 NULL 由迁移 0003 回填）；
+  seed_pricing 改为逐数据集比对：非空且不一致才冲突，为空则回填——
+  0001 时代旧库升级自动补 rules/policies。
+- **M-06-R1 入口自验**：create_claim/create_system_claim 先
+  normalize_and_validate 原样校验（直传 K/大写/非法字符 reason=INVALID_NAME
+  拒绝）；phase 只许 PRE_CHECKOUT/CHECKOUT；预锁与正式锁都要求库存新鲜。
+- **M-07-R1 输入契约＋硬顶＋升级重关＋交接**：AdmissionInputs 打包
+  （committed/host/backup/relay/observed_at），观察超 300 秒或缺失
+  INPUTS_STALE；disk_stop_percent 判定硬顶 80%；迁移 0003 升级时强制
+  sales_enabled 重置 false；handover_paid_reservation 把已付预留交接给
+  账户（状态 HANDED_OVER，预留侧不再计、改由 committed 侧记账）。
+- 返工后测试：pytest **70 passed**（新增 tests/test_rework_r2.py 11 项定向
+  反例逐条对应 GPT 的 R3 最小验收清单）；handcalc 仍 20 例 0 不一致。

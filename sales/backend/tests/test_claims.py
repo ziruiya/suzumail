@@ -26,8 +26,9 @@ def test_create_and_conflict(conn):
 
 
 def test_expire_and_reclaim(conn):
+    # 预锁（不涉资金）到期可正常过期释放——正式锁的默认保护见 test_rework_r2
     fresh_empty_sync(conn)
-    claims.create_claim(conn, "shortlived", NOW, ttl_seconds=60)
+    claims.create_claim(conn, "shortlived", NOW, phase="PRE_CHECKOUT", ttl_seconds=60)
     later = NOW + timedelta(seconds=61)
     released = claims.expire_sweep(conn, later)
     assert released == ["shortlived"]
@@ -38,7 +39,9 @@ def test_expire_and_reclaim(conn):
 
 def test_expire_sweep_protected(conn):
     fresh_empty_sync(conn)
-    claims.create_claim(conn, "protectedname", NOW, ttl_seconds=60)
+    claims.create_claim(
+        conn, "protectedname", NOW, phase="PRE_CHECKOUT", ttl_seconds=60
+    )
     later = NOW + timedelta(seconds=61)
     released = claims.expire_sweep(conn, later, protected={"protectedname"})
     assert released == []
@@ -47,21 +50,45 @@ def test_expire_sweep_protected(conn):
 
 def test_paid_never_released(conn):
     fresh_empty_sync(conn)
-    r = claims.create_claim(conn, "paidname", NOW, ttl_seconds=60)
+    r = claims.create_claim(conn, "paidname", NOW, ttl_seconds=60, order_id="SM-ORDER-1")
     assert claims.mark_paid_provisioning(
         conn, "paidname", "SM-ORDER-1", r.claim["version"], NOW
     )
     far = NOW + timedelta(days=365)
     assert claims.expire_sweep(conn, far) == []
     ver = claims.get_claim(conn, "paidname")["version"]
-    assert claims.release_claim(conn, "paidname", ver, far) is False
+    assert (
+        claims.release_claim(conn, "paidname", ver, far, owner_ref="SM-ORDER-1")
+        is False
+    )
     assert claims.get_claim(conn, "paidname")["claim_status"] == "ACTIVE"
 
 
 def test_release_and_reclaim(conn):
     fresh_empty_sync(conn)
-    r = claims.create_claim(conn, "relname", NOW)
-    assert claims.release_claim(conn, "relname", r.claim["version"], NOW) is True
+    r = claims.create_claim(conn, "relname", NOW, checkout_session_id="sess-r")
+    # 正式锁默认资金保护：无资金安全裁决不得释放
+    assert (
+        claims.release_claim(
+            conn, "relname", r.claim["version"], NOW, owner_ref="sess-r"
+        )
+        is False
+    )
+    # 归属不符不得释放
+    assert (
+        claims.release_claim(
+            conn, "relname", r.claim["version"], NOW,
+            owner_ref="sess-other", funds_safe=True,
+        )
+        is False
+    )
+    assert (
+        claims.release_claim(
+            conn, "relname", r.claim["version"], NOW,
+            owner_ref="sess-r", funds_safe=True,
+        )
+        is True
+    )
     assert claims.create_claim(conn, "relname", NOW).ok
 
 
@@ -81,11 +108,11 @@ def test_convert_precheckout(conn):
         conn, "cardname2", NOW, phase="PRE_CHECKOUT", checkout_session_id="sess-9"
     )
     assert not claims.convert_precheckout_to_checkout(
-        conn, "cardname2", "sess-OTHER", None, r2.claim["version"], NOW
+        conn, "cardname2", "sess-OTHER", "SM-OTHER", r2.claim["version"], NOW
     )
     # 代次不符不得转正
     assert not claims.convert_precheckout_to_checkout(
-        conn, "cardname2", "sess-9", None, r2.claim["version"] + 99, NOW
+        conn, "cardname2", "sess-9", "SM-ORDER-9", r2.claim["version"] + 99, NOW
     )
 
 

@@ -92,8 +92,9 @@ def test_snapshot_persisted(conn):
 def test_manual_price_override(conn):
     conn.execute(
         "INSERT INTO premium_inventory (normalized_address, inventory_policy, "
-        "manual_monthly_minor, minimum_term_months, display_enabled, updated_at) "
-        "VALUES ('vip', 'PUBLIC', 50000, 1, 0, '2026-12-02T00:00:00+00:00')"
+        "manual_monthly_minor, minimum_term_months, display_enabled, updated_at, pricing_version) "
+        "VALUES ('vip', 'PUBLIC', 50000, 1, 0, '2026-12-02T00:00:00+00:00', "
+        "'2026-12-02.1')"
     )
     q = quote(conn, "vip", "month", NOW)
     assert q.monthly_minor == 50000

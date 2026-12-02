@@ -65,7 +65,8 @@ def test_occupied_row_stays_occupied_when_stale(conn):
 
 def test_active_claim_is_occupied(conn):
     inventory.sync_inventory(conn, EmptySource(), NOW)
-    claims.create_claim(conn, "desirable", NOW)
+    # 预锁到期释放路径（正式锁默认资金保护、到期不自动释放，见 test_rework_r2）
+    claims.create_claim(conn, "desirable", NOW, phase="PRE_CHECKOUT")
     assert check_availability(conn, "desirable", NOW) == OCCUPIED
     # 锁过期并 sweep 后恢复可租（投影仍新鲜的窗口内）
     claims.expire_sweep(conn, NOW + timedelta(seconds=901))

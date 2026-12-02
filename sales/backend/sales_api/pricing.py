@@ -62,6 +62,10 @@ RULE_MULTIPLIERS_BPS: dict[str, int] = {
     "repeat": MULT_REPEAT_BPS,
 }
 
+# 普通档位最低租期（纳入 pricing_tier_policies 版本化定义；契约 U-01 全档可
+# 月租，故首发全部 1 个月＝不额外设限，字段与执行机制保留，M-05-R1）
+TIER_MINIMUM_MONTHS: dict[str, int] = {code: 1 for code in TIER_BASE_MINOR}
+
 CURRENCY = "CNY"
 DEFAULT_PLAN_CODE = "mail20"
 
@@ -129,10 +133,11 @@ class PricingVersionConflict(Exception):
 
 
 def seed_pricing(conn: sqlite3.Connection, version: str = CURRENT_PRICING_VERSION) -> None:
-    """写入价表数据（tiers / 名单特征 / 规则乘数 / 租期折扣）。
+    """写入价表数据（tiers / 名单特征 / 规则乘数 / 档位策略 / 租期折扣）。
 
-    版本不可变：该版本已有数据时逐项核对，与种子定义有任何差异即抛
-    PricingVersionConflict（须新建版本，不许同版本改价）；完全一致则幂等返回。
+    版本不可变：任一数据集已有数据且与种子定义不一致即抛
+    PricingVersionConflict（须新建版本）；数据集为空时补齐——兼容旧库升级
+    （如 0001 时期种子无 rules/policies，迁移后在此回填，M-05-R1）。
     """
     existing_tiers = {
         r["tier_code"]: int(r["base_monthly_minor"])
@@ -158,6 +163,14 @@ def seed_pricing(conn: sqlite3.Connection, version: str = CURRENT_PRICING_VERSIO
             (version,),
         )
     }
+    existing_policies = {
+        r["tier_code"]: int(r["minimum_term_months"])
+        for r in conn.execute(
+            "SELECT tier_code, minimum_term_months FROM pricing_tier_policies "
+            "WHERE pricing_version=?",
+            (version,),
+        )
+    }
     existing_terms = {
         r["term_code"]: (int(r["months"]), int(r["discount_bps"]))
         for r in conn.execute(
@@ -170,37 +183,49 @@ def seed_pricing(conn: sqlite3.Connection, version: str = CURRENT_PRICING_VERSIO
         **{("dictionary", w): MULT_DICTIONARY_BPS for w in DICTIONARY_WORDS},
         **{("lucky", w): MULT_LUCKY_BPS for w in LUCKY_COMBOS},
     }
-    if existing_tiers or existing_features or existing_rules or existing_terms:
-        if (
-            existing_tiers != TIER_BASE_MINOR
-            or existing_features != expected_features
-            or existing_rules != RULE_MULTIPLIERS_BPS
-            or existing_terms != TERM_DATA
-        ):
+    datasets = [
+        ("tiers", existing_tiers, TIER_BASE_MINOR),
+        ("features", existing_features, expected_features),
+        ("rules", existing_rules, RULE_MULTIPLIERS_BPS),
+        ("tier_policies", existing_policies, TIER_MINIMUM_MONTHS),
+        ("terms", existing_terms, TERM_DATA),
+    ]
+    for label, existing, expected in datasets:
+        if existing and existing != expected:
             raise PricingVersionConflict(
-                f"价表版本 {version} 已存在且与种子定义不一致，禁止同版本改价，须新建版本"
+                f"价表版本 {version} 的 {label} 已存在且与种子定义不一致，"
+                "禁止同版本改价，须新建版本"
             )
-        return
-    conn.executemany(
-        "INSERT INTO pricing_tiers (pricing_version, tier_code, base_monthly_minor) "
-        "VALUES (?, ?, ?)",
-        [(version, code, minor) for code, minor in TIER_BASE_MINOR.items()],
-    )
-    conn.executemany(
-        "INSERT INTO pricing_features (pricing_version, kind, value, multiplier_bps) "
-        "VALUES (?, ?, ?, ?)",
-        [(version, kind, value, bps) for (kind, value), bps in expected_features.items()],
-    )
-    conn.executemany(
-        "INSERT INTO pricing_rules (pricing_version, rule_code, multiplier_bps) "
-        "VALUES (?, ?, ?)",
-        [(version, code, bps) for code, bps in RULE_MULTIPLIERS_BPS.items()],
-    )
-    conn.executemany(
-        "INSERT INTO term_discounts (pricing_version, term_code, months, discount_bps) "
-        "VALUES (?, ?, ?, ?)",
-        [(version, code, months, bps) for code, (months, bps) in TERM_DATA.items()],
-    )
+    if not existing_tiers:
+        conn.executemany(
+            "INSERT INTO pricing_tiers (pricing_version, tier_code, base_monthly_minor) "
+            "VALUES (?, ?, ?)",
+            [(version, code, minor) for code, minor in TIER_BASE_MINOR.items()],
+        )
+    if not existing_features:
+        conn.executemany(
+            "INSERT INTO pricing_features (pricing_version, kind, value, multiplier_bps) "
+            "VALUES (?, ?, ?, ?)",
+            [(version, kind, value, bps) for (kind, value), bps in expected_features.items()],
+        )
+    if not existing_rules:
+        conn.executemany(
+            "INSERT INTO pricing_rules (pricing_version, rule_code, multiplier_bps) "
+            "VALUES (?, ?, ?)",
+            [(version, code, bps) for code, bps in RULE_MULTIPLIERS_BPS.items()],
+        )
+    if not existing_policies:
+        conn.executemany(
+            "INSERT INTO pricing_tier_policies (pricing_version, tier_code, "
+            "minimum_term_months) VALUES (?, ?, ?)",
+            [(version, code, months) for code, months in TIER_MINIMUM_MONTHS.items()],
+        )
+    if not existing_terms:
+        conn.executemany(
+            "INSERT INTO term_discounts (pricing_version, term_code, months, discount_bps) "
+            "VALUES (?, ?, ?, ?)",
+            [(version, code, months, bps) for code, (months, bps) in TERM_DATA.items()],
+        )
 
 
 @dataclass(frozen=True)
@@ -316,17 +341,12 @@ def quote(
     plan_version, quota_bytes = int(plan["version"]), int(plan["quota_bytes"])
 
     prem = conn.execute(
-        "SELECT inventory_policy, manual_monthly_minor, minimum_term_months "
-        "FROM premium_inventory WHERE normalized_address=?",
+        "SELECT inventory_policy, manual_monthly_minor, minimum_term_months, "
+        "pricing_version FROM premium_inventory WHERE normalized_address=?",
         (normalized_name,),
     ).fetchone()
     if prem is not None and prem["inventory_policy"] in ("RESERVED", "PREMIUM_INQUIRY"):
         raise NotQuotable(f"地址不在公开报价范围：{normalized_name}")
-    if prem is not None and months < int(prem["minimum_term_months"]):
-        raise BelowMinimumTerm(
-            f"地址 {normalized_name} 最低租期 {prem['minimum_term_months']} 个月，"
-            f"所选 {months} 个月"
-        )
 
     tier_code = classify_tier(normalized_name)
     tier = conn.execute(
@@ -340,7 +360,29 @@ def quote(
     if base_minor <= 0:
         raise ValueError(f"价表档位价格非法（须为正）：{tier_code}={base_minor}")
 
+    policy = conn.execute(
+        "SELECT minimum_term_months FROM pricing_tier_policies "
+        "WHERE pricing_version=? AND tier_code=?",
+        (pricing_version, tier_code),
+    ).fetchone()
+    if policy is None:
+        raise ValueError(f"价表缺档位策略：{tier_code}")
+    # 最低租期取更严者：档位策略 vs 单地址策略（M-05-R1）
+    effective_min = int(policy["minimum_term_months"])
+    if prem is not None:
+        effective_min = max(effective_min, int(prem["minimum_term_months"]))
+    if months < effective_min:
+        raise BelowMinimumTerm(
+            f"地址 {normalized_name} 最低租期 {effective_min} 个月，所选 {months} 个月"
+        )
+
     if prem is not None and prem["manual_monthly_minor"] is not None:
+        # 人工价绑定其授权时的价格版本（M-05-R1）：版本不符＝配置错误，失败关闭
+        if prem["pricing_version"] != pricing_version:
+            raise ValueError(
+                f"人工价版本不匹配：{normalized_name} 授权于 {prem['pricing_version']}，"
+                f"当前报价版本 {pricing_version}"
+            )
         monthly_minor = int(prem["manual_monthly_minor"])
         if monthly_minor <= 0:
             raise ValueError(f"人工指定价非法（须为正）：{normalized_name}")

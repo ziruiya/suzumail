@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from . import inventory as inventory_mod
+from . import names as names_mod
 from . import reserved as reserved_mod
 from .db import immediate, parse_iso, utc_iso
 
@@ -27,9 +28,11 @@ PRE_CHECKOUT_TTL_SECONDS = 300
 CHECKOUT_TTL_SECONDS = 900
 
 SYSTEM_CLAIM_TYPES = {"ACCOUNT", "RESERVED", "TOMBSTONE"}
+CLAIM_PHASES = {"PRE_CHECKOUT", "CHECKOUT"}
 
 REASON_OK = "OK"
 REASON_CONFLICT = "CONFLICT"
+REASON_INVALID = "INVALID_NAME"
 REASON_RESERVED = "RESERVED"
 REASON_NOT_SELLABLE = "NOT_SELLABLE"
 REASON_OCCUPIED_INVENTORY = "OCCUPIED_INVENTORY"
@@ -70,7 +73,10 @@ def _is_active(row: dict, now: datetime) -> bool:
 def _eligibility(
     conn: sqlite3.Connection, normalized_address: str, phase: str, now: datetime
 ) -> str:
-    """锁名前资格判定（须在写事务内调用）。返回 REASON_* 字符串。"""
+    """锁名前资格判定（须在写事务内调用）。返回 REASON_* 字符串。
+
+    两种锁（预锁/正式锁）都要求库存投影新鲜（M-06-R1）。
+    """
     if reserved_mod.is_reserved(conn, normalized_address):
         return REASON_RESERVED
     prem = conn.execute(
@@ -81,7 +87,7 @@ def _eligibility(
         return REASON_NOT_SELLABLE
     if inventory_mod.lookup(conn, normalized_address) is not None:
         return REASON_OCCUPIED_INVENTORY
-    if phase == "CHECKOUT" and not inventory_mod.is_fresh(conn, now):
+    if not inventory_mod.is_fresh(conn, now):
         return REASON_INVENTORY_STALE
     return REASON_OK
 
@@ -99,16 +105,27 @@ def create_claim(
 ) -> ClaimResult:
     """原子锁名（仅 CHECKOUT 类型可经此入口创建）。
 
+    入口自验（M-06-R1）：地址必须已是合法规范名（normalize_and_validate
+    原样通过），phase 只许 PRE_CHECKOUT / CHECKOUT；直传未规范化/非法名
+    （如 K、大写、非法字符）一律拒绝。
+    默认保护（M-01-R1）：正式锁（phase=CHECKOUT）创建即 funds_unresolved=1
+    ——TTL 只结束支付窗口、不解除归属，须资金安全裁决或付款确认才解除；
+    预锁不涉资金，保持 0、到期可正常过期释放。
     已有未过期/资金未决的 ACTIVE claim → conflict；资格不符 → conflict＋reason。
     """
     if claim_type != "CHECKOUT":
         raise ValueError(
             f"create_claim 只许 CHECKOUT，永久归属走 create_system_claim：{claim_type}"
         )
+    if phase not in CLAIM_PHASES:
+        raise ValueError(f"非法 claim phase：{phase}")
+    if names_mod.normalize_and_validate(normalized_address) != normalized_address:
+        return ClaimResult(False, False, REASON_INVALID, None)
     if ttl_seconds is None:
         ttl_seconds = (
             PRE_CHECKOUT_TTL_SECONDS if phase == "PRE_CHECKOUT" else CHECKOUT_TTL_SECONDS
         )
+    funds_default = 1 if phase == "CHECKOUT" else 0
     expires = utc_iso(now + timedelta(seconds=ttl_seconds))
     ts = utc_iso(now)
     with immediate(conn):
@@ -123,10 +140,10 @@ def create_claim(
                 "INSERT INTO address_claims (normalized_address, claim_type, claim_phase, "
                 "claim_status, order_id, account_id, checkout_session_id, locked_at, "
                 "expires_at, updated_at, version, funds_unresolved) "
-                "VALUES (?, 'CHECKOUT', ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, 1, 0)",
+                "VALUES (?, 'CHECKOUT', ?, 'ACTIVE', ?, ?, ?, ?, ?, ?, 1, ?)",
                 (
                     normalized_address, phase, order_id, account_id,
-                    checkout_session_id, ts, expires, ts,
+                    checkout_session_id, ts, expires, ts, funds_default,
                 ),
             )
         else:
@@ -134,10 +151,10 @@ def create_claim(
                 "UPDATE address_claims SET claim_type='CHECKOUT', claim_phase=?, "
                 "claim_status='ACTIVE', order_id=?, account_id=?, checkout_session_id=?, "
                 "locked_at=?, expires_at=?, updated_at=?, version=version+1, "
-                "funds_unresolved=0 WHERE normalized_address=?",
+                "funds_unresolved=? WHERE normalized_address=?",
                 (
                     phase, order_id, account_id, checkout_session_id,
-                    ts, expires, ts, normalized_address,
+                    ts, expires, ts, funds_default, normalized_address,
                 ),
             )
     return ClaimResult(True, False, REASON_OK, get_claim(conn, normalized_address))
@@ -153,6 +170,8 @@ def create_system_claim(
     """系统/行政归属锁（ACCOUNT/RESERVED/TOMBSTONE）：无 TTL、不过销售资格闸门。"""
     if claim_type not in SYSTEM_CLAIM_TYPES:
         raise ValueError(f"create_system_claim 不接受的类型：{claim_type}")
+    if names_mod.normalize_and_validate(normalized_address) != normalized_address:
+        return ClaimResult(False, False, REASON_INVALID, None)
     ts = utc_iso(now)
     with immediate(conn):
         existing = get_claim(conn, normalized_address)
@@ -184,7 +203,13 @@ def convert_precheckout_to_checkout(
     expected_version: int,
     now: datetime,
 ) -> bool:
-    """预锁转正式锁：会话归属＋阶段＋代次全符才转，并在事务内补全量资格重查。"""
+    """预锁转正式锁：会话归属＋阶段＋代次全符才转，并在事务内补全量资格重查。
+
+    正式锁必须绑定订单（order_id 不得为空，M-02-R1）；转正即进入默认
+    资金保护（funds_unresolved=1，M-01-R1）。
+    """
+    if not order_id:
+        raise ValueError("转正式锁必须绑定 order_id")
     ts = utc_iso(now)
     expires = utc_iso(now + timedelta(seconds=CHECKOUT_TTL_SECONDS))
     with immediate(conn):
@@ -201,7 +226,7 @@ def convert_precheckout_to_checkout(
             return False
         cur = conn.execute(
             "UPDATE address_claims SET claim_phase='CHECKOUT', order_id=?, "
-            "expires_at=?, updated_at=?, version=version+1 "
+            "expires_at=?, funds_unresolved=1, updated_at=?, version=version+1 "
             "WHERE normalized_address=? AND version=?",
             (order_id, expires, ts, normalized_address, expected_version),
         )
@@ -232,18 +257,28 @@ def mark_paid_provisioning(
     expected_version: int,
     now: datetime,
 ) -> bool:
-    """付款确认后转 PAID_PROVISIONING：须订单归属＋正式锁阶段＋代次全符。
+    """付款确认后转 PAID_PROVISIONING：须类型＋阶段＋订单精确匹配＋代次全符。
 
-    迟到付款若地址已被他人重锁（代次/订单不符）则更新落空，绝不抢占。
+    锁在创建/转正时已绑定订单，order_id 为空的锁不得被任何订单认领
+    （M-02-R1）；迟到付款若地址已被他人重锁（代次/订单不符）更新落空。
+    幂等：已是同订单的 PAID_PROVISIONING 时重复调用返回 True（重复付款通知）。
     """
     ts = utc_iso(now)
     with immediate(conn):
+        row = get_claim(conn, normalized_address)
+        if (
+            row is not None
+            and row["claim_type"] == "PAID_PROVISIONING"
+            and row["order_id"] == order_id
+            and row["claim_status"] == "ACTIVE"
+        ):
+            return True
         cur = conn.execute(
-            "UPDATE address_claims SET claim_type='PAID_PROVISIONING', order_id=?, "
+            "UPDATE address_claims SET claim_type='PAID_PROVISIONING', "
             "expires_at=NULL, funds_unresolved=0, updated_at=?, version=version+1 "
             "WHERE normalized_address=? AND version=? AND claim_status='ACTIVE' "
-            "AND claim_phase='CHECKOUT' AND (order_id IS NULL OR order_id=?)",
-            (order_id, ts, normalized_address, expected_version, order_id),
+            "AND claim_type='CHECKOUT' AND claim_phase='CHECKOUT' AND order_id=?",
+            (ts, normalized_address, expected_version, order_id),
         )
     return cur.rowcount == 1
 
@@ -253,10 +288,16 @@ def release_claim(
     normalized_address: str,
     expected_version: int,
     now: datetime,
+    owner_ref: str | None = None,
     funds_safe: bool = False,
 ) -> bool:
-    """释放 ACTIVE claim：须代次相符；PAID_PROVISIONING 拒绝；
-    funds_unresolved 的锁须 funds_safe=True（已记录的资金安全裁决）才放行。"""
+    """释放 ACTIVE claim：须归属＋代次双符（M-02-R1）。
+
+    owner_ref 必须等于该锁的 order_id 或 checkout_session_id（缺失/不符拒绝）；
+    只许释放销售锁（claim_type=CHECKOUT，含预锁阶段），ACCOUNT/RESERVED/
+    TOMBSTONE 行政归属与 PAID_PROVISIONING 一律拒绝；
+    funds_unresolved 的锁另须 funds_safe=True（已记录的资金安全裁决）。
+    """
     ts = utc_iso(now)
     with immediate(conn):
         row = get_claim(conn, normalized_address)
@@ -264,7 +305,12 @@ def release_claim(
             return False
         if int(row["version"]) != expected_version:
             return False
-        if row["claim_type"] == "PAID_PROVISIONING":
+        if row["claim_type"] != "CHECKOUT":
+            return False
+        if not owner_ref or owner_ref not in (
+            row["order_id"],
+            row["checkout_session_id"],
+        ):
             return False
         if row.get("funds_unresolved") and not funds_safe:
             return False
