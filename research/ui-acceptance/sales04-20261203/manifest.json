@@ -1,7 +1,9 @@
 {
   "batch": "SALES-04",
-  "evidence_round": "R2 (rework of R1 candidate 68c96b0f)",
-  "candidate_commit": "b55107719ec8650d2cca40882d24cad8743872f3",
+  "evidence_round": "R2-clarification (final candidate after M-08 POST-state fix)",
+  "candidate_commit": "f1d7656efcb242343b6e340bd67b7ade690af67d",
+  "rework_commit": "b55107719ec8650d2cca40882d24cad8743872f3",
+  "r1_candidate_commit": "68c96b0f82fc81f782ad7801af78653c00517ff7",
   "baseline_commit": "d39b67b9ffdc55c0fa889f043b6d86ff05f0b32b",
   "repo": "ziruiya/suzumail",
   "frontend_build": "suzumail-sales-frontend 0.4.0 (Vite 7 production build)",
