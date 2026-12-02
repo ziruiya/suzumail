@@ -36,36 +36,51 @@ def connect(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
-_TXN_DEPTH: dict[int, int] = {}
+_TXN_STATE: dict[int, dict] = {}
+
+
+def controlled_txn_active(conn: sqlite3.Connection) -> bool:
+    """该连接是否正处于 immediate() 受控写事务内（供内部原语做准入校验）。"""
+    return id(conn) in _TXN_STATE
 
 
 @contextmanager
 def immediate(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """BEGIN IMMEDIATE 事务：进时取写锁，出时提交、异常回滚。
 
-    可重入（M-03-R1 共同事务）：已在事务内时内层调用只增减深度、不再
-    BEGIN/COMMIT，使多个模块原语能由外层组合成一个共同事务统一提交/回滚。
+    可重入（M-03-R1 共同事务）：内层调用只增减深度，使多个模块原语能由
+    外层组合成一个共同事务统一提交/回滚。
+    嵌套异常语义（M-03-R1-R1）：内层块抛异常即把整个事务标记 rollback-only
+    ——即使外层捕获该异常，外层退出时也整体回滚并抛 RuntimeError，
+    杜绝「吞掉内层失败、提交部分写入」。
     """
     key = id(conn)
-    depth = _TXN_DEPTH.get(key, 0)
-    if depth > 0:
-        _TXN_DEPTH[key] = depth + 1
+    state = _TXN_STATE.get(key)
+    if state is not None:
+        state["depth"] += 1
         try:
             yield conn
+        except BaseException:
+            state["rollback_only"] = True
+            raise
         finally:
-            _TXN_DEPTH[key] = depth
+            state["depth"] -= 1
         return
     conn.execute("BEGIN IMMEDIATE")
-    _TXN_DEPTH[key] = 1
+    state = {"depth": 1, "rollback_only": False}
+    _TXN_STATE[key] = state
     try:
         yield conn
     except BaseException:
         conn.execute("ROLLBACK")
         raise
     else:
+        if state["rollback_only"]:
+            conn.execute("ROLLBACK")
+            raise RuntimeError("事务已被内层异常标记 rollback-only，整体回滚")
         conn.execute("COMMIT")
     finally:
-        _TXN_DEPTH.pop(key, None)
+        _TXN_STATE.pop(key, None)
 
 
 def migrate(conn: sqlite3.Connection) -> list[str]:

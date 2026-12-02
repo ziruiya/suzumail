@@ -119,6 +119,12 @@ def create_claim(
         )
     if phase not in CLAIM_PHASES:
         raise ValueError(f"非法 claim phase：{phase}")
+    # 阶段归属不变量（M-02-R1-R1）：正式锁必须绑定订单（否则形成无人可
+    # 认领的永久阻塞锁）；预锁必须绑定结账会话且不得携带支付订单。
+    if phase == "CHECKOUT" and not order_id:
+        raise ValueError("正式锁（CHECKOUT）必须具有非空 order_id")
+    if phase == "PRE_CHECKOUT" and (not checkout_session_id or order_id):
+        raise ValueError("预锁（PRE_CHECKOUT）必须具有 checkout_session_id 且不得绑定 order_id")
     if names_mod.normalize_and_validate(normalized_address) != normalized_address:
         return ClaimResult(False, False, REASON_INVALID, None)
     if ttl_seconds is None:

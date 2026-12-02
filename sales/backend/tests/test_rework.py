@@ -35,12 +35,12 @@ class ListSource:
 def test_funds_unresolved_blocks_sweep_reuse_and_availability(conn):
     fresh_empty_sync(conn)
     r = claims.create_claim(
-        conn, "fundsname", NOW, ttl_seconds=60, checkout_session_id="sess-f"
+        conn, "fundsname", NOW, ttl_seconds=60, checkout_session_id="sess-f", order_id="SM-F1"
     )
     assert claims.set_funds_unresolved(conn, "fundsname", r.claim["version"], NOW)
     later = NOW + timedelta(seconds=61)
     assert claims.expire_sweep(conn, later) == []
-    r2 = claims.create_claim(conn, "fundsname", later)
+    r2 = claims.create_claim(conn, "fundsname", later, order_id="SM-F2")
     assert not r2.ok and r2.conflict
     assert check_availability(conn, "fundsname", later) == OCCUPIED
     # 显式资金安全裁决后才可释放（且须归属相符）
@@ -238,9 +238,9 @@ def test_snapshot_binds_plan_currency_quota(conn):
 
 def test_reserved_and_unicode_claims_rejected(conn):
     fresh_empty_sync(conn)
-    r = claims.create_claim(conn, "admin", NOW)
+    r = claims.create_claim(conn, "admin", NOW, order_id="SM-X")
     assert not r.ok and r.reason == claims.REASON_RESERVED
-    r2 = claims.create_claim(conn, "postmaster", NOW)
+    r2 = claims.create_claim(conn, "postmaster", NOW, order_id="SM-X")
     assert not r2.ok and r2.reason == claims.REASON_RESERVED
     # 开尔文符号 K(U+212A) 先验 ASCII：不得被 lower 成 k 绕过
     assert normalize_and_validate("K") is None
@@ -249,7 +249,7 @@ def test_reserved_and_unicode_claims_rejected(conn):
 
 def test_stale_inventory_blocks_formal_claim(conn):
     # 从未同步：正式锁与预锁都被新鲜度闸门拒绝（M-06-R1：两种锁均须新鲜）
-    r = claims.create_claim(conn, "unknownname", NOW)
+    r = claims.create_claim(conn, "unknownname", NOW, order_id="SM-U1")
     assert not r.ok and r.reason == claims.REASON_INVENTORY_STALE
     rp = claims.create_claim(
         conn, "unknownname", NOW, phase="PRE_CHECKOUT", checkout_session_id="s-1"
@@ -271,7 +271,7 @@ def test_inventory_occupied_blocks_claim(conn):
     inventory.sync_inventory(
         conn, ListSource([OccupiedEntry("taken", "account", "stalwart:account")]), NOW
     )
-    r = claims.create_claim(conn, "taken", NOW)
+    r = claims.create_claim(conn, "taken", NOW, order_id="SM-TK")
     assert not r.ok and r.reason == claims.REASON_OCCUPIED_INVENTORY
 
 

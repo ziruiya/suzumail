@@ -17,30 +17,30 @@ from conftest import NOW, fresh_empty_sync
 
 def test_create_and_conflict(conn):
     fresh_empty_sync(conn)
-    r1 = claims.create_claim(conn, "desirable", NOW)
+    r1 = claims.create_claim(conn, "desirable", NOW, order_id="SM-T1")
     assert r1.ok and not r1.conflict
-    r2 = claims.create_claim(conn, "desirable", NOW)
+    r2 = claims.create_claim(conn, "desirable", NOW, order_id="SM-T1")
     assert not r2.ok and r2.conflict and r2.reason == claims.REASON_CONFLICT
-    r3 = claims.create_claim(conn, "other-name", NOW)
+    r3 = claims.create_claim(conn, "other-name", NOW, order_id="SM-T3")
     assert r3.ok
 
 
 def test_expire_and_reclaim(conn):
     # 预锁（不涉资金）到期可正常过期释放——正式锁的默认保护见 test_rework_r2
     fresh_empty_sync(conn)
-    claims.create_claim(conn, "shortlived", NOW, phase="PRE_CHECKOUT", ttl_seconds=60)
+    claims.create_claim(conn, "shortlived", NOW, phase="PRE_CHECKOUT", ttl_seconds=60, checkout_session_id="sess-s")
     later = NOW + timedelta(seconds=61)
     released = claims.expire_sweep(conn, later)
     assert released == ["shortlived"]
     fresh_empty_sync(conn, later)
-    r = claims.create_claim(conn, "shortlived", later)
+    r = claims.create_claim(conn, "shortlived", later, order_id="SM-T2")
     assert r.ok
 
 
 def test_expire_sweep_protected(conn):
     fresh_empty_sync(conn)
     claims.create_claim(
-        conn, "protectedname", NOW, phase="PRE_CHECKOUT", ttl_seconds=60
+        conn, "protectedname", NOW, phase="PRE_CHECKOUT", ttl_seconds=60, checkout_session_id="sess-p"
     )
     later = NOW + timedelta(seconds=61)
     released = claims.expire_sweep(conn, later, protected={"protectedname"})
@@ -66,7 +66,7 @@ def test_paid_never_released(conn):
 
 def test_release_and_reclaim(conn):
     fresh_empty_sync(conn)
-    r = claims.create_claim(conn, "relname", NOW, checkout_session_id="sess-r")
+    r = claims.create_claim(conn, "relname", NOW, checkout_session_id="sess-r", order_id="SM-R1")
     # 正式锁默认资金保护：无资金安全裁决不得释放
     assert (
         claims.release_claim(
@@ -89,7 +89,7 @@ def test_release_and_reclaim(conn):
         )
         is True
     )
-    assert claims.create_claim(conn, "relname", NOW).ok
+    assert claims.create_claim(conn, "relname", NOW, order_id="SM-R2").ok
 
 
 def test_convert_precheckout(conn):
@@ -131,7 +131,7 @@ def test_concurrent_same_name_single_winner(tmp_path):
     def worker() -> None:
         c = connect(db_path)
         try:
-            r = claims.create_claim(c, "race-name", NOW)
+            r = claims.create_claim(c, "race-name", NOW, order_id="SM-RACE")
             with lock:
                 results.append(r.ok)
         finally:

@@ -167,3 +167,23 @@ PRICING_USER_APPROVAL: CLOSED；M-04 多来源并集、M-05 多个子项、M-07 
   账户（状态 HANDED_OVER，预留侧不再计、改由 committed 侧记账）。
 - 返工后测试：pytest **70 passed**（新增 tests/test_rework_r2.py 11 项定向
   反例逐条对应 GPT 的 R3 最小验收清单）；handcalc 仍 20 例 0 不一致。
+
+## R3 返工记录（GPT R3 复审 REJECT → 封顶清单 3 项）
+
+GPT R3 裁决：M-01-R1 / M-04-R1 / M-05-R1 / M-06-R1 **CLOSED**（累计关闭 4），
+残余封顶 3 项（M-02/M-03/M-07-R1-R1，NEW_MUSTFIX 0）。返工（迁移 0004）：
+
+- **M-02-R1-R1 阶段归属不变量**：create_claim 强制——CHECKOUT 须非空
+  order_id；PRE_CHECKOUT 须非空 checkout_session_id 且不得带 order_id，
+  违反抛 ValueError（堵「无订单正式锁＝无人可认领的永久阻塞锁」）。
+- **M-03-R1-R1 事务约束**：_insert_reservation 实际校验受控事务
+  （db.controlled_txn_active），事务外直调抛 RuntimeError 不落库；
+  db.immediate() 加 rollback-only 标记：内层异常即使被外层捕获，外层
+  退出时整体回滚并抛 RuntimeError，杜绝部分提交。
+- **M-07-R1-R1 交接代次确认**：capacity_reservations 加 handover_generation
+  （迁移 0004），交接时递增全局代次并 stamp（仅成功交接递增）；
+  AdmissionInputs 加 committed_generation；active_reserved_quota 对
+  HANDED_OVER 行在「快照代次 >= 交接代次」前继续计数——交接与新观察
+  之间宁双计不漏计。
+- 返工后测试：pytest **74 passed**（新增 tests/test_rework_r3.py 4 项封顶
+  反例）；handcalc 仍 20 例 0 不一致。

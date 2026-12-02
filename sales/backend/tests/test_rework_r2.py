@@ -55,11 +55,10 @@ def test_release_and_paid_require_exact_ownership(conn):
     assert not claims.release_claim(conn, "ownname", v, NOW, funds_safe=True)
     # 错误订单标记已付款被拒
     assert not claims.mark_paid_provisioning(conn, "ownname", "SM-WRONG", v, NOW)
-    # 无订单的锁不得被任何订单认领
-    r2 = claims.create_claim(conn, "noorder", NOW)
-    assert not claims.mark_paid_provisioning(
-        conn, "noorder", "SM-ANY", r2.claim["version"], NOW
-    )
+    # 无订单正式锁在创建入口即被拒绝（M-02-R1-R1 阶段归属不变量）：
+    # 不存在可被任何订单认领的无主锁
+    with pytest.raises(ValueError):
+        claims.create_claim(conn, "noorder", NOW)
     # 行政归属（ACCOUNT）不得经销售释放路径释放
     rs = claims.create_system_claim(conn, "sysname", "ACCOUNT", NOW, account_id="a-1")
     assert not claims.release_claim(
@@ -219,11 +218,11 @@ def test_legacy_upgrade_backfills_and_recloses_sales(tmp_path):
 
 def test_create_claim_self_validates(conn):
     fresh_empty_sync(conn)
-    r = claims.create_claim(conn, "Kelvin", NOW)
+    r = claims.create_claim(conn, "Kelvin", NOW, order_id="SM-V")
     assert not r.ok and r.reason == claims.REASON_INVALID
-    r = claims.create_claim(conn, "ADMIN", NOW)
+    r = claims.create_claim(conn, "ADMIN", NOW, order_id="SM-V")
     assert not r.ok and r.reason == claims.REASON_INVALID
-    r = claims.create_claim(conn, "bad name!", NOW)
+    r = claims.create_claim(conn, "bad name!", NOW, order_id="SM-V")
     assert not r.ok and r.reason == claims.REASON_INVALID
     with pytest.raises(ValueError):
         claims.create_claim(conn, "goodname", NOW, phase="WHATEVER")
@@ -260,9 +259,13 @@ def test_handover_moves_quota_to_committed_side(conn):
     assert capacity.mark_paid_capacity(conn, rid, NOW)
     assert capacity.active_reserved_quota(conn) == 60_000
     assert capacity.handover_paid_reservation(conn, rid, "acc-9", NOW)
-    # 交接后不再占预留侧（改由 committed 侧记账，调用方注入后仍受闸门约束）
-    assert capacity.active_reserved_quota(conn) == 0
+    # M-07-R1-R1：交接代次未被 committed 快照确认前，预留侧继续计数（防漏计）
+    assert capacity.active_reserved_quota(conn) == 60_000
+    assert capacity.active_reserved_quota(conn, committed_generation=0) == 60_000
+    # 快照代次覆盖交接代次后，改由 committed 侧记账（不双计）
+    assert capacity.active_reserved_quota(conn, committed_generation=1) == 0
     r = capacity.admission_check(
-        conn, 15_000, DISK, make_inputs(committed_quota_bytes=60_000), NOW
+        conn, 15_000, DISK,
+        make_inputs(committed_quota_bytes=60_000, committed_generation=1), NOW,
     )
     assert not r.admitted  # 10k used + 60k committed + 15k > 80k

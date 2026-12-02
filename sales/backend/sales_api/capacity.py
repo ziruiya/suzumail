@@ -10,8 +10,9 @@
 写入预留；无准入的预留写入只剩内部原语 _insert_reservation（须在调用方
 事务内使用），没有可独立调用的公开入口。db.immediate() 可重入，
 create_claim＋admit_and_reserve 可由外层包成共同事务统一提交/回滚。
-交接（M-07-R1）：已付预留经 handover_paid_reservation 交给账户后状态转
-HANDED_OVER、不再计入 active 预留（改由 committed 侧记账，防双计）。
+交接（M-07-R1/R1-R1）：已付预留经 handover_paid_reservation 交给账户后
+状态转 HANDED_OVER 并 stamp 交接代次；在 committed 快照代次覆盖其交接
+代次前继续在预留侧计数（宁双计不漏计），确认后改由 committed 侧记账。
 已付容量释放须基于实际资金补偿裁决（compensation_approved）。
 quota_bytes 按字节精确记账，必须为正整数。
 """
@@ -65,13 +66,19 @@ class OsDiskProbe:
 
 @dataclass(frozen=True)
 class AdmissionInputs:
-    """容量准入的外部输入契约：数值＋观察时间，缺一不可（M-07-R1）。"""
+    """容量准入的外部输入契约：数值＋观察时间，缺一不可（M-07-R1）。
+
+    committed_generation（M-07-R1-R1）：committed 快照采集时的交接代次。
+    已交接预留只在快照代次已覆盖其交接代次时才停止在预留侧计数；
+    代次未知（None）时一律继续计数（允许双计、绝不漏计）。
+    """
 
     committed_quota_bytes: int | None
     host_ok: bool
     backup_ok: bool | None
     relay_ok: bool | None
     observed_at: datetime | None
+    committed_generation: int | None = None
 
 
 @dataclass(frozen=True)
@@ -112,13 +119,29 @@ def set_config(conn: sqlite3.Connection, key: str, value: str) -> None:
     )
 
 
-def active_reserved_quota(conn: sqlite3.Connection) -> int:
-    """在册预留配额：RESERVED＋PAID（HANDED_OVER 已交接、RELEASED 已释放，不计）。"""
-    row = conn.execute(
-        "SELECT COALESCE(SUM(quota_bytes), 0) AS s FROM capacity_reservations "
-        "WHERE status IN ('RESERVED', 'PAID')"
-    ).fetchone()
-    return int(row["s"])
+def active_reserved_quota(
+    conn: sqlite3.Connection, committed_generation: int | None = None
+) -> int:
+    """在册预留配额：RESERVED＋PAID 全计；HANDED_OVER 按交接代次确认计。
+
+    已交接行在其交接代次已被 committed 快照覆盖（快照代次 >= 交接代次）
+    前继续计数（M-07-R1-R1 防漏计窗口）；RELEASED 不计。
+    """
+    total = 0
+    rows = conn.execute(
+        "SELECT quota_bytes, status, handover_generation FROM capacity_reservations "
+        "WHERE status IN ('RESERVED', 'PAID', 'HANDED_OVER')"
+    ).fetchall()
+    for row in rows:
+        if row["status"] in ("RESERVED", "PAID"):
+            total += int(row["quota_bytes"])
+        elif (
+            committed_generation is None
+            or row["handover_generation"] is None
+            or int(row["handover_generation"]) > committed_generation
+        ):
+            total += int(row["quota_bytes"])
+    return total
 
 
 def _decide(
@@ -135,7 +158,10 @@ def _decide(
     limit = total * stop_percent // 100
     committed = inputs.committed_quota_bytes or 0
     projected = (
-        disk.used_bytes() + committed + active_reserved_quota(conn) + new_quota_bytes
+        disk.used_bytes()
+        + committed
+        + active_reserved_quota(conn, inputs.committed_generation)
+        + new_quota_bytes
     )
     if not isinstance(new_quota_bytes, int) or new_quota_bytes <= 0:
         return AdmissionResult(False, REASON_INVALID_QUOTA, projected, limit)
@@ -177,10 +203,16 @@ def _insert_reservation(
     now: datetime,
     order_id: str | None = None,
 ) -> str:
-    """预留写入原语（内部）：假定调用方已持有写事务，不做准入判定。
+    """预留写入原语（内部）：必须在受控写事务内调用，不做准入判定。
 
-    没有公开的无准入预留入口（M-03-R1）；外部只能经 admit_and_reserve。
+    没有公开的无准入预留入口（M-03-R1）；事务外直调直接拒绝、不落库
+    （M-03-R1-R1：不依赖下划线命名约定，做实际检查）。
+    外部只能经 admit_and_reserve（其自身开启受控事务）。
     """
+    from .db import controlled_txn_active
+
+    if not controlled_txn_active(conn):
+        raise RuntimeError("_insert_reservation 只能在 immediate() 受控写事务内调用")
     if not isinstance(quota_bytes, int) or quota_bytes <= 0:
         raise ValueError("quota_bytes 必须为正整数")
     rid = uuid.uuid4().hex
@@ -233,17 +265,23 @@ def handover_paid_reservation(
     account_id: str,
     now: datetime,
 ) -> bool:
-    """已付预留交接给已开通账户：状态转 HANDED_OVER 并记账户引用。
+    """已付预留交接给已开通账户：状态转 HANDED_OVER 并记账户引用与交接代次。
 
-    交接后该配额改由 committed_quota_bytes（Stalwart 既有承诺）一侧记账，
-    active_reserved_quota 不再计入，避免双边双计（M-07-R1）。
+    交接后该行在「committed 快照代次覆盖其交接代次」前继续在预留侧计数
+    （M-07-R1-R1：防交接与新观察之间的漏计窗口，宁双计不漏计）；快照
+    证明已包含后改由 committed_quota_bytes 一侧记账。
     """
     with immediate(conn):
+        generation = int(get_config(conn, "handover_generation") or "0") + 1
         cur = conn.execute(
             "UPDATE capacity_reservations SET status='HANDED_OVER', "
-            "handover_account_id=?, updated_at=? WHERE id=? AND status='PAID'",
-            (account_id, utc_iso(now), reservation_id),
+            "handover_account_id=?, handover_generation=?, updated_at=? "
+            "WHERE id=? AND status='PAID'",
+            (account_id, generation, utc_iso(now), reservation_id),
         )
+        if cur.rowcount == 1:
+            # 代次只随成功交接递增（被拒尝试不推进，避免代次空转）
+            set_config(conn, "handover_generation", str(generation))
     return cur.rowcount == 1
 
 
