@@ -430,3 +430,116 @@ def quote(
         ),
     )
     return q
+
+
+# ---------------------------------------------------------------------------
+# SALES-04 追加：只读月租计算（展示层专用，不落快照）
+#
+# 与 quote() 共用同一套版本化价表与判定口径（档位/名单/规则/人工价/
+# 最低租期），但不写 pricing_quotes——供首页卡片、可用性与续租报价
+# 等高频展示路径实时取价。绑定性报价仍一律走 quote() 固化快照；
+# 两条路径的一致性由 tests/test_sales04_pricing_parity.py 钉住。
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class MonthlyPrice:
+    monthly_minor: int
+    base_monthly_minor: int
+    feature_multiplier_bps: int
+    feature_kind: str
+    minimum_term_months: int
+
+
+def compute_monthly(
+    conn: sqlite3.Connection,
+    normalized_name: str,
+    pricing_version: str = CURRENT_PRICING_VERSION,
+) -> MonthlyPrice:
+    """只读计算月租（口径与 quote() 的月租段严格一致）。
+
+    RESERVED / PREMIUM_INQUIRY 抛 NotQuotable；人工价版本不匹配抛
+    ValueError（失败关闭，同 quote()）。
+    """
+    prem = conn.execute(
+        "SELECT inventory_policy, manual_monthly_minor, minimum_term_months, "
+        "pricing_version FROM premium_inventory WHERE normalized_address=?",
+        (normalized_name,),
+    ).fetchone()
+    if prem is not None and prem["inventory_policy"] in ("RESERVED", "PREMIUM_INQUIRY"):
+        raise NotQuotable(f"地址不在公开报价范围：{normalized_name}")
+
+    tier_code = classify_tier(normalized_name)
+    tier = conn.execute(
+        "SELECT base_monthly_minor FROM pricing_tiers "
+        "WHERE pricing_version=? AND tier_code=?",
+        (pricing_version, tier_code),
+    ).fetchone()
+    if tier is None:
+        raise ValueError(f"价表缺档位：{tier_code}")
+    base_minor = int(tier["base_monthly_minor"])
+    if base_minor <= 0:
+        raise ValueError(f"价表档位价格非法（须为正）：{tier_code}={base_minor}")
+
+    policy = conn.execute(
+        "SELECT minimum_term_months FROM pricing_tier_policies "
+        "WHERE pricing_version=? AND tier_code=?",
+        (pricing_version, tier_code),
+    ).fetchone()
+    if policy is None:
+        raise ValueError(f"价表缺档位策略：{tier_code}")
+    effective_min = int(policy["minimum_term_months"])
+    if prem is not None:
+        effective_min = max(effective_min, int(prem["minimum_term_months"]))
+
+    if prem is not None and prem["manual_monthly_minor"] is not None:
+        if prem["pricing_version"] != pricing_version:
+            raise ValueError(
+                f"人工价版本不匹配：{normalized_name} 授权于 {prem['pricing_version']}，"
+                f"当前报价版本 {pricing_version}"
+            )
+        monthly_minor = int(prem["manual_monthly_minor"])
+        if monthly_minor <= 0:
+            raise ValueError(f"人工指定价非法（须为正）：{normalized_name}")
+        return MonthlyPrice(
+            monthly_minor=monthly_minor,
+            base_monthly_minor=monthly_minor,
+            feature_multiplier_bps=10000,
+            feature_kind="manual",
+            minimum_term_months=effective_min,
+        )
+
+    mult_bps, kind = _feature_for(conn, normalized_name, pricing_version)
+    monthly_minor = round_half_up_div(base_minor * mult_bps, 10000)
+    return MonthlyPrice(
+        monthly_minor=monthly_minor,
+        base_monthly_minor=base_minor,
+        feature_multiplier_bps=mult_bps,
+        feature_kind=kind,
+        minimum_term_months=effective_min,
+    )
+
+
+def term_total(monthly_minor: int, months: int, discount_bps: int) -> int:
+    """租期总价（与 quote() 同公式：整数定点、四舍五入到分）。"""
+    return round_half_up_div(monthly_minor * months * discount_bps, 10000)
+
+
+def list_terms(
+    conn: sqlite3.Connection,
+    pricing_version: str = CURRENT_PRICING_VERSION,
+) -> list[dict]:
+    """当前价表版本的全部租期档（读 term_discounts 版本化定义）。"""
+    rows = conn.execute(
+        "SELECT term_code, months, discount_bps FROM term_discounts "
+        "WHERE pricing_version=? ORDER BY months",
+        (pricing_version,),
+    ).fetchall()
+    return [
+        {
+            "term_code": r["term_code"],
+            "months": int(r["months"]),
+            "discount_bps": int(r["discount_bps"]),
+        }
+        for r in rows
+    ]

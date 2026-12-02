@@ -355,6 +355,38 @@ class StalwartClient:
         if principal_id not in (args.get("updated") or {}):
             raise StalwartMethodError("配额写入响应未确认更新")
 
+    def set_password_hash(self, principal_id: str, phc_hash: str) -> None:
+        """写入正式凭据哈希（SALES-04 找回密码执行步；PHC 原样存入＝
+        导入，与 create_account 同口径）。会话/令牌撤销归 SALES-05。"""
+        args = self._args(
+            self.call(
+                [
+                    [
+                        "x:Account/set",
+                        {
+                            "update": {
+                                principal_id: {
+                                    "credentials": {
+                                        "0": {
+                                            "@type": "Password",
+                                            "secret": phc_hash,
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "s",
+                    ]
+                ]
+            ),
+            "x:Account/set",
+        )
+        not_updated = args.get("notUpdated") or {}
+        if principal_id in not_updated:
+            raise StalwartRejected("凭据写入被拒", detail=not_updated[principal_id])
+        if principal_id not in (args.get("updated") or {}):
+            raise StalwartMethodError("凭据写入响应未确认更新")
+
     def disk_quota_of(self, account: dict) -> int | None:
         quotas = account.get("quotas") or {}
         value = quotas.get(DISK_QUOTA_KEY)

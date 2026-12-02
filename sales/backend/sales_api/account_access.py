@@ -1,0 +1,270 @@
+"""账户访问令牌与限流（契约 §G 找回密码 / §F 续租身份确认）。
+
+与 verification.py 的分工：verification_tokens 只管恢复邮箱验证
+（RECOVERY_EMAIL_VERIFY）；本模块的令牌绑定具体邮箱账户
+（account_id＋ownership_epoch＋恢复身份），落 account_access_tokens。
+
+秘密纪律（沿用 M-07 口径）：令牌 CSPRNG 256 位、库里只存 SHA-256
+摘要、15 分钟有效、一次性；新签发即作废同账户同用途的未消费旧
+令牌并联动取消其待发邮件、抹除 payload 中的原文。为复用既有
+Outbox 调度器（verification.dispatch_outbox）的令牌有效性核验与
+发送后抹除，本模块在 verification_tokens 里同步写一行镜像
+（purpose 同名、状态同事务镜像），镜像只供调度器核验，令牌状态
+一律以 account_access_tokens 为准。
+
+限流（§G-05）：rate_limit_events 只记桶/主体/时刻。找回：同地址
+3 次/时、5 次/日；同恢复邮箱 5 次/时、10 次/日；同 IP 10 次/时、
+30 次/日；重发冷却 60 秒。续租身份确认复用同额度（独立桶名）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import sqlite3
+import uuid
+from datetime import datetime, timedelta
+
+from . import verification as verification_mod
+from .db import immediate, parse_iso, utc_iso
+
+PURPOSE_PASSWORD_RESET = "PASSWORD_RESET"
+PURPOSE_RENEWAL_ACCESS = "RENEWAL_ACCESS"
+
+TOKEN_TTL_SECONDS = 900  # §G：15 分钟
+MAX_FAILED_ATTEMPTS = 5  # §G：同令牌验证失败 5 次失效
+RESEND_COOLDOWN_SECONDS = 60
+
+OUTBOX_KIND = {
+    PURPOSE_PASSWORD_RESET: "PASSWORD_RESET",
+    PURPOSE_RENEWAL_ACCESS: "RENEWAL_ACCESS",
+}
+
+# (bucket, window_seconds, max_events)
+RESET_LIMITS_ADDR = [(3600, 3), (86400, 5)]
+RESET_LIMITS_EMAIL = [(3600, 5), (86400, 10)]
+RESET_LIMITS_IP = [(3600, 10), (86400, 30)]
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+# --------------------------------------------------------------------- 限流
+
+
+def record_event(
+    conn: sqlite3.Connection, bucket: str, subject: str, now: datetime
+) -> None:
+    with immediate(conn):
+        conn.execute(
+            "INSERT INTO rate_limit_events (id, bucket, subject, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (uuid.uuid4().hex, bucket, subject, utc_iso(now)),
+        )
+
+
+def within_limits(
+    conn: sqlite3.Connection,
+    bucket: str,
+    subject: str,
+    limits: list[tuple[int, int]],
+    now: datetime,
+) -> bool:
+    for window, maximum in limits:
+        since = utc_iso(now - timedelta(seconds=window))
+        count = conn.execute(
+            "SELECT COUNT(*) AS n FROM rate_limit_events WHERE bucket=? "
+            "AND subject=? AND created_at>?",
+            (bucket, subject, since),
+        ).fetchone()["n"]
+        if count >= maximum:
+            return False
+    return True
+
+
+def last_event_at(
+    conn: sqlite3.Connection, bucket: str, subject: str
+) -> datetime | None:
+    row = conn.execute(
+        "SELECT created_at FROM rate_limit_events WHERE bucket=? AND subject=? "
+        "ORDER BY created_at DESC LIMIT 1",
+        (bucket, subject),
+    ).fetchone()
+    return parse_iso(row["created_at"]) if row is not None else None
+
+
+# --------------------------------------------------------------------- 令牌
+
+
+def _cancel_outbox_and_mirror(conn: sqlite3.Connection, token_ids: list[str]) -> None:
+    """旧令牌作废联动：取消待发邮件并抹除原文（复用 verification 的
+    M-07 清理），并删除 verification_tokens 镜像行。"""
+    if not token_ids:
+        return
+    verification_mod._cancel_outbox_for_tokens(conn, token_ids)
+    conn.execute(
+        "DELETE FROM verification_tokens WHERE id IN (%s)"
+        % ",".join("?" * len(token_ids)),
+        token_ids,
+    )
+
+
+def issue_token(
+    conn: sqlite3.Connection,
+    *,
+    account_id: str,
+    recovery_identity_id: str,
+    ownership_epoch: int,
+    purpose: str,
+    recipient_email: str,
+    address: str,
+    now: datetime,
+) -> str:
+    """签发访问令牌并写 Outbox；返回令牌原文（只出现在待发邮件里）。
+
+    签发即作废同账户同用途的未消费旧令牌（§G：同账户最多一个有效
+    令牌）。
+    """
+    if purpose not in OUTBOX_KIND:
+        raise ValueError(f"未知访问令牌用途：{purpose}")
+    ts = utc_iso(now)
+    token = secrets.token_urlsafe(32)
+    token_id = uuid.uuid4().hex
+    expires = utc_iso(now + timedelta(seconds=TOKEN_TTL_SECONDS))
+    with immediate(conn):
+        old = conn.execute(
+            "SELECT id FROM account_access_tokens WHERE account_id=? "
+            "AND purpose=? AND consumed_at IS NULL",
+            (account_id, purpose),
+        ).fetchall()
+        old_ids = [r["id"] for r in old]
+        _cancel_outbox_and_mirror(conn, old_ids)
+        conn.execute(
+            "DELETE FROM account_access_tokens WHERE account_id=? AND purpose=? "
+            "AND consumed_at IS NULL",
+            (account_id, purpose),
+        )
+        conn.execute(
+            "INSERT INTO account_access_tokens (id, account_id, "
+            "recovery_identity_id, purpose, ownership_epoch, token_hash, "
+            "expires_at, consumed_at, failed_attempts, created_at) VALUES "
+            "(?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)",
+            (
+                token_id, account_id, recovery_identity_id, purpose,
+                int(ownership_epoch), _token_hash(token), expires, ts,
+            ),
+        )
+        # Outbox 调度器核验用镜像（状态以本表为准，消费时同事务同步）
+        conn.execute(
+            "INSERT INTO verification_tokens (id, recovery_identity_id, "
+            "purpose, token_hash, expires_at, consumed_at, created_at) "
+            "VALUES (?, ?, ?, ?, ?, NULL, ?)",
+            (token_id, recovery_identity_id, purpose, _token_hash(token), expires, ts),
+        )
+        conn.execute(
+            "INSERT INTO notification_outbox (id, kind, recipient, "
+            "payload_json, status, created_at, token_id) VALUES (?, ?, ?, ?, "
+            "'PENDING', ?, ?)",
+            (
+                uuid.uuid4().hex,
+                OUTBOX_KIND[purpose],
+                recipient_email,
+                json.dumps({"token": token, "address": address}),
+                ts,
+                token_id,
+            ),
+        )
+    return token
+
+
+def find_token(
+    conn: sqlite3.Connection, token: str, purpose: str
+) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM account_access_tokens WHERE token_hash=? AND purpose=?",
+        (_token_hash(token), purpose),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+STATE_VALID = "VALID"
+STATE_EXPIRED = "EXPIRED"
+STATE_USED = "USED"
+STATE_INVALID = "INVALID"
+
+
+def token_state(row: dict | None, now: datetime) -> str:
+    if row is None:
+        return STATE_INVALID
+    if row["consumed_at"] is not None:
+        return STATE_USED
+    if int(row["failed_attempts"]) >= MAX_FAILED_ATTEMPTS:
+        return STATE_USED  # 失败次数耗尽＝已失效，对外与已使用同口径
+    if parse_iso(row["expires_at"]) <= now:
+        return STATE_EXPIRED
+    return STATE_VALID
+
+
+def register_failed_attempt(
+    conn: sqlite3.Connection, token_id: str, now: datetime
+) -> int:
+    """记一次验证失败；达到上限即作废令牌（消费＋联动清理）。"""
+    with immediate(conn):
+        row = conn.execute(
+            "SELECT failed_attempts, consumed_at FROM account_access_tokens "
+            "WHERE id=?",
+            (token_id,),
+        ).fetchone()
+        if row is None or row["consumed_at"] is not None:
+            return MAX_FAILED_ATTEMPTS
+        attempts = int(row["failed_attempts"]) + 1
+        conn.execute(
+            "UPDATE account_access_tokens SET failed_attempts=? WHERE id=?",
+            (attempts, token_id),
+        )
+        if attempts >= MAX_FAILED_ATTEMPTS:
+            _consume_locked(conn, token_id, now)
+    return attempts
+
+
+def _consume_locked(
+    conn: sqlite3.Connection, token_id: str, now: datetime
+) -> None:
+    """消费令牌（调用方须已持有写事务）：本表＋镜像同步落消费时刻，
+    并取消该令牌尚未发出的邮件、抹除原文。"""
+    ts = utc_iso(now)
+    conn.execute(
+        "UPDATE account_access_tokens SET consumed_at=? WHERE id=? AND "
+        "consumed_at IS NULL",
+        (ts, token_id),
+    )
+    conn.execute(
+        "UPDATE verification_tokens SET consumed_at=? WHERE id=? AND "
+        "consumed_at IS NULL",
+        (ts, token_id),
+    )
+    verification_mod._cancel_outbox_for_tokens(conn, [token_id])
+
+
+def consume_token(conn: sqlite3.Connection, token_id: str, now: datetime) -> bool:
+    with immediate(conn):
+        row = conn.execute(
+            "SELECT consumed_at FROM account_access_tokens WHERE id=?",
+            (token_id,),
+        ).fetchone()
+        if row is None or row["consumed_at"] is not None:
+            return False
+        _consume_locked(conn, token_id, now)
+    return True
+
+
+def account_for_address(
+    conn: sqlite3.Connection, normalized_address: str
+) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM mail_accounts WHERE normalized_address=?",
+        (normalized_address,),
+    ).fetchone()
+    return dict(row) if row is not None else None

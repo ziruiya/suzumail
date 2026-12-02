@@ -1,0 +1,9 @@
+<!-- SuzuMail bell mark (Suzu brand, ~/workspace/your_files/logo/v2/): flat round bell, orange #F39800, two arcs on top, round mouth. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <g fill="none" stroke="#F39800" stroke-width="6" stroke-linecap="round">
+    <path d="M46 20a16 13 0 0 1 28 0"/>
+    <path d="M37 11a27 21 0 0 1 46 0"/>
+  </g>
+  <path fill="#F39800" d="M60 30c-13.5 0-21.5 9.6-21.5 23 0 9.5-1.9 15.5-5.7 21.5-1.5 2.9.3 5.5 3.8 5.5h47c3.5 0 5.3-2.6 3.8-5.5C83.4 68.5 81.5 62.5 81.5 53 81.5 39.6 73.5 30 60 30z"/>
+  <circle cx="60" cy="93" r="8" fill="#F39800"/>
+</svg>

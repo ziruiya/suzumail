@@ -183,6 +183,10 @@ class JmapEmulator:
                     continue
                 if "quotas" in patch:
                     self.accounts[pid]["quotas"] = dict(patch["quotas"])
+                if "credentials" in patch:
+                    self.accounts[pid]["credentials"] = copy.deepcopy(
+                        patch["credentials"]
+                    )
                 updated[pid] = None
             result["updated"] = updated
             if not_updated:

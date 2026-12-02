@@ -1,0 +1,129 @@
+/* 公共组件样式（Header/Footer/密码组件等） */
+.site-header {
+  background: #fff;
+  border-bottom: 1px solid var(--border);
+}
+.header-in {
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+@media (max-width: 639px) {
+  .header-in {
+    height: 64px;
+  }
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text);
+}
+.brand:hover {
+  text-decoration: none;
+}
+.brand-name {
+  font-size: 20px;
+  font-weight: 700;
+}
+.logo {
+  display: inline-flex;
+  flex: none;
+}
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.lang-select {
+  height: 40px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-input);
+  background: #fff;
+  padding: 0 8px;
+  font-size: 14px;
+}
+.header-link {
+  font-size: 15px;
+  font-weight: 500;
+}
+.header-login {
+  height: 44px;
+  padding: 0 22px;
+}
+@media (max-width: 639px) {
+  .header-link {
+    display: none;
+  }
+}
+
+.site-footer {
+  margin-top: 64px;
+  border-top: 1px solid var(--border);
+  background: #fff;
+  padding: 40px 0 24px;
+}
+.footer-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr 1fr;
+  gap: 32px;
+}
+@media (max-width: 1023px) {
+  .footer-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.footer-grid nav {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.footer-grid h4 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.footer-grid nav a {
+  color: var(--text-2);
+  font-size: 14px;
+}
+.footer-bottom {
+  margin-top: 32px;
+}
+
+.pw-wrap {
+  position: relative;
+}
+.pw-wrap .input {
+  padding-right: 52px;
+}
+.pw-eye {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 40px;
+  height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+}
+.pw-strength {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+.pw-strength .seg {
+  height: 4px;
+  width: 40px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.pw-strength .seg.on {
+  background: var(--brand-primary);
+}

@@ -1,0 +1,169 @@
+import React, { useEffect, useRef, useState } from "react";
+import { api, navigate, LOGIN_URL } from "../api.js";
+import { useI18n, formatMoney } from "../i18n.jsx";
+import { Spinner } from "../components/common.jsx";
+import "./pages.css";
+
+const TERMINAL = new Set([
+  "active", "provision_failed", "refunded", "expired", "cancelled",
+]);
+
+export default function Result() {
+  const { t } = useI18n();
+  const [orderNo] = useState(
+    () => new URLSearchParams(window.location.search).get("order_no") || ""
+  );
+  const [order, setOrder] = useState(null);
+  const [error, setError] = useState("");
+  const [longWait, setLongWait] = useState(false);
+  const startedRef = useRef(Date.now());
+
+  useEffect(() => {
+    if (!orderNo) return undefined;
+    let stopped = false;
+    let timer = null;
+    const poll = async () => {
+      try {
+        const o = await api.order(orderNo);
+        if (stopped) return;
+        setOrder(o);
+        if (TERMINAL.has(o.state)) return; // 终态即停
+      } catch {
+        if (!stopped) setError(t("common.loadFailed"));
+        return;
+      }
+      const elapsed = Date.now() - startedRef.current;
+      if (elapsed > 5 * 60 * 1000) {
+        setLongWait(true); // 超 5 分钟停自动轮询，给手动刷新（UI-23）
+        return;
+      }
+      if (document.hidden) return; // 页面隐藏暂停，恢复可见时由 visibilitychange 触发
+      timer = setTimeout(poll, elapsed < 60 * 1000 ? 3000 : 10000);
+    };
+    poll();
+    const onVisible = () => {
+      if (!document.hidden) poll();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [orderNo, t]);
+
+  if (!orderNo) {
+    return (
+      <main className="wrap page">
+        <div className="notice danger">{t("common.loadFailed")}</div>
+      </main>
+    );
+  }
+
+  const state = order?.state;
+  const titleKey =
+    state === "active"
+      ? "result.title.active"
+      : state === "provisioning"
+        ? "result.title.provisioning"
+        : state === "unpaid"
+          ? "result.title.unpaid"
+          : state === "provision_failed"
+            ? "result.title.failed"
+            : state === "refund_pending"
+              ? "result.title.refundPending"
+              : state === "refunded"
+                ? "result.title.refunded"
+                : "result.title.expired";
+  const descKey = titleKey.replace("title", "desc");
+
+  return (
+    <main className="wrap page">
+      <div className="center-col result-col">
+        {!order ? (
+          <p className="muted" style={{ textAlign: "center" }}>
+            {error || t("common.loading")}
+          </p>
+        ) : (
+          <>
+            <div className="result-icon" aria-hidden="true">
+              {state === "active" ? (
+                <span className="result-ok">✓</span>
+              ) : state === "provisioning" ? (
+                <Spinner />
+              ) : state === "provision_failed" || state === "refund_pending" ? (
+                <span className="result-warn">!</span>
+              ) : (
+                <span className="result-neutral">i</span>
+              )}
+            </div>
+            <h1 className="page-title" style={{ textAlign: "center" }}>
+              {t(titleKey)}
+            </h1>
+            <p style={{ textAlign: "center" }}>{t(descKey)}</p>
+            {longWait && state === "provisioning" ? (
+              <div className="notice warning">{t("result.stillProcessing")}</div>
+            ) : null}
+            <div className="card result-card">
+              <div className="summary-row">
+                <span className="muted">{t("payment.address")}</span>
+                <span>{order.address}</span>
+              </div>
+              <div className="summary-row">
+                <span className="muted">{t("payment.orderNo")}</span>
+                <span className="num small">{order.order_no}</span>
+              </div>
+              <div className="summary-row">
+                <span className="muted">{t("payment.total")}</span>
+                <span className="num">{formatMoney(order.amount_minor, t)}</span>
+              </div>
+              <div className="summary-row">
+                <span className="muted">{t("payment.term")}</span>
+                <span>{t("checkout.months", { n: order.duration_months })}</span>
+              </div>
+              {order.service_expires_jst ? (
+                <div className="summary-row">
+                  <span className="muted">{t("result.servicePeriod")}</span>
+                  <span className="num">{order.service_expires_jst}</span>
+                </div>
+              ) : null}
+            </div>
+            <div className="result-actions">
+              {state === "active" ? (
+                <a className="btn btn-primary btn-block" href={LOGIN_URL}>
+                  {t("result.login")}
+                </a>
+              ) : null}
+              {state === "unpaid" ? (
+                <button
+                  className="btn btn-primary btn-block"
+                  onClick={() =>
+                    navigate(`/payment?order_no=${encodeURIComponent(orderNo)}`)
+                  }
+                >
+                  {t("result.pay")}
+                </button>
+              ) : null}
+              {!TERMINAL.has(state) ? (
+                <button
+                  className="btn btn-secondary btn-block"
+                  onClick={() => window.location.reload()}
+                >
+                  {t("result.refresh")}
+                </button>
+              ) : null}
+              <div className="result-sub">
+                <a href="/help" onClick={(e) => { e.preventDefault(); navigate("/help"); }}>
+                  {t("result.support")}
+                </a>
+                <a href="/" onClick={(e) => { e.preventDefault(); navigate("/"); }}>
+                  {t("result.home")}
+                </a>
+              </div>
+            </div>
+          </>
+        )}
+      </div>
+    </main>
+  );
+}
