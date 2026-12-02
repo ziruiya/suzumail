@@ -83,6 +83,14 @@ def create_order(
                 ts,
             ),
         )
+        if capacity_reservation_id:
+            # 反向绑定回填（M-02 归属链）：预留先于订单产生时 order_id 为
+            # 空，建单同事务内补上，使开户前置可验 reservation.order_id。
+            conn.execute(
+                "UPDATE capacity_reservations SET order_id=? WHERE id=? "
+                "AND order_id IS NULL",
+                (order_no, capacity_reservation_id),
+            )
     return order_no
 
 
@@ -112,6 +120,30 @@ def mark_paid(conn: sqlite3.Connection, order_no: str, now: datetime) -> bool:
             (ts, ts, order_no),
         )
     return cur.rowcount == 1
+
+
+def cancel_order(conn: sqlite3.Connection, order_no: str, now: datetime) -> bool:
+    """未付款订单确定关闭：状态转 CANCELLED 并销毁其凭据预置（M-05）。
+
+    只许从 PENDING_PAYMENT＋UNPAID 关闭；已付款订单不得走此入口。
+    凭据销毁与状态变更同事务，关单即不留认证材料。
+    """
+    from . import credentials
+
+    ts = utc_iso(now)
+    with immediate(conn):
+        row = get_order(conn, order_no)
+        if row is None:
+            return False
+        if row["order_status"] != "PENDING_PAYMENT" or row["payment_status"] != "UNPAID":
+            return False
+        conn.execute(
+            "UPDATE orders SET order_status='CANCELLED', updated_at=?, "
+            "version=version+1 WHERE order_no=?",
+            (ts, order_no),
+        )
+        credentials.destroy_preset_any(conn, order_no, now)
+    return True
 
 
 def set_fulfillment(

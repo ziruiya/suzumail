@@ -76,12 +76,37 @@ def is_verified(identity: dict | None) -> bool:
     return bool(identity and identity.get("verified_at"))
 
 
+def _scrub_payload(payload_json: str) -> str:
+    payload = json.loads(payload_json)
+    payload.pop("token", None)
+    return json.dumps(payload)
+
+
+def _cancel_outbox_for_tokens(
+    conn: sqlite3.Connection, token_ids: list[str]
+) -> None:
+    """令牌失效联动：其待发邮件取消并抹除原文（M-07 秘密清理闭环）。"""
+    for token_id in token_ids:
+        rows = conn.execute(
+            "SELECT id, payload_json FROM notification_outbox WHERE token_id=? "
+            "AND status IN ('PENDING', 'SENDING')",
+            (token_id,),
+        ).fetchall()
+        for row in rows:
+            conn.execute(
+                "UPDATE notification_outbox SET status='CANCELLED', "
+                "payload_json=? WHERE id=?",
+                (_scrub_payload(row["payload_json"]), row["id"]),
+            )
+
+
 def start_verification(
     conn: sqlite3.Connection, identity_id: str, now: datetime
 ) -> str:
-    """签发验证令牌并写 Outbox；返回令牌原文（仅供测试/调用方交给调度器）。
+    """签发验证令牌并写 Outbox；返回令牌原文（仅供受控内部接口/测试）。
 
-    冷却内重复签发抛 CooldownError；签发新令牌时删除同身份未消费旧令牌。
+    冷却内重复签发抛 CooldownError；签发新令牌时删除同身份未消费旧
+    令牌，并联动取消其待发邮件、抹除其中的令牌原文（M-07）。
     """
     ts = utc_iso(now)
     with immediate(conn):
@@ -97,17 +122,24 @@ def start_verification(
             age = (now - parse_iso(last["created_at"])).total_seconds()
             if age < RESEND_COOLDOWN_SECONDS:
                 raise CooldownError("验证邮件发送过于频繁，请稍后再试")
+        old = conn.execute(
+            "SELECT id FROM verification_tokens WHERE recovery_identity_id=? "
+            "AND purpose=? AND consumed_at IS NULL",
+            (identity_id, PURPOSE_RECOVERY_VERIFY),
+        ).fetchall()
+        _cancel_outbox_for_tokens(conn, [r["id"] for r in old])
         conn.execute(
             "DELETE FROM verification_tokens WHERE recovery_identity_id=? "
             "AND purpose=? AND consumed_at IS NULL",
             (identity_id, PURPOSE_RECOVERY_VERIFY),
         )
         token = secrets.token_urlsafe(32)
+        token_id = uuid.uuid4().hex
         conn.execute(
             "INSERT INTO verification_tokens (id, recovery_identity_id, purpose, "
             "token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             (
-                uuid.uuid4().hex,
+                token_id,
                 identity_id,
                 PURPOSE_RECOVERY_VERIFY,
                 _token_hash(token),
@@ -117,12 +149,14 @@ def start_verification(
         )
         conn.execute(
             "INSERT INTO notification_outbox (id, kind, recipient, payload_json, "
-            "status, created_at) VALUES (?, 'RECOVERY_VERIFY', ?, ?, 'PENDING', ?)",
+            "status, created_at, token_id) VALUES (?, 'RECOVERY_VERIFY', ?, ?, "
+            "'PENDING', ?, ?)",
             (
                 uuid.uuid4().hex,
                 identity["email"],
                 json.dumps({"token": token, "email": identity["email"]}),
                 ts,
+                token_id,
             ),
         )
     return token
@@ -154,38 +188,86 @@ def confirm_verification(
             "UPDATE recovery_identities SET verified_at=?, updated_at=? WHERE id=?",
             (ts, ts, row["recovery_identity_id"]),
         )
+        # 验证已完成：该身份全部待发验证邮件取消并抹除令牌原文（M-07）
+        pending = conn.execute(
+            "SELECT id FROM verification_tokens WHERE recovery_identity_id=?",
+            (row["recovery_identity_id"],),
+        ).fetchall()
+        _cancel_outbox_for_tokens(conn, [r["id"] for r in pending])
         return str(row["recovery_identity_id"])
 
 
-def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
-    """发送 PENDING 的 Outbox 邮件；sender(recipient, payload) 抛错即失败。
+def _token_still_valid(conn: sqlite3.Connection, token_id: str, now: datetime) -> bool:
+    row = conn.execute(
+        "SELECT consumed_at, expires_at FROM verification_tokens WHERE id=?",
+        (token_id,),
+    ).fetchone()
+    if row is None or row["consumed_at"] is not None:
+        return False
+    return parse_iso(row["expires_at"]) > now
 
-    发送成功后抹除 payload 中的一次性令牌（令牌原文不长期留存）。
+
+def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
+    """发送 PENDING 的 Outbox 邮件（M-07：原子领取＋秘密清理闭环）。
+
+    每行先以条件更新原子领取（PENDING→SENDING，rowcount=1 才归本
+    调度器），并发调度不会重复发送同一行。带 token_id 的行发送前复核
+    令牌仍有效（未消费/未过期/未被取代），失效即取消＋抹除原文、不
+    发送。投递语义为至少一次：sender 抛错（含发送结果未知）回
+    PENDING 重试，attempts 达 5 转 FAILED；SENT/FAILED/CANCELLED
+    全部终止状态都抹除 payload 中的令牌原文。
     返回本次成功发送数。
     """
     sent = 0
     rows = conn.execute(
-        "SELECT * FROM notification_outbox WHERE status='PENDING' ORDER BY created_at"
+        "SELECT id FROM notification_outbox WHERE status='PENDING' ORDER BY created_at"
     ).fetchall()
-    for row in rows:
+    for ref in rows:
+        with immediate(conn):
+            cur = conn.execute(
+                "UPDATE notification_outbox SET status='SENDING' WHERE id=? "
+                "AND status='PENDING'",
+                (ref["id"],),
+            )
+            if cur.rowcount != 1:
+                continue  # 已被其他调度器领取
+            row = conn.execute(
+                "SELECT * FROM notification_outbox WHERE id=?", (ref["id"],)
+            ).fetchone()
+        row = dict(row)
+        if row.get("token_id") and not _token_still_valid(conn, row["token_id"], now):
+            with immediate(conn):
+                conn.execute(
+                    "UPDATE notification_outbox SET status='CANCELLED', "
+                    "payload_json=? WHERE id=?",
+                    (_scrub_payload(row["payload_json"]), row["id"]),
+                )
+            continue
         payload = json.loads(row["payload_json"])
         try:
             sender(row["recipient"], payload)
         except Exception:
+            attempts = int(row["attempts"]) + 1
+            terminal = attempts >= 5
             with immediate(conn):
                 conn.execute(
-                    "UPDATE notification_outbox SET attempts=attempts+1, "
-                    "status=CASE WHEN attempts+1>=5 THEN 'FAILED' ELSE 'PENDING' END "
-                    "WHERE id=?",
-                    (row["id"],),
+                    "UPDATE notification_outbox SET attempts=?, status=?, "
+                    "payload_json=? WHERE id=?",
+                    (
+                        attempts,
+                        "FAILED" if terminal else "PENDING",
+                        _scrub_payload(row["payload_json"])
+                        if terminal
+                        else row["payload_json"],
+                        row["id"],
+                    ),
                 )
             continue
-        scrubbed = {k: v for k, v in payload.items() if k != "token"}
         with immediate(conn):
             conn.execute(
                 "UPDATE notification_outbox SET status='SENT', sent_at=?, "
                 "payload_json=? WHERE id=?",
-                (utc_iso(now), json.dumps(scrubbed), row["id"]),
+                (utc_iso(now), _scrub_payload(row["payload_json"]), row["id"]),
             )
         sent += 1
     return sent

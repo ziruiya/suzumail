@@ -135,8 +135,12 @@ class StalwartClient:
     # ---- 分页全量读取（完整性硬门：取尽才返回，异常不返回部分结果） ----
 
     def _query_all_ids(self, method: str, page_size: int = 200) -> list[str]:
+        """分页取尽并验证完整性（M-04）：queryState 中途变化、重复 id、
+        分页无进展、total 对不上——任一成立整轮判失败，不返回部分结果。"""
         ids: list[str] = []
+        seen: set[str] = set()
         position = 0
+        query_state: str | None = None
         while True:
             args = self._args(
                 self.call([[f"{method}/query", {"limit": page_size, "position": position}, "q"]]),
@@ -145,10 +149,30 @@ class StalwartClient:
             page = args.get("ids")
             if not isinstance(page, list):
                 raise StalwartMethodError(f"{method}/query 响应 ids 异常")
-            ids.extend(str(i) for i in page)
+            state = args.get("queryState")
+            if query_state is None:
+                query_state = state
+            elif state != query_state:
+                raise StalwartMethodError(
+                    f"{method}/query 分页期间 queryState 变化，来源不稳定"
+                )
+            for raw in page:
+                pid = str(raw)
+                if pid in seen:
+                    raise StalwartMethodError(
+                        f"{method}/query 返回重复 id：{pid}（分页无进展/来源变化）"
+                    )
+                seen.add(pid)
+                ids.append(pid)
             if len(page) < page_size:
-                return ids
+                break
             position += len(page)
+        total = args.get("total")
+        if total is not None and int(total) != len(ids):
+            raise StalwartMethodError(
+                f"{method}/query total={total} 与取尽数量 {len(ids)} 不一致"
+            )
+        return ids
 
     def _get_objects(self, method: str, ids: list[str]) -> list[dict]:
         objects: list[dict] = []
@@ -165,9 +189,11 @@ class StalwartClient:
                     f"{method}/get 出现 notFound：{len(not_found)} 个"
                 )
             objects.extend(args.get("list") or [])
-        if len(objects) != len(ids):
+        returned_ids = [str(o.get("id")) for o in objects]
+        if set(returned_ids) != set(ids) or len(returned_ids) != len(ids):
+            # 只比数量不够：等量错误 id / 重复 id 同样判不完整（M-04）
             raise StalwartMethodError(
-                f"{method}/get 数量不一致：{len(objects)} != {len(ids)}"
+                f"{method}/get 返回 id 集合与请求不一致"
             )
         return objects
 
@@ -179,9 +205,13 @@ class StalwartClient:
             "x:MailingList", self._query_all_ids("x:MailingList", page_size)
         )
 
-    def domain_names(self) -> dict[str, str]:
-        """domainId → 域名映射（别名地址拼接用）。"""
-        if self._domain_names is None:
+    def domain_names(self, refresh: bool = False) -> dict[str, str]:
+        """domainId → 域名映射（别名地址拼接用）。
+
+        占用读取与权威查重一律 refresh=True 现取（M-04：不许长期缓存
+        的旧映射支撑「地址不存在」结论）。
+        """
+        if self._domain_names is None or refresh:
             domains = self._get_objects("x:Domain", self._query_all_ids("x:Domain"))
             self._domain_names = {
                 str(d["id"]): str(d["name"]).lower() for d in domains
@@ -198,6 +228,8 @@ class StalwartClient:
 
     @staticmethod
     def _alias_addresses(obj: dict, domains: dict[str, str]) -> list[str]:
+        """别名地址展开；domainId 无法解析即整轮失败（M-04 失败关闭：
+        不许把未知归属别名静默跳过后宣称地址未占用）。"""
         out: list[str] = []
         aliases = obj.get("aliases") or {}
         values = aliases.values() if isinstance(aliases, dict) else aliases
@@ -206,21 +238,33 @@ class StalwartClient:
                 continue
             domain = domains.get(str(alias.get("domainId")))
             name = str(alias.get("name") or "").strip().lower()
-            if domain and name:
-                out.append(f"{name}@{domain}")
+            if not domain or not name:
+                raise StalwartMethodError(
+                    "别名 domainId 无法解析或别名为空，来源不完整"
+                )
+            out.append(f"{name}@{domain}")
         return out
+
+    @staticmethod
+    def _primary_address(obj: dict) -> str:
+        primary = str(obj.get("emailAddress") or "").strip().lower()
+        if not primary or "@" not in primary:
+            raise StalwartMethodError(
+                "主体缺失 emailAddress，来源不完整（失败关闭）"
+            )
+        return primary
 
     def occupied_addresses(self, domain: str) -> list[tuple[str, AddressOwner]]:
         """目标域名下全部被占用地址：（完整地址, 归属）列表。
 
         任一来源读取异常直接抛错——调用方（同步）据此判失败，绝不把
-        部分/空结果当完整快照。
+        部分/空结果当完整快照。域名映射现取，不用长期缓存。
         """
         domain = domain.lower()
-        domains = self.domain_names()
+        domains = self.domain_names(refresh=True)
         out: list[tuple[str, AddressOwner]] = []
         for acct in self.list_accounts():
-            primary = str(acct.get("emailAddress") or "").lower()
+            primary = self._primary_address(acct)
             if primary.endswith("@" + domain):
                 out.append((primary, AddressOwner("account", str(acct["id"]), primary)))
             for alias_addr in self._alias_addresses(acct, domains):
@@ -229,7 +273,7 @@ class StalwartClient:
                         (alias_addr, AddressOwner("account_alias", str(acct["id"]), alias_addr))
                     )
         for lst in self.list_mailing_lists():
-            primary = str(lst.get("emailAddress") or "").lower()
+            primary = self._primary_address(lst)
             if primary.endswith("@" + domain):
                 out.append((primary, AddressOwner("list", str(lst["id"]), primary)))
             for alias_addr in self._alias_addresses(lst, domains):

@@ -6,6 +6,14 @@
 唯一正式凭据体系，售卖库不长期持有凭据材料）。
 明文密码只在请求内存中短暂存在：不落库、不进日志、不进审计 detail。
 
+预置生命周期（M-05）：每条预置带 expires_at（创建＋48 小时）。
+未付款/已关闭订单的预置到期即销毁；已付款且开户任务未终结的预置在
+任务恢复期受限保留（硬顶 7 天，到顶强制销毁并告警——任务届时应已进
+人工核实）；迟到付款时预置已销毁的，不恢复旧哈希，订单转人工核实
+走已验证恢复邮箱的重新设密流程（SALES-05 落地，本批只留接口口径）。
+销毁是数据库逻辑清除（phc_hash 置 NULL）；SQLite WAL 与历史备份中
+的物理残留按备份保留期自然淘汰，不在本模块承诺范围内。
+
 算法：Argon2id 优先（SALES-02 活体往返实证）；PBKDF2-SHA256 为已实证
 的回归基线（SALES-00 T4）。密码策略（§E）：12–128 字符、拒绝常见弱
 密码、禁静默截断（超长直接拒绝）。
@@ -15,13 +23,18 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import secrets
 import sqlite3
-from datetime import datetime
+import uuid
+from datetime import datetime, timedelta
 
 from argon2.low_level import Type, hash_secret_raw
 
-from .db import immediate, utc_iso
+from .db import immediate, parse_iso, utc_iso
+
+PRESET_TTL_SECONDS = 48 * 3600  # 预置有效期：下单后 48 小时
+PRESET_HARD_CAP_SECONDS = 7 * 24 * 3600  # 已付恢复期保留硬顶：7 天
 
 MIN_PASSWORD_LEN = 12
 MAX_PASSWORD_LEN = 128
@@ -125,8 +138,14 @@ def store_preset(
     with immediate(conn):
         conn.execute(
             "INSERT INTO credential_presets (order_id, phc_hash, algorithm, state, "
-            "created_at) VALUES (?, ?, ?, 'STORED', ?)",
-            (order_id, phc_hash, algo, utc_iso(now)),
+            "created_at, expires_at) VALUES (?, ?, ?, 'STORED', ?, ?)",
+            (
+                order_id,
+                phc_hash,
+                algo,
+                utc_iso(now),
+                utc_iso(now + timedelta(seconds=PRESET_TTL_SECONDS)),
+            ),
         )
 
 
@@ -177,3 +196,68 @@ def destroy_preset(conn: sqlite3.Connection, order_id: str, now: datetime) -> bo
             (utc_iso(now), order_id),
         )
     return cur.rowcount == 1
+
+
+def destroy_preset_any(conn: sqlite3.Connection, order_id: str, now: datetime) -> bool:
+    """异常路径销毁（订单取消/过期清扫）：STORED/CONSUMED 均可销毁。"""
+    with immediate(conn):
+        cur = conn.execute(
+            "UPDATE credential_presets SET phc_hash=NULL, state='DESTROYED', "
+            "destroyed_at=? WHERE order_id=? AND state IN ('STORED', 'CONSUMED')",
+            (utc_iso(now), order_id),
+        )
+    return cur.rowcount == 1
+
+
+def expire_presets(conn: sqlite3.Connection, now: datetime) -> int:
+    """预置到期清扫（M-05）：按订单/任务状态决定销毁或受限保留。
+
+    - 未付款或订单已关闭：到期即销毁；
+    - 已付款但开户任务已终结：销毁（成功路径本应已销毁，这里兜底）；
+    - 已付款且任务未终结：48 小时到期后受限保留至 7 天硬顶，硬顶到
+      期强制销毁并写告警审计（任务应已转人工核实，凭据不再保留）。
+    返回本次销毁条数。
+    """
+    destroyed = 0
+    rows = conn.execute(
+        "SELECT * FROM credential_presets WHERE state IN ('STORED', 'CONSUMED') "
+        "AND expires_at IS NOT NULL AND expires_at<=?",
+        (utc_iso(now),),
+    ).fetchall()
+    for row in rows:
+        order = conn.execute(
+            "SELECT payment_status, order_status FROM orders WHERE order_no=?",
+            (row["order_id"],),
+        ).fetchone()
+        job = conn.execute(
+            "SELECT job_status FROM provisioning_jobs WHERE order_id=?",
+            (row["order_id"],),
+        ).fetchone()
+        age = (now - parse_iso(row["created_at"])).total_seconds()
+        paid = order is not None and order["payment_status"] == "PAID"
+        job_open = job is not None and job["job_status"] not in (
+            "SUCCEEDED",
+            "FAILED",
+            "MANUAL_REVIEW",
+        )
+        if paid and job_open and age < PRESET_HARD_CAP_SECONDS:
+            continue  # 恢复期受限保留，未到硬顶
+        event = "PRESET_EXPIRED_DESTROYED"
+        if paid and job_open:
+            event = "PRESET_HARD_CAP_DESTROYED"
+        if destroy_preset_any(conn, row["order_id"], now):
+            destroyed += 1
+            with immediate(conn):
+                conn.execute(
+                    "INSERT INTO audit_events (id, actor, event_type, "
+                    "subject_ref, detail_json, created_at) VALUES (?, "
+                    "'system', ?, ?, ?, ?)",
+                    (
+                        uuid.uuid4().hex,
+                        event,
+                        row["order_id"],
+                        json.dumps({"algorithm": row["algorithm"]}),
+                        utc_iso(now),
+                    ),
+                )
+    return destroyed

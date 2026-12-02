@@ -239,3 +239,58 @@ GPT R3 裁决：M-01-R1 / M-04-R1 / M-05-R1 / M-06-R1 **CLOSED**（累计关闭 
   ②D-08 第 1/5/6 项带新 pid 的活体复核（探针遗留清单）；
   ③payment_attempts/payment_events/refunds 三表在本批未建，归 03；
   ④开通成功通知的真实 SMTP 投递与退信处理随 03/部署批接线。
+
+## SALES-02 R1 返工记录（GPT R1 REJECTED → M-01～M-08 封顶返工）
+
+GPT R1 裁决 SALES02: REJECTED（全文存档 suzumail-deploy/research/
+sales02-gpt-verdict-r1-20261202.txt），五项义务关账状态：义务 3
+（配额字节）CLOSED、义务 4（committed 真实绑定）CLOSED；义务 1/2/5
+经下列返工补齐后送 R2 复审。返工内容（迁移 0006：
+credential_presets.expires_at、notification_outbox.token_id、
+subscriptions.anchor_jst）：
+
+- M-01（P0）执行权真互斥：领取改为单写事务内状态复核＋条件更新，
+  领取者固定 (worker_id, execution_epoch)；步骤记录、主体登记、
+  状态迁移、权益落账全部以 epoch＋lease_owner 条件写入，旧执行者
+  写入一律被拒（_LostExecution）；远端长操作前续租＋守卫。不声称
+  epoch 能撤销已发出的网络请求——远端靠 UNKNOWN＋标记接管收敛。
+- M-02（P0）归属链全绑定：建户前与落账事务内两次核对订单类型
+  （PURCHASE）/付款状态（PAID）/锁名/容量预留（order_id 由建单同
+  事务回填、地址一致、HANDED_OVER 只许已交付本订单账户）/恢复
+  身份（同客户、已验证、格式合法、不得等于所购地址本身）。
+- M-03（P0）完成原子性：权益落账＋订单 COMPLETED＋任务 SUCCEEDED
+  ＋最终步骤记录同一事务提交；入队改单事务 INSERT OR IGNORE＋
+  读回（并发重复事件收敛同一 job）；恢复入口先识别已交付状态并
+  收敛 SUCCEEDED，不再用首次前置条件误判已完成订单。
+- M-04（P1）同步完整性：分页加 queryState 一致性、重复 id、无
+  进展、total 对账（get 改 id 集合精确比对）；主体缺 emailAddress
+  或别名 domainId 不可解析整轮失败关闭；占用读取的域名映射一律
+  现取（refresh），不许长期缓存支撑「地址不存在」结论。
+- M-05（P1）凭据生命周期：预置 TTL 48 小时；未付款/已关闭到期
+  销毁，已付款＋任务未终结受限保留至 7 天硬顶强制销毁＋告警
+  审计；未付款订单取消（orders.cancel_order）同事务销毁预置；
+  落账必须检查销毁结果（失败不完成订单）；迟到付款且预置已销毁
+  → MANUAL_REVIEW（CREDENTIAL_PRESET_UNAVAILABLE），不恢复旧
+  哈希，后续走 SALES-05 重新设密。**口径**：此处「销毁」是逻辑
+  清除（状态置 DESTROYED＋phc_hash 置 NULL）；SQLite WAL 与备份
+  文件中可能残留旧页，物理擦除靠 WAL checkpoint/备份轮换周期，
+  不在本批保证范围内。
+- M-06（P1）接管与核验强化：接管只认主账户（kind=account），
+  别名/列表占用一律人工；任何配额写入前全量核验主体（id、订单
+  标记、主地址、@type=User、roles 白名单恰为 User、credentials
+  含 Password 条目），核验不过转人工且零写副作用。
+- M-07（P1）Outbox 秘密闭环：outbox 行绑定 token_id；确认成功/
+  重签时联动取消旧令牌待发邮件并抹除原文；调度改原子领取
+  （PENDING→SENDING 条件更新）防多调度器重复发送；发送前复核
+  令牌仍有效，失效即取消＋抹除不发送；SENT/FAILED/CANCELLED
+  终态一律抹除令牌原文；投递语义为至少一次。
+- M-08（P1）JST 自然月：租期按 Asia/Tokyo 墙钟加月后转 UTC 存
+  库，订阅行落 anchor_jst 锚点；GPT 反例（2027-01-31 01:00 JST
+  ＋1 月 → 2027-02-28 01:00 JST）与闰年/季度/36 个月均有断言。
+- 能力描述纠正（GPT 专项）：committed.snapshot_violations 只核对
+  已纳入账户的缺失与配额一致性，**不能证明任意快照总额未被
+  篡改**，committed.py docstring 与本文件口径已同步收紧。
+- 返工后测试：pytest **141 passed**（110 全保留＋新增
+  tests/test_sales02_rework.py 31 项 M-01～M-08 定向反例）；
+  handcalc 仍 20 例 0 不一致；活体证据因 provisioning 大改已重跑
+  （见 research/sales-02-live-evidence-20261202.md 更新版）。

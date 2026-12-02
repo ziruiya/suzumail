@@ -11,6 +11,12 @@ SALES-01 的 committed_quota_bytes 由调用方参数注入；mail_accounts 落�
 - 交接与 mail_accounts 落行在开户 Saga 的同一事务内完成（见
   provisioning），故「代次 ≤ 快照代次的已交接预留」必然已被计入
   committed——snapshot_violations 提供该不变量的独立审计。
+
+能力边界（GPT R1 专项纠正，不得过度保证）：snapshot_violations 只
+核对「已纳入 committed 的交接账户在快照行集中是否缺失、其快照配额
+与当前 mail_accounts 配额是否一致」，它**不能证明任意快照总额未被
+篡改**，也不能发现从未纳入 committed 的账户。总额防篡改靠数据库
+访问控制与备份完整性，不在本模块的保证范围内。
 """
 
 from __future__ import annotations
