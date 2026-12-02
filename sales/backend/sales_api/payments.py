@@ -31,6 +31,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 import secrets
 import sqlite3
 import uuid
@@ -238,11 +239,22 @@ _LOG_REDACTION_INSTALLED = False
 
 
 def _install_log_redaction() -> None:
+    """把脱敏过滤器装到日志器与 handler 两层（M-09-R1-R1）：仅装在
+    日志器上的 Filter 不作用于子日志器（如 httpcore.connection）
+    产生并向祖先传播的记录；装到 root 与 httpx/httpcore 现有
+    handler 上，子日志器记录经 handler 输出时同样被脱敏。部署侧
+    在创建支付客户端之前配置好 handler 即受保护。"""
     global _LOG_REDACTION_INSTALLED
     if _LOG_REDACTION_INSTALLED:
         return
-    for name in ("httpx", "httpcore"):
-        logging.getLogger(name).addFilter(_UrlKeyRedactionFilter())
+    flt = _UrlKeyRedactionFilter()
+    loggers = [logging.getLogger()] + [
+        logging.getLogger(name) for name in ("httpx", "httpcore")
+    ]
+    for logger in loggers:
+        logger.addFilter(flt)
+        for handler in logger.handlers:
+            handler.addFilter(flt)
     _LOG_REDACTION_INSTALLED = True
 
 
@@ -271,16 +283,35 @@ class CilipayClient:
                     resp = client.post(url, data=params)
             return resp.json()
         except Exception as exc:  # 传输/解析失败一律归未知，文本先脱敏
+            # 不保留原始异常链（from None）：原始异常可能携带含密钥
+            # 的请求信息，上层格式化完整异常链时不得外泄（M-09-R1-R1）。
             raise GatewayError(
                 _redact(
                     f"网关请求失败：{type(exc).__name__}: {exc}",
                     self.config.key,
                 )
                 or "网关请求失败"
-            ) from exc
+            ) from None
 
     def _base(self, path: str) -> str:
         return self.config.api_base.rstrip("/") + "/" + path
+
+    def _call_transport(self, method: str, url: str, params: dict) -> dict:
+        """transport 统一出口（M-09-R1-R1）：注入 transport 若抛出
+        非 GatewayError 异常（其文本可能回带含密钥的请求信息），
+        一律转成脱敏后的 GatewayError 且不保留原始异常链。"""
+        try:
+            return self._transport(method, url, params)
+        except GatewayError:
+            raise
+        except Exception as exc:
+            raise GatewayError(
+                _redact(
+                    f"网关请求失败：{type(exc).__name__}: {exc}",
+                    self.config.key,
+                )
+                or "网关请求失败"
+            ) from None
 
     def create_payment(
         self,
@@ -303,7 +334,7 @@ class CilipayClient:
         }
         params["sign"] = epay_sign(params, self.config.key)
         params["sign_type"] = "MD5"
-        data = self._transport("POST", self._base("mapi.php"), params)
+        data = self._call_transport("POST", self._base("mapi.php"), params)
         if not isinstance(data, dict):
             raise GatewayError("mapi 应答不可解析")
         if "code" not in data:
@@ -328,7 +359,7 @@ class CilipayClient:
             "key": self.config.key,
             "out_trade_no": out_trade_no,
         }
-        data = self._transport("GET", self._base("api.php"), params)
+        data = self._call_transport("GET", self._base("api.php"), params)
         if not isinstance(data, dict):
             raise GatewayError("查单应答不可解析")
         if data.get("code") != 1:
@@ -370,7 +401,7 @@ class CilipayClient:
             params["trade_no"] = trade_no  # 都传时以 trade_no 为准（协议）
         else:
             params["out_trade_no"] = out_trade_no
-        data = self._transport(
+        data = self._call_transport(
             "POST", self._base("api.php") + "?act=refund", params
         )
         if not isinstance(data, dict):
@@ -379,11 +410,52 @@ class CilipayClient:
             # 应答不完整（缺 code）：退款结果未知，绝不当明确失败
             #（M-04-R1）——上层按未知进人工复核，不自动重试。
             raise GatewayError("退款应答缺失 code，结果未知")
+        code = data.get("code")
+        if not isinstance(code, int) or isinstance(code, bool):
+            # code 类型非法（如字符串）：无法判定成败，结果未知，
+            # 绝不直接归为确定 FAILED（M-04-R1-R1）。
+            raise GatewayError("退款应答 code 类型非法，结果未知")
         # 退款成功码是 0，与下单/查单的 1 相反（经典协议逐字口径）。
-        return RefundResult(data.get("code") == 0, str(data.get("msg") or ""))
+        return RefundResult(code == 0, str(data.get("msg") or ""))
 
 
 # ---------------------------------------------------------------- 支付尝试
+
+
+#: SUBMITTING 在途超过该时长视为执行者已终止（mapi 超时 10 秒，
+#: 5 分钟留足余量）：可安全收敛回 UNKNOWN 交对账/重提路径恢复。
+SUBMITTING_STALE_MINUTES = 5
+
+
+def recover_stale_submitting(
+    conn: sqlite3.Connection,
+    now: datetime,
+    stale_after_minutes: int = SUBMITTING_STALE_MINUTES,
+) -> int:
+    """SUBMITTING 崩溃遗留恢复（M-07-R1-R1）：领取下单执行权后在
+    远端调用前/中崩溃的尝试，超时后收敛回 UNKNOWN（保留原
+    out_trade_no），由对账查单或重提路径继续处理；旧执行者的
+    结果回写带 SUBMITTING 状态条件，状态已变即不生效。返回
+    收敛条数。"""
+    cutoff = now - timedelta(minutes=stale_after_minutes)
+    ts = utc_iso(now)
+    with immediate(conn):
+        rows = conn.execute(
+            "SELECT id, updated_at FROM payment_attempts WHERE "
+            "attempt_status='SUBMITTING'",
+        ).fetchall()
+        recovered = 0
+        for row in rows:
+            if parse_iso(row["updated_at"]) > cutoff:
+                continue
+            cur = conn.execute(
+                "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
+                "updated_at=?, version=version+1 WHERE id=? AND "
+                "attempt_status='SUBMITTING'",
+                (ts, row["id"]),
+            )
+            recovered += cur.rowcount
+        return recovered
 
 
 def get_attempt(conn: sqlite3.Connection, attempt_id: str) -> dict | None:
@@ -499,10 +571,28 @@ def submit_attempt(
     attempt = get_attempt(conn, attempt_id)
     if attempt is None:
         raise ValueError("支付尝试不存在")
+    _started = time.monotonic()  # 下单前复核用：入口时刻＋真实流逝
     if attempt["attempt_status"] in ("PAID", "FAILED"):
         raise ValueError(f"尝试已终态（{attempt['attempt_status']}），不得重提")
     if attempt["attempt_status"] == "SUBMITTING":
-        return attempt  # 已有执行者持有下单权并在下单途中
+        stale = parse_iso(attempt["updated_at"]) <= now - timedelta(
+            minutes=SUBMITTING_STALE_MINUTES
+        )
+        if not stale:
+            return attempt  # 已有执行者持有下单权并在下单途中
+        # 执行者已终止的遗留（M-07-R1-R1）：原子收敛回 UNKNOWN，
+        # 以 UNKNOWN 路径继续（先对账再决定是否重提）。
+        with immediate(conn):
+            cur = conn.execute(
+                "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
+                "updated_at=?, version=version+1 WHERE id=? AND "
+                "attempt_status='SUBMITTING' AND version=?",
+                (utc_iso(now), attempt_id, int(attempt["version"])),
+            )
+            if cur.rowcount != 1:
+                return get_attempt(conn, attempt_id)  # type: ignore[return-value]
+        attempt = get_attempt(conn, attempt_id)  # type: ignore[assignment]
+        assert attempt is not None
     order = orders_mod.get_order(conn, attempt["order_no"])
     assert order is not None
     if order["order_status"] != "PENDING_PAYMENT":
@@ -521,10 +611,7 @@ def submit_attempt(
         except GatewayError:
             return attempt
         if probe.ok and probe.paid:
-            if (
-                probe.out_trade_no is not None
-                and probe.out_trade_no != attempt["out_trade_no"]
-            ):
+            if not _query_identity_ok(probe, attempt):
                 with immediate(conn):
                     _alert_manual_review(
                         conn, attempt["order_no"],
@@ -585,6 +672,30 @@ def submit_attempt(
             )
             if cur.rowcount != 1:
                 return get_attempt(conn, attempt_id)  # type: ignore[return-value]
+    # 远端调用前最终复核（M-07-R1-R1）：领取执行权/查单对账期间，
+    # 订单可能已被关单、已付款或支付期限已经届满——重新读取订单，
+    # 并以「入口时刻＋本函数真实流逝时间」为当前时刻复核支付
+    # 资格；不合格则把在途态收敛回 UNKNOWN 交对账，绝不发起 mapi。
+    fresh_order = orders_mod.get_order(conn, attempt["order_no"])
+    effective_now = now + timedelta(seconds=time.monotonic() - _started)
+    fresh_deadline = (
+        fresh_order.get("payment_deadline") if fresh_order else None
+    )
+    if (
+        fresh_order is None
+        or fresh_order["order_status"] != "PENDING_PAYMENT"
+        or (fresh_deadline and parse_iso(fresh_deadline) <= effective_now)
+    ):
+        with immediate(conn):
+            conn.execute(
+                "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
+                "updated_at=?, version=version+1 WHERE id=? AND "
+                "attempt_status='SUBMITTING'",
+                (utc_iso(now), attempt_id),
+            )
+            _audit(conn, "PAYMENT_SUBMIT_FENCE_BLOCKED",
+                   attempt["order_no"], {"attempt_id": attempt_id}, now)
+        return get_attempt(conn, attempt_id)  # type: ignore[return-value]
     try:
         result = client.create_payment(
             out_trade_no=attempt["out_trade_no"],
@@ -1322,6 +1433,16 @@ def handle_notify(
 # ---------------------------------------------------------------- 主动对账
 
 
+def _query_identity_ok(result: QueryResult, attempt: dict) -> bool:
+    """查单成功应答的商户订单身份核验（M-06-R1-R1）：无论已付还是
+    未付，应答必须携带与被查尝试一致的 out_trade_no；缺失或不符
+    的应答既不能应用资金事实，也不能作为关单证据。"""
+    return (
+        result.out_trade_no is not None
+        and result.out_trade_no == attempt["out_trade_no"]
+    )
+
+
 def reconcile_attempt(
     conn: sqlite3.Connection,
     client: CilipayClient,
@@ -1370,8 +1491,7 @@ def reconcile_attempt(
         if (
             result.trade_no is None
             or result.amount_minor is None
-            or (result.out_trade_no is not None
-                and result.out_trade_no != attempt["out_trade_no"])
+            or not _query_identity_ok(result, attempt)
         ):
             with immediate(conn):
                 _alert_manual_review(
@@ -1401,6 +1521,16 @@ def reconcile_attempt(
             "APPLIED_LATE": "PAID_LATE",
             "APPLIED_DUPLICATE_PAYMENT": "PAID_DUPLICATE_PAYMENT",
         }.get(outcome.disposition, outcome.disposition)
+
+    if not _query_identity_ok(result, attempt):
+        # 未付应答的身份同样必须核验：异单号的未付结果不能作为
+        # 本尝试未付的证据（M-06-R1-R1）。
+        with immediate(conn):
+            _alert_manual_review(
+                conn, order["order_no"], "QUERY_IDENTITY_MISMATCH",
+                {"attempt_id": attempt_id,
+                 "returned_out_trade_no": result.out_trade_no}, now)
+        return "UNKNOWN"
 
     # 网关明确未付。期限未过只记录；期限已过走订单级安全关单裁决
     # （M-06）：本地期限只结束本地支付窗口，不构成资金安全证明——
@@ -1434,8 +1564,11 @@ def _expire_order_when_fully_unpaid(
     """
     order_no = order["order_no"]
     attempts = list_attempts(conn, order_no)
+    # 快照含执行代次（version）：状态往返（UNKNOWN→SUBMITTING→
+    # UNKNOWN）也会推进代次，旧证据不得凭状态相同蒙混通过。
     snapshot = {
-        a["id"]: (a["attempt_status"], a["out_trade_no"], a["submitted_at"])
+        a["id"]: (a["attempt_status"], a["out_trade_no"],
+                  a["submitted_at"], a["version"])
         for a in attempts
     }
     for attempt in attempts:
@@ -1454,14 +1587,11 @@ def _expire_order_when_fully_unpaid(
             return False
         if not result.ok:
             return False
+        if not _query_identity_ok(result, attempt):
+            return False  # 身份缺失/不符：已付未付都不能作证据
         if result.paid:
             if result.trade_no is None or result.amount_minor is None:
                 return False
-            if (
-                result.out_trade_no is not None
-                and result.out_trade_no != attempt["out_trade_no"]
-            ):
-                return False  # 查单身份不一致：不据此处理资金
             _process_paid_event_convergent(
                 conn, source="QUERY",
                 out_trade_no=attempt["out_trade_no"],
@@ -1479,10 +1609,10 @@ def _expire_order_when_fully_unpaid(
             return False  # 已收款：订单已被资金路径推进，不再关单
     ts = utc_iso(now)
     with immediate(conn):
-        # 证据新鲜度复核：尝试集合/关键状态与快照不一致 → 中止。
+        # 证据新鲜度复核：尝试集合/关键状态/代次与快照不一致 → 中止。
         current = {
             a["id"]: (a["attempt_status"], a["out_trade_no"],
-                      a["submitted_at"])
+                      a["submitted_at"], a["version"])
             for a in list_attempts(conn, order_no)
         }
         if current != snapshot:
@@ -1527,25 +1657,26 @@ def _alert_unresolved_once(
     conn: sqlite3.Connection, order_no: str, attempt_id: str, now: datetime
 ) -> None:
     """过期订单的主动查单窗口（24 小时）结束后，未决资金尝试不得
-    静默消失（M-08＋M-08-R1）：人工处理责任按支付尝试逐个登记
-    （同一订单的第二个未决尝试也必须有自己的责任行，不得被第一
-    个尝试的告警吞掉），去重按 attempt_id 原子判定。"""
-    rows = conn.execute(
-        "SELECT detail_json FROM audit_events WHERE "
-        "event_type='PAYMENT_MANUAL_REVIEW' AND subject_ref=?",
-        (order_no,),
-    ).fetchall()
-    for row in rows:
-        try:
-            detail = json.loads(row["detail_json"] or "{}")
-        except ValueError:
-            continue
-        if (
-            detail.get("kind") == "UNRESOLVED_AFTER_WINDOW"
-            and detail.get("attempt_id") == attempt_id
-        ):
-            return
+    静默消失（M-08＋M-08-R1＋M-08-R1-R1）：人工处理责任按支付尝试
+    逐个登记；已有责任的查询、attempt_id 判定与告警插入在同一个
+    写事务内完成（真原子去重：并发对账任务被写锁串行化，后到者
+    在事务内必然读到先到者的责任行）。"""
     with immediate(conn):
+        rows = conn.execute(
+            "SELECT detail_json FROM audit_events WHERE "
+            "event_type='PAYMENT_MANUAL_REVIEW' AND subject_ref=?",
+            (order_no,),
+        ).fetchall()
+        for row in rows:
+            try:
+                detail = json.loads(row["detail_json"] or "{}")
+            except ValueError:
+                continue
+            if (
+                detail.get("kind") == "UNRESOLVED_AFTER_WINDOW"
+                and detail.get("attempt_id") == attempt_id
+            ):
+                return
         _alert_manual_review(
             conn, order_no, "UNRESOLVED_AFTER_WINDOW",
             {"attempt_id": attempt_id}, now,
@@ -1605,6 +1736,9 @@ def run_reconciliation(
     stale = recover_stale_executing(conn, now)
     if stale:
         summary["REFUND_EXECUTING_RECOVERED"] = stale
+    stale_sub = recover_stale_submitting(conn, now)
+    if stale_sub:
+        summary["SUBMITTING_RECOVERED"] = stale_sub
     for attempt_id in due_reconciliation_attempts(conn, now, limit):
         outcome = reconcile_attempt(conn, client, attempt_id, now)
         summary[outcome] = summary.get(outcome, 0) + 1
@@ -2019,6 +2153,44 @@ def _rollup_entitlement_success(
         )
 
 
+def _claim_refund_execution(
+    conn: sqlite3.Connection, refund: dict, now: datetime
+) -> int:
+    """领取退款执行权（绑定核验＋状态/代次 CAS，原子）；返回领取
+    代次（本次执行的代次凭证）。"""
+    with immediate(conn):
+        _verify_refund_binding(conn, refund)
+        cur = conn.execute(
+            "UPDATE refunds SET refund_status='EXECUTING', updated_at=?, "
+            "version=version+1 WHERE id=? AND refund_status='APPROVED' "
+            "AND version=?",
+            (utc_iso(now), refund["id"], int(refund["version"])),
+        )
+        if cur.rowcount != 1:
+            raise ValueError("退款执行权已被他人领取或状态已变")
+    return int(refund["version"]) + 1
+
+
+def _refund_execution_fence(
+    conn: sqlite3.Connection, refund_id: str, claimed_version: int
+) -> bool:
+    """远端退款调用前最后一道执行权栅栏（M-04-R1-R1）：当前状态
+    仍为 EXECUTING 且代次仍等于领取代次，才允许发起远端请求。
+    执行者长时间停顿期间，若退款已被超时回收→对账裁决→重新
+    批准并被他人领取，代次必然已推进：旧执行者恢复运行先过
+    栅栏、校验失败即绝不发起第二次远端退款。裁决「确认未退款」
+    后重批的安全性正建立在这道栅栏上，不靠超时推定。"""
+    row = conn.execute(
+        "SELECT refund_status, version FROM refunds WHERE id=?",
+        (refund_id,),
+    ).fetchone()
+    return bool(
+        row
+        and row["refund_status"] == "EXECUTING"
+        and int(row["version"]) == claimed_version
+    )
+
+
 def execute_refund(
     conn: sqlite3.Connection,
     client: CilipayClient,
@@ -2041,17 +2213,11 @@ def execute_refund(
     if refund["refund_status"] != "APPROVED":
         raise ValueError(f"退款单状态 {refund['refund_status']} 不可执行")
     ts = utc_iso(now)
-    with immediate(conn):
-        _verify_refund_binding(conn, refund)
-        cur = conn.execute(
-            "UPDATE refunds SET refund_status='EXECUTING', updated_at=?, "
-            "version=version+1 WHERE id=? AND refund_status='APPROVED' "
-            "AND version=?",
-            (ts, refund_id, int(refund["version"])),
-        )
-        if cur.rowcount != 1:
-            raise ValueError("退款执行权已被他人领取或状态已变")
-        claimed_version = int(refund["version"]) + 1
+    claimed_version = _claim_refund_execution(conn, refund, now)
+    if not _refund_execution_fence(conn, refund_id, claimed_version):
+        # 领取与发起之间执行权已被收敛（回收/裁决/他人领取）：
+        # 绝不发起远端退款，返回现状。
+        return get_refund(conn, refund_id)  # type: ignore[return-value]
     try:
         result = client.refund(
             out_trade_no=refund["out_trade_no"] or "",
