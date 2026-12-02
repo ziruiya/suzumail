@@ -436,7 +436,12 @@ class CilipayClient:
 #: 恢复（mapi 超时 10 秒，5 分钟留足余量）。注意：超时只说明执行
 #: 权可被重新领取，绝不证明旧执行者已经终止——旧执行者迟到的
 #: 发起与回写由执行代次（submit_generation）栅栏拦截
-#: （M-07-R1-R1-R1）。
+#: （M-07-R1-R1-R1）。但代次栅栏只护本地状态：旧执行者若已通过
+#: 栅栏、尚未真正发出 mapi 就被回收，新执行者同号重提会让真实
+#: 网关收到两次建单。故被超时回收的尝试一律带远端重提保护
+#: （resubmit_guard，M-07-R1-R1-R1-R1 方案 A）：只许查单，须凭
+#: 旧执行者终止/隔离证明经 release_resubmit_guard 解除后才许
+#: 同号重提。
 SUBMITTING_STALE_MINUTES = 5
 
 
@@ -445,12 +450,16 @@ def recover_stale_submitting(
     now: datetime,
     stale_after_minutes: int = SUBMITTING_STALE_MINUTES,
 ) -> int:
-    """SUBMITTING 崩溃遗留恢复（M-07-R1-R1＋M-07-R1-R1-R1）：领取
-    下单执行权后在远端调用前/中崩溃的尝试，超时后收敛回 UNKNOWN
-    （保留原 out_trade_no），由对账查单或重提路径继续处理。超时
-    回收不推定旧执行者已经终止：旧执行者的结果回写带 SUBMITTING
-    状态＋执行代次条件，被回收/被他人重新领取后即不生效，其在
-    mapi 前也会被执行代次栅栏拦截。返回收敛条数。"""
+    """SUBMITTING 崩溃遗留恢复（M-07-R1-R1＋M-07-R1-R1-R1＋
+    M-07-R1-R1-R1-R1）：领取下单执行权后在远端调用前/中崩溃的
+    尝试，超时后收敛回 UNKNOWN（保留原 out_trade_no），由对账
+    查单或重提路径继续处理。超时回收不推定旧执行者已经终止：
+    旧执行者的结果回写带 SUBMITTING 状态＋执行代次条件，被回收
+    /被他人重新领取后即不生效，其在 mapi 前也会被执行代次栅栏
+    拦截。但栅栏护不住「已过栅栏、尚未真正发出 mapi」的迟到
+    发起，故回收同时置远端重提保护（resubmit_guard=1）：该尝试
+    此后只许查单，凭旧执行者终止/隔离证明经
+    release_resubmit_guard 解除后才许同号重提。返回收敛条数。"""
     cutoff = now - timedelta(minutes=stale_after_minutes)
     ts = utc_iso(now)
     with immediate(conn):
@@ -464,6 +473,7 @@ def recover_stale_submitting(
                 continue
             cur = conn.execute(
                 "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
+                "resubmit_guard=1, "
                 "updated_at=?, version=version+1 WHERE id=? AND "
                 "attempt_status='SUBMITTING'",
                 (ts, row["id"]),
@@ -485,7 +495,17 @@ def _claim_submit_execution(
     本次执行代次（本次执行的代次凭证）；领取失败（状态/版本已被
     他人推进）返回 None。执行代次独立于 version：查单等普通更新
     推进 version 不误伤执行权。调用方须在 immediate() 事务内
-    调用。"""
+    调用。远端重提保护兜底（M-07-R1-R1-R1-R1）：from_status 为
+    UNKNOWN 且尝试带 resubmit_guard 时一律拒绝领取——保护未凭
+    证明解除前，任何路径都不得把被超时回收的尝试再次转入
+    SUBMITTING 发起 mapi。"""
+    if from_status == "UNKNOWN":
+        guard_row = conn.execute(
+            "SELECT resubmit_guard FROM payment_attempts WHERE id=?",
+            (attempt_id,),
+        ).fetchone()
+        if guard_row is not None and int(guard_row["resubmit_guard"] or 0):
+            return None
     ts = utc_iso(now)
     if expected_version is None:
         cur = conn.execute(
@@ -529,6 +549,69 @@ def _submit_execution_fence(
         and row["attempt_status"] == "SUBMITTING"
         and int(row["submit_generation"]) == generation
     )
+
+
+def release_resubmit_guard(
+    conn: sqlite3.Connection,
+    attempt_id: str,
+    *,
+    operator_id: str,
+    executor_termination_evidence_ref: str | None,
+    now: datetime,
+) -> dict:
+    """解除远端重提保护（M-07-R1-R1-R1-R1，方案 A）：被超时回收
+    的尝试（resubmit_guard=1）恢复同号重提资格的唯一入口。与
+    M-04 重新批准的终止证明硬门同源：必须同时具备旧执行者已
+    终止或已可靠隔离的证明引用（如受控人工终止执行进程的处置
+    记录）——查单 not_found 只证明网关此刻没有该订单，证明不了
+    已过栅栏的旧执行者不会迟到发起。无证明、尝试不存在或尝试
+    未带保护时一律拒绝；解除时证明引用/解除人/解除时刻落尝试
+    行并写审计事件，事后可查。解除后重提仍走原有执行代次全链
+    保护，旧执行者的迟到回写继续被代次条件拦截。"""
+    if not (
+        executor_termination_evidence_ref
+        and executor_termination_evidence_ref.strip()
+    ):
+        raise ValueError(
+            "解除远端重提保护必须具备旧执行者已终止或已可靠隔离"
+            "的证明引用（executor_termination_evidence_ref）；仅有"
+            "查单未创建不足以解除，尝试继续只许查单"
+        )
+    ts = utc_iso(now)
+    with immediate(conn):
+        attempt = get_attempt(conn, attempt_id)
+        if attempt is None:
+            raise ValueError("支付尝试不存在")
+        if not int(attempt["resubmit_guard"] or 0):
+            raise ValueError("该尝试未带远端重提保护，无需解除")
+        cur = conn.execute(
+            "UPDATE payment_attempts SET resubmit_guard=0, "
+            "resubmit_guard_evidence_ref=?, "
+            "resubmit_guard_released_by=?, "
+            "resubmit_guard_released_at=?, updated_at=?, "
+            "version=version+1 WHERE id=? AND resubmit_guard=1",
+            (
+                executor_termination_evidence_ref,
+                operator_id,
+                ts,
+                ts,
+                attempt_id,
+            ),
+        )
+        if cur.rowcount != 1:
+            raise ValueError("远端重提保护状态已变，解除未生效")
+        _audit(
+            conn, "PAYMENT_RESUBMIT_GUARD_RELEASED", attempt["order_no"],
+            {
+                "attempt_id": attempt_id,
+                "operator_id": operator_id,
+                "executor_termination_evidence_ref": (
+                    executor_termination_evidence_ref
+                ),
+            },
+            now,
+        )
+    return get_attempt(conn, attempt_id)  # type: ignore[return-value]
 
 
 def get_attempt(conn: sqlite3.Connection, attempt_id: str) -> dict | None:
@@ -641,6 +724,10 @@ def submit_attempt(
       （not_found）→同号重提；网关已有未付订单→不重提（重提幂等
       性未实证，单纯未付不是重提授权），保持 UNKNOWN 待对账；
       查单不可用→保持 UNKNOWN。
+    - 远端重提保护（M-07-R1-R1-R1-R1，方案 A）：被超时回收过的
+      尝试带 resubmit_guard——即使查单 not_found 也只许查单，
+      不许同号重提；须凭旧执行者终止/隔离证明经
+      release_resubmit_guard 解除保护后，才恢复上述重提路径。
     - 发起远端请求前尝试已持久化为 UNKNOWN（下单意图落账，M-08）。
     - 网关明确拒绝 → FAILED；成功但应答不完整 → UNKNOWN；传输
       异常/应答缺 code → UNKNOWN。下单结果写入带状态条件，迟到
@@ -658,11 +745,14 @@ def submit_attempt(
         )
         if not stale:
             return attempt  # 已有执行者持有下单权并在下单途中
-        # 执行者已终止的遗留（M-07-R1-R1）：原子收敛回 UNKNOWN，
-        # 以 UNKNOWN 路径继续（先对账再决定是否重提）。
+        # 执行者已终止的遗留（M-07-R1-R1）：原子收敛回 UNKNOWN 并
+        # 置远端重提保护（M-07-R1-R1-R1-R1）——不推定旧执行者已
+        # 终止，其可能已过栅栏未发请求；以 UNKNOWN 路径继续时只
+        # 许查单，凭终止/隔离证明解除保护后才许重提。
         with immediate(conn):
             cur = conn.execute(
                 "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
+                "resubmit_guard=1, "
                 "updated_at=?, version=version+1 WHERE id=? AND "
                 "attempt_status='SUBMITTING' AND version=?",
                 (utc_iso(now), attempt_id, int(attempt["version"])),
@@ -715,6 +805,18 @@ def submit_attempt(
                 )
             return get_attempt(conn, attempt_id)  # type: ignore[return-value]
         if probe.not_found:
+            if int(attempt.get("resubmit_guard") or 0):
+                # 远端重提保护（M-07-R1-R1-R1-R1，方案 A）：该尝试
+                # 曾被超时回收，旧执行者可能已过栅栏、尚未真正发
+                # 出请求——查单未创建证明不了它不会迟到发起。
+                # 只许查单：保持 UNKNOWN，绝不领取执行权、绝不
+                # 发起 mapi；凭旧执行者终止/隔离证明经
+                # release_resubmit_guard 解除后才可同号重提。
+                with immediate(conn):
+                    _audit(conn, "PAYMENT_RESUBMIT_GUARDED",
+                           attempt["order_no"],
+                           {"attempt_id": attempt_id}, now)
+                return attempt
             # 可信未创建证明：领取重提执行权（转 SUBMITTING 在途态，
             # 状态＋代次条件并递增执行代次；他人已领取则返回现状）。
             with immediate(conn):

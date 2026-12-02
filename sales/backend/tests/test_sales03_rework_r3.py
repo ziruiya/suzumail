@@ -257,11 +257,21 @@ def test_m07r2_stale_submitting_recovers(conn):
             "UPDATE payment_attempts SET attempt_status='SUBMITTING', "
             "updated_at=? WHERE id=?",
             ((NOW - timedelta(minutes=30)).isoformat(), a1["id"]))
-    # 对账恢复路径：遗留收敛回 UNKNOWN
+    # 对账恢复路径：遗留收敛回 UNKNOWN 并带远端重提保护
     assert payments.recover_stale_submitting(conn, NOW) == 1
     assert payments.get_attempt(conn, a1["id"])["attempt_status"] == (
         "UNKNOWN")
-    # 恢复后可继续原单支付（同 out_trade_no 重提成功）
+    # 方案 A（M-07-R1-R1-R1-R1，R6 起）：带保护的尝试无证明不得
+    # 直接重提——保持 UNKNOWN、无 mapi；凭旧执行者终止证明解除
+    # 保护后才恢复原单支付。
+    blocked = payments.submit_attempt(conn, client(fake), a1["id"], NOW)
+    assert blocked["attempt_status"] == "UNKNOWN"
+    assert fake.mapi_calls == []
+    payments.release_resubmit_guard(
+        conn, a1["id"], operator_id="operator:ops",
+        executor_termination_evidence_ref="ops-kill-record-worker-A",
+        now=NOW)
+    # 解除后可继续原单支付（同 out_trade_no 重提成功）
     done = payments.submit_attempt(conn, client(fake), a1["id"], NOW)
     assert done["attempt_status"] == "SUBMITTED"
     assert done["out_trade_no"] == a1["out_trade_no"]

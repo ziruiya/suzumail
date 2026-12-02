@@ -161,6 +161,12 @@ def test_m07r3_claim_generation_and_fence(conn):
             ((NOW - timedelta(minutes=30)).isoformat(), a1["id"]))
     assert payments.recover_stale_submitting(conn, NOW) == 1
     assert not payments._submit_execution_fence(conn, a1["id"], gen_a)
+    # 方案 A（R6 起）：回收带远端重提保护，B 重新领取前须凭旧
+    # 执行者终止证明解除——解除后代次口径不变。
+    payments.release_resubmit_guard(
+        conn, a1["id"], operator_id="operator:ops",
+        executor_termination_evidence_ref="ops-kill-record-worker-A",
+        now=NOW)
     # B 重新领取：代次推进，A 的代次永久失效
     with db_mod.immediate(conn):
         gen_b = payments._claim_submit_execution(
@@ -225,6 +231,14 @@ def _late_response_scenario(tmp_path, mode: str) -> dict:
                     "UPDATE payment_attempts SET updated_at=? WHERE id=?",
                     ((NOW - timedelta(minutes=30)).isoformat(), attempt_id))
             assert payments.recover_stale_submitting(conn_b, NOW) == 1
+            # 方案 A（R6 起）：回收带远端重提保护，B 凭旧执行者
+            # 终止证明解除后才许同号重提；A 的迟到响应仍不得
+            # 覆盖 B 的状态（代次保护不回归）。
+            payments.release_resubmit_guard(
+                conn_b, attempt_id, operator_id="operator:ops",
+                executor_termination_evidence_ref=(
+                    "ops-kill-record-worker-A"),
+                now=NOW)
             fake_b = FakeGateway()
             done_b = payments.submit_attempt(
                 conn_b, client(fake_b), attempt_id, NOW)
