@@ -458,9 +458,14 @@ def test_m02r5_executing_blocks_second_executor(stack):
         account = conn.execute(
             "SELECT id FROM mail_accounts WHERE normalized_address='ume'"
         ).fetchone()
+        executor = conn.execute(
+            "SELECT password_reset_executor FROM mail_accounts "
+            "WHERE normalized_address='ume'"
+        ).fetchone()["password_reset_executor"]
         assert access_mod.release_password_reset_lock(
             conn, account["id"], actor="ops-admin",
             evidence="A aborted before remote call, verified by log",
+            expected_executor=executor,
             now=_now(),
         )
         result = sf.confirm_password_reset(
@@ -507,9 +512,14 @@ def test_m02r5_unknown_state_persists_until_manual_release(stack):
         account = conn.execute(
             "SELECT id FROM mail_accounts WHERE normalized_address='ume'"
         ).fetchone()
+        executor = conn.execute(
+            "SELECT password_reset_executor FROM mail_accounts "
+            "WHERE normalized_address='ume'"
+        ).fetchone()["password_reset_executor"]
         assert access_mod.release_password_reset_lock(
             conn, account["id"], actor="ops-admin",
             evidence="remote state verified manually via admin API",
+            expected_executor=executor,
             now=_now(),
         )
         audit = conn.execute(
@@ -517,5 +527,136 @@ def test_m02r5_unknown_state_persists_until_manual_release(stack):
             "event_type='PASSWORD_RESET_LOCK_RELEASED'"
         ).fetchone()
         assert audit["n"] == 1
+    finally:
+        conn.close()
+
+
+# ------------------------------------------------------- R6 关闭断言
+
+
+def test_m02r6_release_evidence_and_executor_gates(stack):
+    order = _purchase(stack, name="ume")
+    _pay_and_provision(stack, order["order_no"])
+    client = stack["client"]
+    client.post("/api/v1/sales/password-resets", json={"address": "ume@nopei.com"})
+    token_a = _outbox_token(stack, "PASSWORD_RESET")
+    conn = _conn(stack)
+    try:
+        row_a = access_mod.find_token(
+            conn, token_a, access_mod.PURPOSE_PASSWORD_RESET
+        )
+        assert access_mod.claim_for_execution(
+            conn, row_a["id"], _now(), advance_generation=True
+        )
+        account = conn.execute(
+            "SELECT * FROM mail_accounts WHERE normalized_address='ume'"
+        ).fetchone()
+        # 空白操作者 / 空白证明：拒绝且保护保持
+        for actor, evidence in (("", "proof"), ("  ", "proof"),
+                                ("ops", ""), ("ops", "   ")):
+            assert not access_mod.release_password_reset_lock(
+                conn, account["id"], actor=actor, evidence=evidence,
+                expected_executor=row_a["id"], now=_now(),
+            )
+        # 预期执行者不一致：拒绝且保护保持
+        assert not access_mod.release_password_reset_lock(
+            conn, account["id"], actor="ops", evidence="proof",
+            expected_executor="some-other-token", now=_now(),
+        )
+        state = conn.execute(
+            "SELECT password_reset_state FROM mail_accounts WHERE id=?",
+            (account["id"],),
+        ).fetchone()["password_reset_state"]
+        assert state == "EXECUTING"
+        released = conn.execute(
+            "SELECT COUNT(*) AS n FROM audit_events WHERE "
+            "event_type='PASSWORD_RESET_LOCK_RELEASED'"
+        ).fetchone()["n"]
+        assert released == 0
+    finally:
+        conn.close()
+
+
+def test_m02r6_window_token_invalidated_atomically_with_unlock(stack):
+    order = _purchase(stack, name="ume")
+    _pay_and_provision(stack, order["order_no"])
+    client = stack["client"]
+    client.post("/api/v1/sales/password-resets", json={"address": "ume@nopei.com"})
+    token_a = _outbox_token(stack, "PASSWORD_RESET")
+    conn = _conn(stack)
+    issued = {}
+
+    def changer_issuing_window_token(pid, phc):
+        # A 的远端改密执行期间，B 取得新签发令牌（携带当时当前代次）
+        other = _conn(stack)
+        try:
+            issued["token"] = _issue_reset_token_direct(stack, other)
+        finally:
+            other.close()
+
+    try:
+        result = sf.confirm_password_reset(
+            conn, token_a, "brand-new-pass-11", "brand-new-pass-11",
+            changer_issuing_window_token, _now(),
+        )
+        assert result["address"] == "ume@nopei.com"
+        # A 已解除保护（IDLE），但执行期间签发的 B 令牌已同步失效
+        calls = []
+        with pytest.raises(sf.StorefrontError):
+            sf.confirm_password_reset(
+                conn, issued["token"], "another-pass-123",
+                "another-pass-123",
+                lambda pid, phc: calls.append(pid), _now(),
+            )
+        assert calls == []
+    finally:
+        conn.close()
+
+
+def test_m02r6_late_finalize_does_not_touch_new_executor(stack):
+    order = _purchase(stack, name="ume")
+    _pay_and_provision(stack, order["order_no"])
+    client = stack["client"]
+    client.post("/api/v1/sales/password-resets", json={"address": "ume@nopei.com"})
+    token_a = _outbox_token(stack, "PASSWORD_RESET")
+    conn = _conn(stack)
+    try:
+        row_a = access_mod.find_token(
+            conn, token_a, access_mod.PURPOSE_PASSWORD_RESET
+        )
+        account = conn.execute(
+            "SELECT * FROM mail_accounts WHERE normalized_address='ume'"
+        ).fetchone()
+        assert access_mod.claim_for_execution(
+            conn, row_a["id"], _now(), advance_generation=True
+        )
+        # 人工解除 A 的锁，B 领取成为新执行者
+        assert access_mod.release_password_reset_lock(
+            conn, account["id"], actor="ops", evidence="A wedged, killed",
+            expected_executor=row_a["id"], now=_now(),
+        )
+        token_b = _issue_reset_token_direct(stack, conn)
+        row_b = access_mod.find_token(
+            conn, token_b, access_mod.PURPOSE_PASSWORD_RESET
+        )
+        assert access_mod.claim_for_execution(
+            conn, row_b["id"], _now(), advance_generation=True
+        )
+        gen_before = conn.execute(
+            "SELECT credential_generation FROM mail_accounts WHERE id=?",
+            (account["id"],),
+        ).fetchone()["credential_generation"]
+        # A 的迟到收敛：不得修改 B 的状态与代次
+        assert not access_mod.finalize_password_reset_success(
+            conn, account["id"], row_a["id"], _now()
+        )
+        after = conn.execute(
+            "SELECT credential_generation, password_reset_state, "
+            "password_reset_executor FROM mail_accounts WHERE id=?",
+            (account["id"],),
+        ).fetchone()
+        assert after["credential_generation"] == gen_before
+        assert after["password_reset_state"] == "EXECUTING"
+        assert after["password_reset_executor"] == row_b["id"]
     finally:
         conn.close()

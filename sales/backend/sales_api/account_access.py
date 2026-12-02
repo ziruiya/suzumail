@@ -373,16 +373,18 @@ def claim_for_execution(
     return True
 
 
-def complete_password_reset_execution(
+def finalize_password_reset_success(
     conn: sqlite3.Connection, account_id: str, executor_token_id: str,
     now: datetime,
 ) -> bool:
-    """远端改密确认成功后按执行身份收敛（M-02-R1-R1-R1）：仅当账户
-    仍处于 EXECUTING 且执行者正是本令牌时才解除保护回 IDLE。"""
+    """改密成功收敛（M-02-R1-R1-R1-R1）：执行身份核验、最终凭据
+    代次递增、解除保护、成功审计合并为同一事务——不存在「已解除
+    保护但执行期间令牌尚未失效」的窗口。执行身份不匹配（迟到的旧
+    执行者）不做任何修改并返回 False。"""
     with immediate(conn):
         row = conn.execute(
-            "SELECT password_reset_state, password_reset_executor "
-            "FROM mail_accounts WHERE id=?",
+            "SELECT password_reset_state, password_reset_executor, "
+            "normalized_address FROM mail_accounts WHERE id=?",
             (account_id,),
         ).fetchone()
         if (
@@ -392,23 +394,40 @@ def complete_password_reset_execution(
         ):
             return False
         conn.execute(
-            "UPDATE mail_accounts SET password_reset_state='IDLE', "
+            "UPDATE mail_accounts SET credential_generation="
+            "credential_generation+1, password_reset_state='IDLE', "
             "password_reset_executor=NULL, updated_at=? WHERE id=?",
             (utc_iso(now), account_id),
+        )
+        conn.execute(
+            "INSERT INTO audit_events (id, actor, event_type, "
+            "subject_ref, detail_json, created_at) VALUES (?, "
+            "'storefront', 'PASSWORD_RESET_COMPLETED', ?, ?, ?)",
+            (
+                uuid.uuid4().hex,
+                account_id,
+                json.dumps({"address": row["normalized_address"]}),
+                utc_iso(now),
+            ),
         )
     return True
 
 
-def mark_password_reset_unknown(
-    conn: sqlite3.Connection, account_id: str, executor_token_id: str,
+def finalize_password_reset_unknown(
+    conn: sqlite3.Connection,
+    account_id: str,
+    executor_token_id: str,
     now: datetime,
+    *,
+    error_name: str,
 ) -> bool:
-    """远端结果未知：转入 UNKNOWN 并保持保护（M-02-R1-R1-R1）——不
-    自动开放重试，仅受控人工核实可解除。"""
+    """改密结果未知收敛（M-02-R1-R1-R1-R1）：执行身份核验、转
+    UNKNOWN、凭据代次递增、未知审计合并为同一事务。执行身份不
+    匹配时不做任何修改并返回 False。"""
     with immediate(conn):
         row = conn.execute(
-            "SELECT password_reset_state, password_reset_executor "
-            "FROM mail_accounts WHERE id=?",
+            "SELECT password_reset_state, password_reset_executor, "
+            "normalized_address FROM mail_accounts WHERE id=?",
             (account_id,),
         ).fetchone()
         if (
@@ -418,9 +437,26 @@ def mark_password_reset_unknown(
         ):
             return False
         conn.execute(
-            "UPDATE mail_accounts SET password_reset_state='UNKNOWN', "
+            "UPDATE mail_accounts SET credential_generation="
+            "credential_generation+1, password_reset_state='UNKNOWN', "
             "updated_at=? WHERE id=?",
             (utc_iso(now), account_id),
+        )
+        conn.execute(
+            "INSERT INTO audit_events (id, actor, event_type, "
+            "subject_ref, detail_json, created_at) VALUES (?, "
+            "'storefront', 'PASSWORD_RESET_EXECUTION_UNKNOWN', ?, ?, ?)",
+            (
+                uuid.uuid4().hex,
+                account_id,
+                json.dumps(
+                    {
+                        "address": row["normalized_address"],
+                        "error": error_name,
+                    }
+                ),
+                utc_iso(now),
+            ),
         )
     return True
 
@@ -431,11 +467,21 @@ def release_password_reset_lock(
     *,
     actor: str,
     evidence: str,
+    expected_executor: str,
     now: datetime,
 ) -> bool:
-    """受控人工解除（M-02-R1-R1-R1）：仅 EXECUTING/UNKNOWN 可解除，
-    须记录操作者与核实证据（证明旧执行者不会再发起改密）到审计；
-    无自动超时解除路径。"""
+    """受控人工解除（M-02-R1-R1-R1／R1-R1-R1-R1 硬门）：操作者与
+    终止/隔离证明必须非空非纯空白；解除须核对预期执行者与账户
+    当前执行者一致（旧核实记录不得解除后来产生的执行锁）；仅
+    EXECUTING/UNKNOWN 可解除。任一校验失败不改变状态、不写解除
+    记录。成功解除写审计 PASSWORD_RESET_LOCK_RELEASED（含操作者
+    与证据原文）。无自动超时解除路径。"""
+    if not actor or not actor.strip():
+        return False
+    if not evidence or not evidence.strip():
+        return False
+    if not expected_executor:
+        return False
     with immediate(conn):
         row = conn.execute(
             "SELECT password_reset_state, password_reset_executor "
@@ -443,6 +489,8 @@ def release_password_reset_lock(
             (account_id,),
         ).fetchone()
         if row is None or row["password_reset_state"] == "IDLE":
+            return False
+        if row["password_reset_executor"] != expected_executor:
             return False
         conn.execute(
             "UPDATE mail_accounts SET password_reset_state='IDLE', "
@@ -469,18 +517,6 @@ def release_password_reset_lock(
         )
     return True
 
-
-def bump_credential_generation(
-    conn: sqlite3.Connection, account_id: str, now: datetime
-) -> None:
-    """改密成功后递增凭据代次：此前签发的全部访问令牌随之失效
-    （M-02-R1 的等效凭据失效机制，与 ownership_epoch 分工）。"""
-    with immediate(conn):
-        conn.execute(
-            "UPDATE mail_accounts SET credential_generation="
-            "credential_generation+1, updated_at=? WHERE id=?",
-            (utc_iso(now), account_id),
-        )
 
 
 def account_for_address(
