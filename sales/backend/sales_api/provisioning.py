@@ -176,10 +176,20 @@ def enqueue_provisioning(
         job_id = str(row["job_id"])
         if created:
             _audit(conn, "system", "PROVISIONING_ENQUEUED", order_no, {}, now)
-    if created:
-        orders_mod.set_fulfillment(
-            conn, order_no, "PROVISIONING", now, order_status="PROVISIONING"
-        )
+            # 入队与订单 PROVISIONING 同事务提交（M-03-R1），且只许从
+            # 未开始/已在开户中推进——迟到的重复入队不得把已完成订单
+            # 降级回 PROVISIONING。
+            current = orders_mod.get_order(conn, order_no)
+            if (
+                current is not None
+                and current["fulfillment_status"] in ("NOT_STARTED", "PROVISIONING")
+                and current["order_status"]
+                not in ("COMPLETED", "CANCELLED", "REFUNDED")
+            ):
+                orders_mod.set_fulfillment(
+                    conn, order_no, "PROVISIONING", now,
+                    order_status="PROVISIONING",
+                )
     return job_id
 
 
@@ -319,8 +329,13 @@ def _transition(
     error_code: str | None = None,
     next_retry_at: datetime | None = None,
 ) -> None:
-    """条件状态迁移：只有当前执行权持有者能迁移，写不进抛 _LostExecution。"""
+    """条件状态迁移：只有当前执行权持有者能迁移，写不进抛 _LostExecution。
+
+    迁移前先过 _guard（含租约未过期检查，M-01-R1）：租约已过期的旧
+    执行者连终态也写不了，防止其用过期执行权覆盖新状态。
+    """
     with immediate(conn):
+        _guard(conn, job["job_id"], worker_id, epoch, now)
         cur = conn.execute(
             "UPDATE provisioning_jobs SET job_status=?, last_error_code=?, "
             "last_error_at=?, next_retry_at=?, lease_owner=NULL, "
@@ -339,6 +354,31 @@ def _transition(
         )
         if cur.rowcount != 1:
             raise _LostExecution()
+
+
+def _terminal(
+    conn: sqlite3.Connection,
+    job: dict,
+    worker_id: str,
+    epoch: int,
+    now: datetime,
+    job_status: str,
+    code: str,
+    fulfillment_status: str,
+) -> str:
+    """异常终态原子提交（M-03-R1）：任务终态＋订单履约状态＋告警审计
+    在同一个写事务内提交，进程在中间退出不会留下「任务已终态、订单
+    仍 PROVISIONING」的分叉状态。任一步失败整体回滚（任务保持
+    RUNNING，租约到期后可被重新领取收敛）。"""
+    with immediate(conn):
+        _transition(conn, job, worker_id, epoch, job_status, now, error_code=code)
+        orders_mod.set_fulfillment(conn, job["order_id"], fulfillment_status, now)
+        _audit(
+            conn, "system", "PROVISIONING_ALERT", job["order_id"],
+            {"job_id": job["job_id"], "error_code": code, "outcome": job_status},
+            now,
+        )
+    return job_status
 
 
 def _fail_or_retry(
@@ -360,15 +400,9 @@ def _fail_or_retry(
             error_code=error_code, next_retry_at=now + timedelta(seconds=delay),
         )
         return status
-    _transition(conn, job, worker_id, epoch, "FAILED", now, error_code=error_code)
-    orders_mod.set_fulfillment(conn, job["order_id"], "PROVISION_FAILED", now)
-    with immediate(conn):
-        _audit(
-            conn, "system", "PROVISIONING_ALERT", job["order_id"],
-            {"job_id": job["job_id"], "error_code": error_code, "outcome": "FAILED"},
-            now,
-        )
-    return "FAILED"
+    return _terminal(
+        conn, job, worker_id, epoch, now, "FAILED", error_code, "PROVISION_FAILED"
+    )
 
 
 def _manual_review(
@@ -379,15 +413,9 @@ def _manual_review(
     now: datetime,
     code: str,
 ) -> str:
-    _transition(conn, job, worker_id, epoch, "MANUAL_REVIEW", now, error_code=code)
-    orders_mod.set_fulfillment(conn, job["order_id"], "MANUAL_REVIEW", now)
-    with immediate(conn):
-        _audit(
-            conn, "system", "PROVISIONING_ALERT", job["order_id"],
-            {"job_id": job["job_id"], "error_code": code, "outcome": "MANUAL_REVIEW"},
-            now,
-        )
-    return "MANUAL_REVIEW"
+    return _terminal(
+        conn, job, worker_id, epoch, now, "MANUAL_REVIEW", code, "MANUAL_REVIEW"
+    )
 
 
 def _failed(
@@ -398,15 +426,9 @@ def _failed(
     now: datetime,
     code: str,
 ) -> str:
-    _transition(conn, job, worker_id, epoch, "FAILED", now, error_code=code)
-    orders_mod.set_fulfillment(conn, job["order_id"], "PROVISION_FAILED", now)
-    with immediate(conn):
-        _audit(
-            conn, "system", "PROVISIONING_ALERT", job["order_id"],
-            {"job_id": job["job_id"], "error_code": code, "outcome": "FAILED"},
-            now,
-        )
-    return "FAILED"
+    return _terminal(
+        conn, job, worker_id, epoch, now, "FAILED", code, "PROVISION_FAILED"
+    )
 
 
 # ---- 归属链核对（M-02） ----
@@ -552,20 +574,28 @@ def _step_create(
     worker_id: str,
     epoch: int,
     now: datetime,
+    tick,
 ) -> str:
-    """建户并导入预置哈希；建成（或被拒后查实已建）立即以执行权条件落主体 id。"""
+    """建户并导入预置哈希；建成（或被拒后查实已建）立即以执行权条件落主体 id。
+
+    凭据取用（STORED→CONSUMED 状态变更）在执行权栅栏事务内完成
+    （M-01-R1）：租约已过期的旧执行者连凭据都取不到。远端创建前以
+    当前时刻续租，创建后以当前时刻再过栅栏才落主体 id。
+    """
     preset = credentials.get_preset(conn, order["order_no"])
     if preset is None or preset["state"] == "DESTROYED" or preset["phc_hash"] is None:
         # 迟到付款时预置已销毁：不恢复旧哈希，转人工走重新设密（M-05）
         raise _ManualReview("CREDENTIAL_PRESET_UNAVAILABLE")
     if preset.get("expires_at") and parse_iso(preset["expires_at"]) <= now:
         raise _ManualReview("CREDENTIAL_PRESET_EXPIRED")
-    phc = credentials.take_preset_for_import(conn, order["order_no"], now)
-    if phc is None:
-        phc = credentials.peek_preset_hash(conn, order["order_no"])
+    with immediate(conn):
+        _guard(conn, job["job_id"], worker_id, epoch, tick())
+        phc = credentials.take_preset_for_import(conn, order["order_no"], tick())
+        if phc is None:
+            phc = credentials.peek_preset_hash(conn, order["order_no"])
     if phc is None:
         raise _ManualReview("CREDENTIAL_PRESET_UNAVAILABLE")
-    _renew_lease(conn, job["job_id"], worker_id, epoch, now)
+    _renew_lease(conn, job["job_id"], worker_id, epoch, tick())
     domain_id = client.domain_id_for(domain)
     try:
         principal_id = client.create_account(
@@ -582,11 +612,11 @@ def _step_create(
             raise _Failed("CREATE_REJECTED")
         principal_id = adopted
     with immediate(conn):
-        _guard(conn, job["job_id"], worker_id, epoch, now)
+        _guard(conn, job["job_id"], worker_id, epoch, tick())
         cur = conn.execute(
             "UPDATE provisioning_jobs SET stalwart_principal_id=?, updated_at=? "
             "WHERE job_id=? AND lease_owner=? AND execution_epoch=?",
-            (principal_id, utc_iso(now), job["job_id"], worker_id, epoch),
+            (principal_id, utc_iso(tick()), job["job_id"], worker_id, epoch),
         )
         if cur.rowcount != 1:
             raise _LostExecution()
@@ -603,15 +633,20 @@ def _step_quota_and_verify(
     epoch: int,
     now: datetime,
     principal_id: str,
+    tick,
 ) -> dict:
-    """先完整核验主体身份（M-06），通过后才核对/修正配额并读回确认。"""
+    """先完整核验主体身份（M-06），通过后才核对/修正配额并读回确认。
+
+    配额远端写之前以当前时刻续租（M-01-R1），不许用任务启动时的旧
+    时间证明租约仍有效。
+    """
     account = client.get_account(principal_id)
     if account is None:
         raise StalwartUnavailable("建户后读回不到主体")
     _verify_principal_identity(client, account, order, domain, principal_id)
     quota = client.disk_quota_of(account)
     if quota != int(order["quota_bytes"]):
-        _renew_lease(conn, job["job_id"], worker_id, epoch, now)
+        _renew_lease(conn, job["job_id"], worker_id, epoch, tick())
         client.set_disk_quota(principal_id, int(order["quota_bytes"]))
         account = client.get_account(principal_id)
         if account is None:
@@ -639,6 +674,30 @@ def _ensure_preset_destroyed(
     raise _ManualReview("CREDENTIAL_DESTROY_FAILED")
 
 
+_SNAPSHOT_FIELDS = (
+    "customer_id",
+    "normalized_address",
+    "quota_bytes",
+    "duration_months",
+    "capacity_reservation_id",
+    "recovery_identity_id",
+    "plan_code",
+    "plan_version",
+)
+
+
+def _assert_snapshot_current(snapshot: dict, fresh: dict | None) -> None:
+    """关键快照一致性（M-02-R1）：远端操作所依据的订单关键字段若与
+    当前订单不一致，说明执行期间订单已被调整——不许按旧快照提交
+    权益，转人工核实。付款状态/订单类型由 _check_bindings 以当前
+    订单复核并给专属错误码，不在此重复判定。"""
+    if fresh is None:
+        raise _ManualReview("ORDER_MISSING")
+    for field in _SNAPSHOT_FIELDS:
+        if snapshot.get(field) != fresh.get(field):
+            raise _ManualReview("ORDER_SNAPSHOT_DIVERGED")
+
+
 def _step_record(
     conn: sqlite3.Connection,
     job: dict,
@@ -651,16 +710,22 @@ def _step_record(
 ) -> str:
     """权益落账＋订单完成＋任务成功：同一事务原子提交（M-03）。
 
-    事务内顺序：执行权栅栏 → 归属链复核（M-02）→ 账户/订阅/账本/
-    交接/锁/通知落账 → 凭据销毁确认（M-05）→ 订单 COMPLETED →
-    任务 SUCCEEDED 条件更新 → 最终步骤记录。任一步失败整体回滚。
-    重复执行凭 order 既有行与 entitlement 唯一键幂等收敛。
+    事务内顺序：执行权栅栏 → **重新读取当前订单**并做关键快照一致
+    性检查（M-02-R1：远端开户期间订单被调整为不可交付时，绝不按旧
+    PAID 快照提交权益）→ 以当前订单跑归属链复核（M-02）→ 账户/
+    订阅/账本/交接/锁/通知落账 → 凭据销毁确认（M-05）→ 订单
+    COMPLETED → 任务 SUCCEEDED 条件更新 → 最终步骤记录。任一步
+    失败整体回滚。重复执行凭 order 既有行与 entitlement 唯一键
+    幂等收敛。
     """
     order_no = order["order_no"]
-    starts = now
-    expires = _add_months(now, int(order["duration_months"]))
     with immediate(conn):
         _guard(conn, job["job_id"], worker_id, epoch, now)
+        fresh = orders_mod.get_order(conn, order_no)
+        _assert_snapshot_current(order, fresh)
+        order = fresh
+        starts = now
+        expires = _add_months(now, int(order["duration_months"]))
         pre = _check_bindings(conn, order, domain)
         existing = conn.execute(
             "SELECT * FROM mail_accounts WHERE order_id=?", (order_no,)
@@ -837,61 +902,76 @@ def run_job(
     worker_id: str,
     now: datetime,
     domain: str = DEFAULT_DOMAIN,
+    clock=None,
 ) -> str:
-    """执行一个开户任务。返回任务最终/本次状态（含 LOST_EXECUTION）。"""
-    epoch = _claim_job(conn, job_id, worker_id, now)
+    """执行一个开户任务。返回任务最终/本次状态（含 LOST_EXECUTION）。
+
+    时间口径（M-01-R1）：`now` 只是领取时刻；执行全程的栅栏/续租/
+    写入一律经 tick() 取当前时刻——生产接线传 clock=utc_now，测试
+    可注入可推进的时钟。绝不全链复用启动时间判断租约有效性：租约
+    在执行中真实过期时，本执行者必须停手（LOST_EXECUTION），任务
+    留待重新领取，不许续租复活。
+    """
+    tick = clock if clock is not None else (lambda: now)
+    epoch = _claim_job(conn, job_id, worker_id, tick())
     if epoch is None:
         current = get_job(conn, job_id)
         return current["job_status"] if current else "UNKNOWN"
     job = get_job(conn, job_id)
     order = orders_mod.get_order(conn, job["order_id"])
     if order is None:
-        return _failed(conn, job, worker_id, epoch, now, "ORDER_MISSING")
+        return _failed(conn, job, worker_id, epoch, tick(), "ORDER_MISSING")
     try:
-        if _converge_already_delivered(conn, job, order, worker_id, epoch, now):
+        if _converge_already_delivered(conn, job, order, worker_id, epoch, tick()):
             return "SUCCEEDED"
         _check_bindings(conn, order, domain)
-        _record_step(conn, job_id, worker_id, epoch, 1, STEP_PRECONDITIONS, "OK", {}, now)
+        _record_step(conn, job_id, worker_id, epoch, 1, STEP_PRECONDITIONS, "OK", {}, tick())
         adopted = _step_authoritative(conn, client, job, order, domain)
         _record_step(
             conn, job_id, worker_id, epoch, 2, STEP_AUTHORITATIVE, "OK",
-            {"adopted": adopted}, now,
+            {"adopted": adopted}, tick(),
         )
         if adopted is not None:
             principal_id = adopted
             if job.get("stalwart_principal_id") != principal_id:
                 with immediate(conn):
-                    _guard(conn, job_id, worker_id, epoch, now)
+                    _guard(conn, job_id, worker_id, epoch, tick())
                     conn.execute(
                         "UPDATE provisioning_jobs SET stalwart_principal_id=? "
                         "WHERE job_id=? AND lease_owner=? AND execution_epoch=?",
                         (principal_id, job_id, worker_id, epoch),
                     )
         else:
+            # 首次远端创建前重读订单并复核交付资格（M-02-R1）
+            fresh = orders_mod.get_order(conn, job["order_id"])
+            _assert_snapshot_current(order, fresh)
+            _check_bindings(conn, fresh, domain)
             principal_id = _step_create(
-                conn, client, job, order, domain, worker_id, epoch, now
+                conn, client, job, fresh, domain, worker_id, epoch, tick(), tick
             )
+            order = fresh
         _record_step(
             conn, job_id, worker_id, epoch, 3, STEP_CREATE, "OK",
-            {"principal_id": principal_id}, now,
+            {"principal_id": principal_id}, tick(),
         )
         _step_quota_and_verify(
-            conn, client, job, order, domain, worker_id, epoch, now, principal_id
+            conn, client, job, order, domain, worker_id, epoch, tick(),
+            principal_id, tick,
         )
-        _record_step(conn, job_id, worker_id, epoch, 4, STEP_QUOTA, "OK", {}, now)
-        _record_step(conn, job_id, worker_id, epoch, 5, STEP_VERIFY, "OK", {}, now)
-        _renew_lease(conn, job_id, worker_id, epoch, now)
-        _step_record(conn, job, order, domain, worker_id, epoch, principal_id, now)
+        _record_step(conn, job_id, worker_id, epoch, 4, STEP_QUOTA, "OK", {}, tick())
+        _record_step(conn, job_id, worker_id, epoch, 5, STEP_VERIFY, "OK", {}, tick())
+        _renew_lease(conn, job_id, worker_id, epoch, tick())
+        _step_record(conn, job, order, domain, worker_id, epoch, principal_id, tick())
     except _LostExecution:
         return "LOST_EXECUTION"
     except _ManualReview as exc:
         try:
-            return _manual_review(conn, job, worker_id, epoch, now, exc.code)
+            return _manual_review(conn, job, worker_id, epoch, tick(), exc.code)
         except _LostExecution:
             return "LOST_EXECUTION"
     except _Failed as exc:
         try:
-            return _failed(conn, job, worker_id, epoch, now, exc.code)
+            return _failed(conn, job, worker_id, epoch, tick(), exc.code)
         except _LostExecution:
             return "LOST_EXECUTION"
     except StalwartUnavailable as exc:
@@ -899,25 +979,25 @@ def run_job(
         unknown = not (fresh and fresh.get("stalwart_principal_id"))
         try:
             return _fail_or_retry(
-                conn, job, worker_id, epoch, now,
+                conn, job, worker_id, epoch, tick(),
                 f"UNAVAILABLE:{type(exc).__name__}", unknown=unknown,
             )
         except _LostExecution:
             return "LOST_EXECUTION"
     except StalwartRejected:
         try:
-            return _failed(conn, job, worker_id, epoch, now, "STALWART_REJECTED")
+            return _failed(conn, job, worker_id, epoch, tick(), "STALWART_REJECTED")
         except _LostExecution:
             return "LOST_EXECUTION"
     except StalwartMethodError:
         try:
-            return _fail_or_retry(conn, job, worker_id, epoch, now, "STALWART_METHOD_ERROR")
+            return _fail_or_retry(conn, job, worker_id, epoch, tick(), "STALWART_METHOD_ERROR")
         except _LostExecution:
             return "LOST_EXECUTION"
     except Exception as exc:  # 单个毒任务不许拖垮队列：按可重试失败收敛
         try:
             return _fail_or_retry(
-                conn, job, worker_id, epoch, now,
+                conn, job, worker_id, epoch, tick(),
                 f"UNEXPECTED:{type(exc).__name__}",
             )
         except _LostExecution:
@@ -931,8 +1011,14 @@ def run_due_jobs(
     worker_id: str,
     now: datetime,
     domain: str = DEFAULT_DOMAIN,
+    clock=None,
 ) -> list[tuple[str, str]]:
-    """领取并执行全部到期任务，返回 [(job_id, 状态)]。"""
+    """领取并执行全部到期任务，返回 [(job_id, 状态)]。
+
+    逐个任务以 tick() 判断到期并领取（M-01-R1）：连续处理多个任务
+    时不共享过时的起始时间。
+    """
+    tick = clock if clock is not None else (lambda: now)
     rows = conn.execute(
         "SELECT job_id, job_status, next_retry_at, lease_expires_at "
         "FROM provisioning_jobs WHERE job_status IN "
@@ -940,15 +1026,19 @@ def run_due_jobs(
     ).fetchall()
     results: list[tuple[str, str]] = []
     for row in rows:
+        moment = tick()
         status = row["job_status"]
         if status in ("RETRY_WAIT", "UNKNOWN") and row["next_retry_at"]:
-            if parse_iso(row["next_retry_at"]) > now:
+            if parse_iso(row["next_retry_at"]) > moment:
                 continue
         if status == "RUNNING" and row["lease_expires_at"]:
-            if parse_iso(row["lease_expires_at"]) > now:
+            if parse_iso(row["lease_expires_at"]) > moment:
                 continue
         results.append(
-            (row["job_id"], run_job(conn, client, row["job_id"], worker_id, now, domain))
+            (
+                row["job_id"],
+                run_job(conn, client, row["job_id"], worker_id, moment, domain, clock=clock),
+            )
         )
     return results
 

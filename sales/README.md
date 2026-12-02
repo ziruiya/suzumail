@@ -294,3 +294,44 @@ subscriptions.anchor_jst）：
   tests/test_sales02_rework.py 31 项 M-01～M-08 定向反例）；
   handcalc 仍 20 例 0 不一致；活体证据因 provisioning 大改已重跑
   （见 research/sales-02-live-evidence-20261202.md 更新版）。
+
+## SALES-02 R2 复审与 R3 返工记录（GPT R2 REJECTED → 五项封顶残余）
+
+GPT R2 裁决 SALES02: REJECTED（全文存档 research/
+sales02-gpt-verdict-r2-20261202.txt，5,973 字）：M-04/M-06/M-08
+CLOSED，义务 1（STALWART_LIVE_SYNC）CLOSED、义务 3/4 维持
+CLOSED；剩余五项均为已实现机制的定点残余（NEW_MUSTFIX_COUNT: 0，
+FIX_SCOPE_FREEZE: APPROVED），R3 逐项关闭（迁移 0007）：
+
+- M-01-R1（P0）实时时钟：run_job/run_due_jobs 新增可注入 clock，
+  领取/栅栏/续租/写入/终态一律 tick() 取当前时刻（生产接线传
+  utc_now，入口 now 只作领取时刻）；_transition 补 _guard 租约
+  有效性检查；凭据取用（take/peek）纳入执行权栅栏事务。反例：
+  租约过期后同执行者续租/迁移均被拒；执行中时钟推进过租约 →
+  LOST_EXECUTION 停手（未建户、凭据未取用），新执行者接管完成；
+  run_due_jobs 逐任务以 tick() 判到期。
+- M-02-R1（P0）落账重读订单：_step_record 在事务内重新读取当前
+  订单，先做关键字段快照一致性检查（ORDER_SNAPSHOT_DIVERGED），
+  再以当前订单跑归属链；首次远端创建前同样重读＋复核。反例：
+  开户期间 payment_status 被改为 REFUNDED → 落账以 ORDER_NOT_PAID
+  转人工、零权益提交；quota_bytes 被改 → DIVERGED 转人工。
+- M-03-R1（P0）入队与终态原子化：enqueue 的订单 PROVISIONING
+  回填移入入队事务，且只许从 NOT_STARTED/PROVISIONING 推进（迟到
+  重复入队不降级已完成订单）；FAILED/MANUAL_REVIEW 终态＋订单
+  状态＋告警审计改走 _terminal 单事务。反例：两处原分界点注入
+  异常 → 整体回滚（无孤儿 job、终态不分叉）。
+- M-05-R1（P1）清扫原子化：expire_presets 改逐条写事务内重读
+  预置/订单/任务当前状态再决策＋销毁＋审计；迁移 0007 为历史行
+  补齐 expires_at＝created_at＋48h（代码层对 NULL 亦同口径兜底）。
+  语义分层已写明：48 小时＝新导入截止（过期 Saga 拒绝导入），
+  48h–7d 仅恢复材料保留，7 天硬顶以 created_at 起算不延长。
+- M-07-R1（P1）Outbox 崩溃恢复：迁移 0007 加 claimed_at/claim_id
+  领取归属；dispatch 开头回收超 10 分钟的 SENDING（令牌有效退回
+  PENDING、失效/不可核验 CANCELLED＋抹除）；一切结果回写以
+  claim_id 条件匹配，被取消的行旧调度器写不回、不复活、不重写
+  令牌原文；PENDING 的历史验证邮件（token_id 为 NULL）安全清理
+  （取消＋抹除，绝不寄出不可核验旧令牌）。
+- 返工后测试：pytest **155 passed**（141 全保留＋新增
+  tests/test_sales02_rework_r3.py 14 项 R1 残余定向反例）；
+  handcalc 仍 20 例 0 不一致；活体证据已随本候选复跑（见
+  research/sales-02-live-evidence-20261202.md R3 复跑段）。

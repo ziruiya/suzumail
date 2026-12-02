@@ -95,7 +95,7 @@ def _cancel_outbox_for_tokens(
         for row in rows:
             conn.execute(
                 "UPDATE notification_outbox SET status='CANCELLED', "
-                "payload_json=? WHERE id=?",
+                "payload_json=?, claimed_at=NULL, claim_id=NULL WHERE id=?",
                 (_scrub_payload(row["payload_json"]), row["id"]),
             )
 
@@ -207,27 +207,71 @@ def _token_still_valid(conn: sqlite3.Connection, token_id: str, now: datetime) -
     return parse_iso(row["expires_at"]) > now
 
 
-def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
-    """发送 PENDING 的 Outbox 邮件（M-07：原子领取＋秘密清理闭环）。
+CLAIM_STALE_SECONDS = 600  # SENDING 领取超过此时长视为崩溃遗留，可回收
 
-    每行先以条件更新原子领取（PENDING→SENDING，rowcount=1 才归本
-    调度器），并发调度不会重复发送同一行。带 token_id 的行发送前复核
-    令牌仍有效（未消费/未过期/未被取代），失效即取消＋抹除原文、不
-    发送。投递语义为至少一次：sender 抛错（含发送结果未知）回
-    PENDING 重试，attempts 达 5 转 FAILED；SENT/FAILED/CANCELLED
-    全部终止状态都抹除 payload 中的令牌原文。
+
+def _recover_stale_claims(conn: sqlite3.Connection, now: datetime) -> None:
+    """Outbox 崩溃恢复与历史行清理（M-07-R1），在每次调度开头执行。
+
+    - SENDING 超过领取期限（或旧库无 claimed_at 的 SENDING）：令牌
+      已失效/历史验证邮件无 token_id 不可核验 → CANCELLED＋抹除；
+      仍有效 → 退回 PENDING 等待重新领取（至少一次语义）。
+    - PENDING 的历史验证邮件（kind=RECOVERY_VERIFY 且 token_id 为
+      NULL，0006 之前的行）：无法核验令牌 → CANCELLED＋抹除，绝不
+      把不可核验的旧令牌寄出；用户可重新申请验证。
+    """
+    stale_before = utc_iso(now - timedelta(seconds=CLAIM_STALE_SECONDS))
+    with immediate(conn):
+        rows = conn.execute(
+            "SELECT * FROM notification_outbox WHERE "
+            "(status='SENDING' AND (claimed_at IS NULL OR claimed_at<=?)) "
+            "OR (status='PENDING' AND kind='RECOVERY_VERIFY' AND token_id IS NULL)",
+            (stale_before,),
+        ).fetchall()
+        for row in rows:
+            unverifiable = row["kind"] == "RECOVERY_VERIFY" and not row["token_id"]
+            invalid = row["token_id"] and not _token_still_valid(
+                conn, row["token_id"], now
+            )
+            if unverifiable or invalid:
+                conn.execute(
+                    "UPDATE notification_outbox SET status='CANCELLED', "
+                    "payload_json=?, claimed_at=NULL, claim_id=NULL WHERE id=?",
+                    (_scrub_payload(row["payload_json"]), row["id"]),
+                )
+            else:
+                conn.execute(
+                    "UPDATE notification_outbox SET status='PENDING', "
+                    "claimed_at=NULL, claim_id=NULL WHERE id=?",
+                    (row["id"],),
+                )
+
+
+def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
+    """发送 PENDING 的 Outbox 邮件（M-07/M-07-R1：领取所有权＋崩溃恢复）。
+
+    领取＝条件更新 PENDING→SENDING 并写入 (claimed_at, claim_id)；
+    一切结果回写都以 id＋status='SENDING'＋claim_id 匹配为条件——
+    领取后被取消/被回收的行，旧调度器的成功/失败回写一律落空
+    （rowcount=0 直接跳过），绝不把 CANCELLED 复活为 PENDING、绝不
+    把令牌原文重新写回库。调度开头先跑 _recover_stale_claims 回收
+    崩溃遗留的 SENDING。带 token_id 的行发送前以本次调度时刻复核
+    令牌仍有效，失效即（条件）取消＋抹除、不发送。投递语义为至少
+    一次：已发出的 SMTP 请求无法撤销，不声称绝对一次。
     返回本次成功发送数。
     """
+    _recover_stale_claims(conn, now)
     sent = 0
     rows = conn.execute(
         "SELECT id FROM notification_outbox WHERE status='PENDING' ORDER BY created_at"
     ).fetchall()
     for ref in rows:
+        claim_id = uuid.uuid4().hex
         with immediate(conn):
             cur = conn.execute(
-                "UPDATE notification_outbox SET status='SENDING' WHERE id=? "
-                "AND status='PENDING'",
-                (ref["id"],),
+                "UPDATE notification_outbox SET status='SENDING', claimed_at=?, "
+                "claim_id=? WHERE id=? AND status='PENDING'",
+                (utc_iso(now), claim_id, ref["id"]),
             )
             if cur.rowcount != 1:
                 continue  # 已被其他调度器领取
@@ -239,8 +283,9 @@ def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
             with immediate(conn):
                 conn.execute(
                     "UPDATE notification_outbox SET status='CANCELLED', "
-                    "payload_json=? WHERE id=?",
-                    (_scrub_payload(row["payload_json"]), row["id"]),
+                    "payload_json=?, claimed_at=NULL, claim_id=NULL WHERE id=? "
+                    "AND status='SENDING' AND claim_id=?",
+                    (_scrub_payload(row["payload_json"]), row["id"], claim_id),
                 )
             continue
         payload = json.loads(row["payload_json"])
@@ -250,9 +295,11 @@ def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
             attempts = int(row["attempts"]) + 1
             terminal = attempts >= 5
             with immediate(conn):
+                # 条件回写：领取归属已变（被取消/回收）则落空，不复活
                 conn.execute(
                     "UPDATE notification_outbox SET attempts=?, status=?, "
-                    "payload_json=? WHERE id=?",
+                    "payload_json=?, claimed_at=NULL, claim_id=NULL WHERE id=? "
+                    "AND status='SENDING' AND claim_id=?",
                     (
                         attempts,
                         "FAILED" if terminal else "PENDING",
@@ -260,14 +307,17 @@ def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
                         if terminal
                         else row["payload_json"],
                         row["id"],
+                        claim_id,
                     ),
                 )
             continue
         with immediate(conn):
-            conn.execute(
+            cur = conn.execute(
                 "UPDATE notification_outbox SET status='SENT', sent_at=?, "
-                "payload_json=? WHERE id=?",
-                (utc_iso(now), _scrub_payload(row["payload_json"]), row["id"]),
+                "payload_json=?, claimed_at=NULL, claim_id=NULL WHERE id=? "
+                "AND status='SENDING' AND claim_id=?",
+                (utc_iso(now), _scrub_payload(row["payload_json"]), row["id"], claim_id),
             )
-        sent += 1
+            if cur.rowcount == 1:
+                sent += 1
     return sent

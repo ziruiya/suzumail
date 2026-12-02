@@ -210,44 +210,66 @@ def destroy_preset_any(conn: sqlite3.Connection, order_id: str, now: datetime) -
 
 
 def expire_presets(conn: sqlite3.Connection, now: datetime) -> int:
-    """预置到期清扫（M-05）：按订单/任务状态决定销毁或受限保留。
+    """预置到期清扫（M-05/M-05-R1）：逐条原子决策＋销毁＋审计。
 
+    语义分层（必须区分）：
+    - expires_at（创建＋48 小时）是**新导入截止**：过期后 Saga 建户步
+      以 CREDENTIAL_PRESET_EXPIRED 拒绝导入，不再使用该材料开户；
+    - 48 小时至 7 天的保留仅是**恢复材料保留**：供运营核对与后续
+      重新设密（SALES-05）决策，不是可导入窗口；
+    - 7 天硬顶以 created_at 起算，无条件销毁，不因任务未终结延长。
+
+    决策规则（每条在自己的写事务内重读预置/订单/任务的当前状态后
+    判定，杜绝「清扫按旧状态销毁刚付款订单材料」的竞态）：
     - 未付款或订单已关闭：到期即销毁；
     - 已付款但开户任务已终结：销毁（成功路径本应已销毁，这里兜底）；
-    - 已付款且任务未终结：48 小时到期后受限保留至 7 天硬顶，硬顶到
-      期强制销毁并写告警审计（任务应已转人工核实，凭据不再保留）。
+    - 已付款且任务未终结：保留至 7 天硬顶，硬顶到期强制销毁＋告警
+      审计。expires_at 为 NULL 的历史行按 created_at＋48 小时视为
+      到期日（迁移 0007 已补齐，此为兜底口径）。
     返回本次销毁条数。
     """
     destroyed = 0
-    rows = conn.execute(
-        "SELECT * FROM credential_presets WHERE state IN ('STORED', 'CONSUMED') "
-        "AND expires_at IS NOT NULL AND expires_at<=?",
-        (utc_iso(now),),
+    candidates = conn.execute(
+        "SELECT order_id FROM credential_presets WHERE state IN ('STORED', 'CONSUMED')"
     ).fetchall()
-    for row in rows:
-        order = conn.execute(
-            "SELECT payment_status, order_status FROM orders WHERE order_no=?",
-            (row["order_id"],),
-        ).fetchone()
-        job = conn.execute(
-            "SELECT job_status FROM provisioning_jobs WHERE order_id=?",
-            (row["order_id"],),
-        ).fetchone()
-        age = (now - parse_iso(row["created_at"])).total_seconds()
-        paid = order is not None and order["payment_status"] == "PAID"
-        job_open = job is not None and job["job_status"] not in (
-            "SUCCEEDED",
-            "FAILED",
-            "MANUAL_REVIEW",
-        )
-        if paid and job_open and age < PRESET_HARD_CAP_SECONDS:
-            continue  # 恢复期受限保留，未到硬顶
-        event = "PRESET_EXPIRED_DESTROYED"
-        if paid and job_open:
-            event = "PRESET_HARD_CAP_DESTROYED"
-        if destroy_preset_any(conn, row["order_id"], now):
-            destroyed += 1
-            with immediate(conn):
+    for ref in candidates:
+        order_id = ref["order_id"]
+        with immediate(conn):
+            row = conn.execute(
+                "SELECT * FROM credential_presets WHERE order_id=?", (order_id,)
+            ).fetchone()
+            if row is None or row["state"] not in ("STORED", "CONSUMED"):
+                continue
+            expires_at = row["expires_at"]
+            if expires_at is None:
+                expires_at = utc_iso(
+                    parse_iso(row["created_at"])
+                    + timedelta(seconds=PRESET_TTL_SECONDS)
+                )
+            if parse_iso(expires_at) > now:
+                continue
+            order = conn.execute(
+                "SELECT payment_status, order_status FROM orders WHERE order_no=?",
+                (order_id,),
+            ).fetchone()
+            job = conn.execute(
+                "SELECT job_status FROM provisioning_jobs WHERE order_id=?",
+                (order_id,),
+            ).fetchone()
+            age = (now - parse_iso(row["created_at"])).total_seconds()
+            paid = order is not None and order["payment_status"] == "PAID"
+            job_open = job is not None and job["job_status"] not in (
+                "SUCCEEDED",
+                "FAILED",
+                "MANUAL_REVIEW",
+            )
+            if paid and job_open and age < PRESET_HARD_CAP_SECONDS:
+                continue  # 恢复期受限保留，未到硬顶（事务内当前状态判定）
+            event = "PRESET_EXPIRED_DESTROYED"
+            if paid and job_open:
+                event = "PRESET_HARD_CAP_DESTROYED"
+            if destroy_preset_any(conn, order_id, now):
+                destroyed += 1
                 conn.execute(
                     "INSERT INTO audit_events (id, actor, event_type, "
                     "subject_ref, detail_json, created_at) VALUES (?, "
@@ -255,7 +277,7 @@ def expire_presets(conn: sqlite3.Connection, now: datetime) -> int:
                     (
                         uuid.uuid4().hex,
                         event,
-                        row["order_id"],
+                        order_id,
                         json.dumps({"algorithm": row["algorithm"]}),
                         utc_iso(now),
                     ),
