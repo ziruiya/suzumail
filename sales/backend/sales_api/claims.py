@@ -328,6 +328,38 @@ def release_claim(
     return cur.rowcount == 1
 
 
+def convert_paid_to_account_claim(
+    conn: sqlite3.Connection,
+    normalized_address: str,
+    order_id: str,
+    account_id: str,
+    now: datetime,
+) -> bool:
+    """开通成功后把 PAID_PROVISIONING 锁转 ACCOUNT 归属（SALES-02）。
+
+    条件更新：类型＋状态＋订单三符才转；重复调用（Saga 恢复重跑）在已
+    转 ACCOUNT 且 account_id 相同的情况下幂等返回 True。
+    """
+    ts = utc_iso(now)
+    with immediate(conn):
+        row = get_claim(conn, normalized_address)
+        if (
+            row is not None
+            and row["claim_type"] == "ACCOUNT"
+            and row["account_id"] == account_id
+            and row["claim_status"] == "ACTIVE"
+        ):
+            return True
+        cur = conn.execute(
+            "UPDATE address_claims SET claim_type='ACCOUNT', account_id=?, "
+            "updated_at=?, version=version+1 WHERE normalized_address=? "
+            "AND claim_type='PAID_PROVISIONING' AND claim_status='ACTIVE' "
+            "AND order_id=?",
+            (account_id, ts, normalized_address, order_id),
+        )
+    return cur.rowcount == 1
+
+
 def expire_sweep(
     conn: sqlite3.Connection,
     now: datetime,

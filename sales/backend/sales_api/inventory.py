@@ -8,13 +8,10 @@ Sales 内部来源行（source_ref 非 stalwart: 前缀）由内部事务维护�
 
 from __future__ import annotations
 
-import os
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
-
-import httpx
 
 from .db import immediate, utc_iso
 
@@ -179,81 +176,44 @@ def is_fresh(
 
 
 class StalwartInventorySource:
-    """经 Stalwart 管理（JMAP）API 列账户/别名占用。
+    """经 Stalwart 管理 API 列占用（SALES-02 活体收紧）。
 
-    基址与令牌从环境变量读（SALES_STALWART_API_URL / SALES_STALWART_API_TOKEN）。
-    字段映射按 x:Account 对象的 name 与 aliases 防御性提取；确切字段形态
-    待 SALES-02 在 p0 测试栈实证后收紧（见 README 的 TODO）。
+    底层走 stalwart_client.StalwartClient：分页取尽、方法级错误抛错
+    （不把错误响应/部分结果当空集成功）、覆盖四类占用——账户主地址、
+    账户别名、邮件列表主地址、邮件列表别名（字段形态经 p0 实证）。
+    凭据从环境变量读（SALES_STALWART_API_URL / _USER / _PASSWORD / _TOKEN）。
     """
 
     def __init__(
         self,
-        base_url: str | None = None,
-        token: str | None = None,
+        client: "StalwartClient | None" = None,
         domain: str = "nopei.com",
-        timeout: float = 10.0,
     ) -> None:
-        self.base_url = (base_url or os.environ.get("SALES_STALWART_API_URL", "")).rstrip("/")
-        self.token = token or os.environ.get("SALES_STALWART_API_TOKEN", "")
+        from .stalwart_client import StalwartClient
+
+        self.client = client or StalwartClient()
         self.domain = domain
-        self.timeout = timeout
         self._version = "unknown"
 
-    def _local_part(self, value: str) -> str | None:
-        value = value.strip().lower()
-        suffix = "@" + self.domain
-        if value.endswith(suffix):
-            return value[: -len(suffix)]
-        return None
-
     def list_occupied(self) -> list[OccupiedEntry]:
-        if not self.base_url:
-            raise RuntimeError("SALES_STALWART_API_URL 未配置")
-        payload = {
-            "using": ["urn:ietf:params:jmap:core", "urn:stalwart:jmap"],
-            "methodCalls": [
-                ["x:Account/query", {"limit": None}, "q"],
-                [
-                    "x:Account/get",
-                    {
-                        "#ids": {
-                            "resultOf": "q",
-                            "name": "x:Account/query",
-                            "path": "/ids",
-                        }
-                    },
-                    "g",
-                ],
-            ],
-        }
-        headers = {"Content-Type": "application/json"}
-        if self.token:
-            headers["Authorization"] = f"Bearer {self.token}"
-        resp = httpx.post(
-            f"{self.base_url}/jmap", json=payload, headers=headers, timeout=self.timeout
-        )
-        resp.raise_for_status()
-        data = resp.json()
+        import hashlib
+
+        occupied = self.client.occupied_addresses(self.domain)
         entries: list[OccupiedEntry] = []
-        for call in data.get("methodResponses", []):
-            if call[0] != "x:Account/get":
+        seen: set[tuple[str, str]] = set()
+        for full_address, owner in occupied:
+            local = full_address[: -(len(self.domain) + 1)]
+            source_ref = f"stalwart:{owner.kind}:{owner.principal_id}"
+            key = (local, source_ref)
+            if key in seen:
                 continue
-            for obj in call[1].get("list", []):
-                name = obj.get("name") or obj.get("email") or ""
-                local = self._local_part(str(name))
-                if local:
-                    entries.append(
-                        OccupiedEntry(local, "account", "stalwart:account")
-                    )
-                for alias in obj.get("aliases", []) or []:
-                    if isinstance(alias, dict):
-                        alias = alias.get("name") or alias.get("email") or ""
-                    local = self._local_part(str(alias))
-                    if local:
-                        entries.append(
-                            OccupiedEntry(local, "alias", "stalwart:alias")
-                        )
-        self._version = data.get("sessionState", "unknown")
+            seen.add(key)
+            occupancy_type = "list" if owner.kind.startswith("list") else owner.kind
+            entries.append(OccupiedEntry(local, occupancy_type, source_ref))
+        digest = hashlib.sha256(
+            "|".join(sorted(f"{e.address}:{e.source_ref}" for e in entries)).encode()
+        ).hexdigest()[:16]
+        self._version = f"sha256:{digest}"
         return entries
 
     def source_version(self) -> str:

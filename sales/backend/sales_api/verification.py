@@ -1,0 +1,191 @@
+"""恢复邮箱验证（契约 §D recovery_identities / §E 绑定已验证恢复邮箱）。
+
+口径：令牌 256 位随机、库里只存 SHA-256 摘要、30 分钟有效、一次性；
+重发冷却 60 秒，新令牌签发即作废同身份未消费的旧令牌。令牌原文只出现
+在 notification_outbox 的待发 payload 里，发送成功后由调度器抹除。
+未验证的恢复邮箱不得绑定账户、不得用于找回（开户 Saga 入队即验）。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import sqlite3
+import uuid
+from datetime import datetime, timedelta
+
+from .db import immediate, parse_iso, utc_iso
+
+TOKEN_TTL_SECONDS = 1800
+RESEND_COOLDOWN_SECONDS = 60
+PURPOSE_RECOVERY_VERIFY = "RECOVERY_EMAIL_VERIFY"
+
+
+class CooldownError(RuntimeError):
+    pass
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def create_customer(conn: sqlite3.Connection, now: datetime) -> str:
+    customer_id = uuid.uuid4().hex
+    ts = utc_iso(now)
+    with immediate(conn):
+        conn.execute(
+            "INSERT INTO customers (id, created_at, updated_at) VALUES (?, ?, ?)",
+            (customer_id, ts, ts),
+        )
+    return customer_id
+
+
+def get_or_create_identity(
+    conn: sqlite3.Connection, customer_id: str, email: str, now: datetime
+) -> dict:
+    email = email.strip().lower()
+    ts = utc_iso(now)
+    with immediate(conn):
+        row = conn.execute(
+            "SELECT * FROM recovery_identities WHERE customer_id=? AND email=?",
+            (customer_id, email),
+        ).fetchone()
+        if row is not None:
+            return dict(row)
+        identity_id = uuid.uuid4().hex
+        conn.execute(
+            "INSERT INTO recovery_identities (id, customer_id, email, verified_at, "
+            "created_at, updated_at) VALUES (?, ?, ?, NULL, ?, ?)",
+            (identity_id, customer_id, email, ts, ts),
+        )
+    row = conn.execute(
+        "SELECT * FROM recovery_identities WHERE id=?", (identity_id,)
+    ).fetchone()
+    return dict(row)
+
+
+def get_identity(conn: sqlite3.Connection, identity_id: str) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM recovery_identities WHERE id=?", (identity_id,)
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def is_verified(identity: dict | None) -> bool:
+    return bool(identity and identity.get("verified_at"))
+
+
+def start_verification(
+    conn: sqlite3.Connection, identity_id: str, now: datetime
+) -> str:
+    """签发验证令牌并写 Outbox；返回令牌原文（仅供测试/调用方交给调度器）。
+
+    冷却内重复签发抛 CooldownError；签发新令牌时删除同身份未消费旧令牌。
+    """
+    ts = utc_iso(now)
+    with immediate(conn):
+        identity = get_identity(conn, identity_id)
+        if identity is None:
+            raise ValueError("恢复身份不存在")
+        last = conn.execute(
+            "SELECT created_at FROM verification_tokens WHERE "
+            "recovery_identity_id=? AND purpose=? ORDER BY created_at DESC LIMIT 1",
+            (identity_id, PURPOSE_RECOVERY_VERIFY),
+        ).fetchone()
+        if last is not None:
+            age = (now - parse_iso(last["created_at"])).total_seconds()
+            if age < RESEND_COOLDOWN_SECONDS:
+                raise CooldownError("验证邮件发送过于频繁，请稍后再试")
+        conn.execute(
+            "DELETE FROM verification_tokens WHERE recovery_identity_id=? "
+            "AND purpose=? AND consumed_at IS NULL",
+            (identity_id, PURPOSE_RECOVERY_VERIFY),
+        )
+        token = secrets.token_urlsafe(32)
+        conn.execute(
+            "INSERT INTO verification_tokens (id, recovery_identity_id, purpose, "
+            "token_hash, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                uuid.uuid4().hex,
+                identity_id,
+                PURPOSE_RECOVERY_VERIFY,
+                _token_hash(token),
+                utc_iso(now + timedelta(seconds=TOKEN_TTL_SECONDS)),
+                ts,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO notification_outbox (id, kind, recipient, payload_json, "
+            "status, created_at) VALUES (?, 'RECOVERY_VERIFY', ?, ?, 'PENDING', ?)",
+            (
+                uuid.uuid4().hex,
+                identity["email"],
+                json.dumps({"token": token, "email": identity["email"]}),
+                ts,
+            ),
+        )
+    return token
+
+
+def confirm_verification(
+    conn: sqlite3.Connection, token: str, now: datetime
+) -> str | None:
+    """确认令牌：有效且未消费 → 消费并置身份已验证，返回 identity_id。
+
+    过期/已消费/不存在一律返回 None（对外统一口径，不区分原因）。
+    """
+    digest = _token_hash(token)
+    with immediate(conn):
+        row = conn.execute(
+            "SELECT * FROM verification_tokens WHERE token_hash=? AND purpose=?",
+            (digest, PURPOSE_RECOVERY_VERIFY),
+        ).fetchone()
+        if row is None or row["consumed_at"] is not None:
+            return None
+        if parse_iso(row["expires_at"]) <= now:
+            return None
+        ts = utc_iso(now)
+        conn.execute(
+            "UPDATE verification_tokens SET consumed_at=? WHERE id=?",
+            (ts, row["id"]),
+        )
+        conn.execute(
+            "UPDATE recovery_identities SET verified_at=?, updated_at=? WHERE id=?",
+            (ts, ts, row["recovery_identity_id"]),
+        )
+        return str(row["recovery_identity_id"])
+
+
+def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
+    """发送 PENDING 的 Outbox 邮件；sender(recipient, payload) 抛错即失败。
+
+    发送成功后抹除 payload 中的一次性令牌（令牌原文不长期留存）。
+    返回本次成功发送数。
+    """
+    sent = 0
+    rows = conn.execute(
+        "SELECT * FROM notification_outbox WHERE status='PENDING' ORDER BY created_at"
+    ).fetchall()
+    for row in rows:
+        payload = json.loads(row["payload_json"])
+        try:
+            sender(row["recipient"], payload)
+        except Exception:
+            with immediate(conn):
+                conn.execute(
+                    "UPDATE notification_outbox SET attempts=attempts+1, "
+                    "status=CASE WHEN attempts+1>=5 THEN 'FAILED' ELSE 'PENDING' END "
+                    "WHERE id=?",
+                    (row["id"],),
+                )
+            continue
+        scrubbed = {k: v for k, v in payload.items() if k != "token"}
+        with immediate(conn):
+            conn.execute(
+                "UPDATE notification_outbox SET status='SENT', sent_at=?, "
+                "payload_json=? WHERE id=?",
+                (utc_iso(now), json.dumps(scrubbed), row["id"]),
+            )
+        sent += 1
+    return sent

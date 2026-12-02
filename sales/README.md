@@ -187,3 +187,55 @@ GPT R3 裁决：M-01-R1 / M-04-R1 / M-05-R1 / M-06-R1 **CLOSED**（累计关闭 
   之间宁双计不漏计。
 - 返工后测试：pytest **74 passed**（新增 tests/test_rework_r3.py 4 项封顶
   反例）；handcalc 仍 20 例 0 不一致。
+
+## SALES-02 交付说明（开户链：活体同步/凭据预置/自动开户/任务队列）
+
+- 制作方：**Muse 备选制作**。原因与 SALES-01 同：UMIDORI 被并行品牌包
+  Rust 构建长期占满（开工 load 25–40），Codex 探针 exec 在 100 秒内未
+  完成一条极简指令（无应答退出），为守构建纪律（并发 1、生产优先）
+  切换备选；GPT 复审照常执行。
+- 新增模块：stalwart_client.py（管理 API 客户端：分页取尽、方法级
+  错误抛错、get notFound 判不完整、四类地址占用、建户/配额/删户）、
+  credentials.py（Argon2id/PBKDF2 PHC、密码策略、预置存取/取用/销毁）、
+  verification.py（恢复邮箱验证：令牌摘要存储/一次性/30 分钟/60 秒
+  冷却、Outbox 调度抹除令牌）、orders.py（订单落库与状态迁移原语）、
+  provisioning.py（开户 Saga：租约单执行、权威查重、标记接管、
+  30s/2m/5m/15m/30m 退避、UNKNOWN 对账、权益单事务落账）、
+  committed.py（committed 实算快照：字节与代次同源＋防贴标签审计）。
+  inventory.py 的 StalwartInventorySource 改走新客户端收紧；
+  claims.py 新增 convert_paid_to_account_claim；迁移 0005 建
+  customers/orders/credential_presets/recovery_identities/
+  verification_tokens/notification_outbox/mail_accounts/subscriptions/
+  entitlement_ledger/provisioning_jobs/provisioning_steps/audit_events。
+- 测试：pytest **110 passed**（SALES-01 的 74 全保留＋新增 36：
+  test_stalwart_client 9、test_credentials 4、test_verification 6、
+  test_provisioning 10、test_committed 4、test_inventory_live 3）；
+  handcalc 仍 20 例 0 不一致。仿真器 tests/jmap_emulator.py 按 p0
+  实测响应形状复刻并带故障注入（响应丢失/传输失败/被拒/方法错误/
+  notFound/配额改写）。
+- 活体证据（p0 测试栈，tests/live_evidence.py）：**11/11 PASS**，
+  全文存档 suzumail-deploy/research/sales-02-live-evidence-20261202.md。
+  SALES-01 延后六项全关：字段映射（账户/别名/列表/列表别名全覆盖）、
+  分页完整、方法级错误识别、异常不作空集、配额 20,000,000,000 写读
+  一致、权威查重不覆盖；SALES-00 遗留 Argon2id 必测一单已实证
+  （PHC 导入＋IMAP 登录＋错密被拒），PBKDF2 回归通过；全链开户后
+  committed 快照含 20GB 且代次与交接一致、violations 为空。
+- 口径与裁量（本批留痕）：
+  1. 主体归属标记：建户 description 写 `suzumail-sales order
+     <order_no>`，写结果未知时靠标记＋地址＋本订单记录三重核对接管。
+  2. §E 步 7「新账户限流」：社区版无逐账户限流对象，本批落
+     mail_accounts.sending_tier='L1' 元数据并核验 roles=User 非管理员；
+     冷启动限额的实际执行接线归 SALES-07 风控批（与 §H 字段口径一致）。
+  3. 恢复邮箱验证令牌 TTL 30 分钟（契约未单独定值，取 §G 找回令牌
+     同级严苛度）；验证邮件经 notification_outbox 交付，真实 SMTP
+     投递接线随部署批（调度器接口已定，测试用注入 sender）。
+  4. 订单/支付尝试/资金事件表归 SALES-03；本批 orders 只落 §D 主
+     状态机骨架与 mark_paid 原语，SALES-03 的通知/查单处理将调用它。
+  5. committed 基线（非销售既有账户配额）由运营测量注入快照函数，
+     销售账户部分一律实算；基线测量本身随部署批在生产侧落数。
+- UI_REVIEW: NOT_APPLICABLE（纯后端批次，契约 §J-X）。
+- 与 SALES-03 的衔接点：①cilipay 通知/查单处理函数验签后调
+  orders.mark_paid＋enqueue_provisioning（重复通知幂等已备）；
+  ②D-08 第 1/5/6 项带新 pid 的活体复核（探针遗留清单）；
+  ③payment_attempts/payment_events/refunds 三表在本批未建，归 03；
+  ④开通成功通知的真实 SMTP 投递与退信处理随 03/部署批接线。
