@@ -301,6 +301,26 @@ def dispatch_outbox(
                     (_scrub_payload(row["payload_json"]), row["id"], claim_id),
                 )
             continue
+        # sender 前最后一道领取归属复核（M-07-R1-R1-R1）：领取后本
+        # 调度器可能长时间停顿，期间领取被回收并被他人重新领取——
+        # 此时即使令牌仍有效，也不得再发起 SMTP 发送（与已发出请求
+        # 不可撤销是两回事）。归属失效则直接跳过，不回写任何状态。
+        current = conn.execute(
+            "SELECT status, claim_id, claimed_at FROM notification_outbox "
+            "WHERE id=?",
+            (row["id"],),
+        ).fetchone()
+        if (
+            current is None
+            or current["status"] != "SENDING"
+            or current["claim_id"] != claim_id
+            or (
+                current["claimed_at"]
+                and parse_iso(current["claimed_at"])
+                <= tick() - timedelta(seconds=CLAIM_STALE_SECONDS)
+            )
+        ):
+            continue
         payload = json.loads(row["payload_json"])
         try:
             sender(row["recipient"], payload)

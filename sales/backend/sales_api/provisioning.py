@@ -1051,7 +1051,13 @@ def run_due_jobs(
         results.append(
             (
                 row["job_id"],
-                run_job(conn, client, row["job_id"], worker_id, moment, domain, clock=clock),
+                # 传已解析的 tick 而非原始 clock（M-01-R1-R1-R1）：否则
+                # run_job 会按 now=moment 解析成固定时钟，队列入口的
+                # 实时时钟在下传时丢失，整个 Saga 退回固定时间模式。
+                run_job(
+                    conn, client, row["job_id"], worker_id, moment, domain,
+                    clock=tick,
+                ),
             )
         )
     return results

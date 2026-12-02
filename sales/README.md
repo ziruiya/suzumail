@@ -360,3 +360,26 @@ CLOSED、义务 2 CLOSED（累计义务 4/5），仅剩两项定点时间边界
   tests/test_sales02_rework_r4.py 3 项）；handcalc 仍 20 例 0
   不一致；活体证据已随本候选复跑（见 research/
   sales-02-live-evidence-20261202.md R4 复跑段）。
+
+## SALES-02 R4 复审与 R5 返工记录（GPT R4 REJECTED → 两项单点遗漏）
+
+GPT R4 裁决 SALES02: REJECTED（全文存档 research/
+sales02-gpt-verdict-r4-20261202.txt，3,431 字）：两项残余主体
+修复均通过，各剩一处调用链遗漏（NEW_MUSTFIX_COUNT: 0），R5
+定点关闭（无新迁移）：
+
+- M-01-R1-R1-R1（P0）：run_due_jobs 向 run_job 下传时改传已解析
+  的 tick（clock=tick），不再传原始 clock——此前默认入口下
+  run_job 会按 now=moment 把实时时钟退化为固定时刻。反例：经
+  默认 run_due_jobs 入口（省略 now/clock，monkeypatch utc_now
+  为可推进时钟）执行，域名解析期间推进 400 秒 →
+  LOST_EXECUTION、create_account 零调用。
+- M-07-R1-R1-R1（P1）：dispatch_outbox 在调用 sender 前重读当前
+  行，复核 status='SENDING'、claim_id 与本次领取一致、claimed_at
+  未超领取期限，任一不符直接跳过（不发送、不回写）。反例：领取
+  后模拟他人回收重领（claim_id 被替换）→ sender 调用次数 0，
+  行状态保持新领取者的 SENDING。
+- 返工后测试：pytest **160 passed**（158 全保留＋新增
+  tests/test_sales02_rework_r5.py 2 项）；handcalc 仍 20 例 0
+  不一致；活体证据已随本候选复跑（见 research/
+  sales-02-live-evidence-20261202.md R5 复跑段）。
