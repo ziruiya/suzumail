@@ -797,6 +797,61 @@ def process_paid_event(
     return ProcessOutcome("APPLIED", order_no)
 
 
+def _process_paid_event_convergent(
+    conn: sqlite3.Connection,
+    *,
+    source: str,
+    out_trade_no: str,
+    gateway_trade_no: str,
+    amount_minor: int,
+    pid: str,
+    gateway_status: str,
+    payload: dict,
+    now: datetime,
+) -> ProcessOutcome:
+    """资金事件并发收敛包装（J-03 并发重放口径）。
+
+    同一合法付款事件被通知/查单多路并发投递时，后到者可能在恢复
+    尝试行或 dedupe 唯一键上撞 IntegrityError——此时资金事实多半已
+    被先到者可靠落账。撞键后重读已应用事件：确属同一笔付款（同
+    out_trade_no）→ 补落 DUPLICATE 行按重复事件收敛；尚无应用事实
+    → 有限重试本体；次数耗尽仍失败才抛出原异常，绝不吞真异常、
+    绝不重复应用资金事实。
+    """
+    last_exc: Exception | None = None
+    for _ in range(3):
+        try:
+            return process_paid_event(
+                conn, source=source, out_trade_no=out_trade_no,
+                gateway_trade_no=gateway_trade_no,
+                amount_minor=amount_minor, pid=pid,
+                gateway_status=gateway_status, payload=payload, now=now,
+            )
+        except (sqlite3.IntegrityError, RuntimeError) as exc:
+            last_exc = exc
+            applied = _applied_event_for_trade_no(conn, gateway_trade_no)
+            if applied is not None and applied["out_trade_no"] == out_trade_no:
+                attempt = get_attempt_by_out_trade_no(conn, out_trade_no)
+                order = orders_mod.get_order(conn, applied["order_no"])
+                with immediate(conn):
+                    _record_event(
+                        conn, source=source, disposition="DUPLICATE",
+                        now=now, order_no=applied["order_no"],
+                        attempt_id=(
+                            attempt["id"] if attempt else applied["attempt_id"]
+                        ),
+                        out_trade_no=out_trade_no,
+                        gateway_trade_no=gateway_trade_no,
+                        gateway_status=gateway_status,
+                        amount_minor=amount_minor,
+                        currency=order["currency"] if order else None,
+                        pid=pid, payload=payload,
+                    )
+                return ProcessOutcome("DUPLICATE", applied["order_no"])
+    assert last_exc is not None
+    raise last_exc
+
+
 # ---------------------------------------------------------------- 通知入口
 
 
@@ -870,7 +925,7 @@ def handle_notify(
             )
         return "success", ProcessOutcome("IGNORED_NOT_SUCCESS", None)
 
-    outcome = process_paid_event(
+    outcome = _process_paid_event_convergent(
         conn,
         source="NOTIFY",
         out_trade_no=params["out_trade_no"],
@@ -945,7 +1000,7 @@ def reconcile_attempt(
                     {"attempt_id": attempt_id,
                      "trade_no": result.trade_no}, now)
             return "UNKNOWN"
-        outcome = process_paid_event(
+        outcome = _process_paid_event_convergent(
             conn,
             source="QUERY",
             out_trade_no=attempt["out_trade_no"],
