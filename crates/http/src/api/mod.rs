@@ -403,7 +403,7 @@ pub fn accept_language(req: &HttpRequest) -> &str {
         .unwrap_or("en")
 }
 
-pub(crate) const BASIC_CHALLENGE: &str = "Basic realm=\"Stalwart Server\"";
+pub(crate) const BASIC_CHALLENGE: &str = "Basic realm=\"SuzuMail Server\"";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthChallenge {
@@ -432,7 +432,7 @@ impl UnauthorizedResponse for HttpResponse {
         let response = HttpResponse::new(StatusCode::UNAUTHORIZED);
         let bearer = || {
             format!(
-                "Bearer realm=\"Stalwart Server\", resource_metadata=\"{}\"",
+                "Bearer realm=\"SuzuMail Server\", resource_metadata=\"{}\"",
                 resource_metadata()
             )
         };

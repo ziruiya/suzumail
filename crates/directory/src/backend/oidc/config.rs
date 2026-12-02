@@ -113,7 +113,7 @@ impl OpenIdDirectory {
     pub async fn new(config: OidcConfig) -> Result<Self, OidcError> {
         let http = OutboundClient::new(
             http_client_builder(config.allow_invalid_certs)
-                .user_agent("Stalwart/1.0")
+                .user_agent("SuzuMail/1.0")
                 .timeout(HTTP_TIMEOUT),
             config.outbound_policy,
             Redirects::None,

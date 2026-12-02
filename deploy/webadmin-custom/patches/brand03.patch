@@ -1,0 +1,5158 @@
+diff --git a/index.html b/index.html
+index 5d7acc9..4ba8d8d 100644
+--- a/index.html
++++ b/index.html
+@@ -8,7 +8,7 @@
+   <meta name="oauth-scopes" content="" />
+   <link rel="icon" type="image/x-icon" href="favicon.ico" />
+   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-  <title>Portal</title>
++  <title>SuzuMail Admin</title>
+ </head>
+ 
+ <body>
+diff --git a/public/favicon.ico b/public/favicon.ico
+index 22e759eceef2c80541ae89540d3f94556747a7b4..e7e669b6ddb5be0d9cc421f237ab5b720dd49ba9 100644
+GIT binary patch
+literal 6278
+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
+T9^Nt6q;zoDuT{?e@4WS2+@svV
+
+literal 15406
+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
+
+diff --git a/public/logo.svg b/public/logo.svg
+index de7244a..133b489 100644
+--- a/public/logo.svg
++++ b/public/logo.svg
+@@ -1 +1 @@
+-<svg xmlns="http://www.w3.org/2000/svg" viewBox="98.5 77.55 96.4 96.4" width="96" height="96"><path fill="#db2d54" d="M149.1 84.7h-4.8l-44.8 25.9v8.3l44.8 25.9h4.8l44.8-25.9v-8.3l-44.8-25.9zm32.9 30h-35.3V94.4l35.3 20.3zm-35.3 20.4-35.3-20.4 27-15.6v20.2l6.3 3.6h22.9l-20.9 12.2zM99.5 129.9v11l44.8 25.9h4.8l44.8-25.9v-11l-47.2 27.3zM187.3 166.8l6.6-3.8v-11l-25.7 14.8zM99.5 163l6.6 3.8h19.1L99.5 152z"/></svg>
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="96" height="96"><path fill="none" stroke="#F39800" stroke-width="5" stroke-linecap="round" d="M32 14a22 22 0 0 1 36 0M24 22a30 30 0 0 1 52 0"/><path fill="#F39800" d="M50 26c13 0 22 10.2 22 24.4 0 9.4-3.4 14.8-6.6 19.4-1.8 2.6-3.4 5-3.9 8.2H38.5c-.5-3.2-2.1-5.6-3.9-8.2C31.4 65.2 28 59.8 28 50.4 28 36.2 37 26 50 26z"/><circle cx="50" cy="86" r="6.5" fill="#F39800"/></svg>
+diff --git a/public/oauth-client.json b/public/oauth-client.json
+index d0b6c45..f17bcc9 100644
+--- a/public/oauth-client.json
++++ b/public/oauth-client.json
+@@ -1,10 +1,18 @@
+ {
+-  "client_name": "Stalwart Web Interface",
+-  "client_uri": "https://stalw.art",
++  "client_name": "SuzuMail Admin",
+   "logo_uri": "logo.svg",
+-  "redirect_uris": ["oauth/callback"],
+-  "post_logout_redirect_uris": ["login"],
++  "redirect_uris": [
++    "oauth/callback"
++  ],
++  "post_logout_redirect_uris": [
++    "login"
++  ],
+   "token_endpoint_auth_method": "none",
+-  "grant_types": ["authorization_code", "refresh_token"],
+-  "response_types": ["code"]
+-}
++  "grant_types": [
++    "authorization_code",
++    "refresh_token"
++  ],
++  "response_types": [
++    "code"
++  ]
++}
+\ No newline at end of file
+diff --git a/src/components/bootstrap/BootstrapScreens.tsx b/src/components/bootstrap/BootstrapScreens.tsx
+index e5e0c7c..e82d945 100644
+--- a/src/components/bootstrap/BootstrapScreens.tsx
++++ b/src/components/bootstrap/BootstrapScreens.tsx
+@@ -76,7 +76,7 @@ export function SuccessScreen({
+                   'bootstrap.credentialsCreated',
+                   'Your administrator account has been created. Write these down now: the password will not be shown again.',
+                 )
+-              : t('bootstrap.configuredSuccessfully', 'Stalwart has been configured successfully.')}
++              : t('bootstrap.configuredSuccessfully', 'SuzuMail has been configured successfully.')}
+           </p>
+         </div>
+       </div>
+@@ -107,11 +107,11 @@ export function SuccessScreen({
+           {hasCredentials
+             ? t(
+                 'bootstrap.nextStepBody',
+-                'restart Stalwart for the new configuration to take effect. Once restarted, sign in with the credentials above to continue administering your server.',
++                'restart SuzuMail for the new configuration to take effect. Once restarted, sign in with the credentials above to continue administering your server.',
+               )
+             : t(
+                 'bootstrap.nextStepBodyNoCredentials',
+-                'restart Stalwart for the new configuration to take effect. No administrator account was created because accounts come from the external directory. Once restarted, sign in with the recovery administrator set in STALWART_RECOVERY_ADMIN and assign an administrator role to a directory account.',
++                'restart SuzuMail for the new configuration to take effect. No administrator account was created because accounts come from the external directory. Once restarted, sign in with the recovery administrator set in STALWART_RECOVERY_ADMIN and assign an administrator role to a directory account.',
+               )}
+         </p>
+       </div>
+diff --git a/src/components/bootstrap/BootstrapWizard.tsx b/src/components/bootstrap/BootstrapWizard.tsx
+index 08154ed..abc6387 100644
+--- a/src/components/bootstrap/BootstrapWizard.tsx
++++ b/src/components/bootstrap/BootstrapWizard.tsx
+@@ -276,7 +276,7 @@ export function BootstrapWizard() {
+       <div className="space-y-3.5">
+         <div className="flex flex-wrap items-end justify-between gap-4 px-1 pb-2 pt-3">
+           <div>
+-            <h1 className="page-title">{t('bootstrap.welcome', 'Welcome to Stalwart')}</h1>
++            <h1 className="page-title">{t('bootstrap.welcome', 'Welcome to SuzuMail')}</h1>
+             <p className="mt-1.5 text-sm text-muted-foreground">
+               {t('bootstrap.welcomeSubtitle', "Let's get your server set up.")}
+             </p>
+diff --git a/src/components/common/EnterpriseUpsell.tsx b/src/components/common/EnterpriseUpsell.tsx
+index e9fb47e..27b795d 100644
+--- a/src/components/common/EnterpriseUpsell.tsx
++++ b/src/components/common/EnterpriseUpsell.tsx
+@@ -39,22 +39,9 @@ export function EnterpriseUpsell({ open, onClose }: EnterpriseUpsellProps) {
+           <DialogDescription>{t('enterprise.trialDescription')}</DialogDescription>
+         </DialogHeader>
+         <DialogFooter className="gap-2 sm:items-center">
+-          <a
+-            href="https://stalw.art/compare#why-isnt-feature-x-open-source"
+-            target="_blank"
+-            rel="noopener noreferrer"
+-            className="text-center text-xs font-medium text-muted-foreground underline-offset-4 hover:text-brand-text hover:underline sm:mr-auto sm:text-left"
+-          >
+-            {t('enterprise.whyNotFree')}
+-          </a>
+           <Button variant="outline" onClick={onClose}>
+             {t('common.close')}
+           </Button>
+-          <Button asChild>
+-            <a href="https://license.stalw.art/trial" target="_blank" rel="noopener noreferrer">
+-              {t('enterprise.trialButton')}
+-            </a>
+-          </Button>
+         </DialogFooter>
+       </DialogContent>
+     </Dialog>
+diff --git a/src/components/common/Logo.tsx b/src/components/common/Logo.tsx
+index 128b0c3..b68946c 100644
+--- a/src/components/common/Logo.tsx
++++ b/src/components/common/Logo.tsx
+@@ -11,21 +11,25 @@ import { getLogoState, loadLogoOnce, subscribeToLogo } from '@/lib/logoCache';
+ export function DefaultLogo() {
+   const { t } = useTranslation();
+   return (
+-    <svg
+-      xmlns="http://www.w3.org/2000/svg"
+-      viewBox="95 84 500 90"
+-      aria-label={t('logo.stalwartAlt', 'Stalwart Logo')}
+-      className="h-7 w-auto max-w-[320px]"
+-    >
+-      <path
+-        className="fill-current"
+-        d="M227.8 143.6c.3 4.2 2.1 7.6 5.1 10.1 3.1 2.5 7.1 3.8 12.1 3.8 4.3 0 7.9-.9 10.5-2.8 2.7-1.9 4-4.5 4-7.8 0-2.4-.7-4.3-2.2-5.7-1.5-1.4-3.4-2.5-6-3.2-2.5-.7-6-1.5-10.6-2.3-4.6-.8-8.6-1.9-11.9-3.2-3.3-1.3-6-3.3-8.1-6.1-2.1-2.7-3.1-6.3-3.1-10.7 0-4.1 1.1-7.7 3.2-10.9s5.1-5.7 9-7.4c3.8-1.8 8.2-2.6 13.2-2.6 5.1 0 9.6 1 13.7 2.9 4 1.9 7.2 4.5 9.5 7.8s3.6 7.1 3.8 11.4h-11.5c-.4-3.7-2-6.6-4.8-8.9-2.8-2.2-6.3-3.4-10.6-3.4-4.1 0-7.5.9-9.9 2.7-2.5 1.8-3.7 4.3-3.7 7.6 0 2.3.7 4.1 2.2 5.5 1.5 1.4 3.4 2.4 5.9 3.1 2.4.7 5.9 1.4 10.5 2.2 4.6.8 8.6 1.9 11.9 3.3 3.3 1.4 6 3.4 8.2 6 2.1 2.6 3.2 6.1 3.2 10.5 0 4.2-1.1 8-3.4 11.3-2.2 3.3-5.4 5.9-9.4 7.8-4 1.9-8.6 2.8-13.7 2.8-5.6 0-10.6-1-14.9-3.1-4.3-2-7.6-4.9-10-8.5-2.4-3.6-3.7-7.8-3.7-12.5l11.5.3zM278.5 102.1l11-2.1v14.6h12.6v9.7h-12.6v27.2c0 2 .4 3.5 1.2 4.3.8.9 2.2 1.3 4.2 1.3h8.4v9.7h-10.6c-5 0-8.6-1.2-10.8-3.5-2.2-2.3-3.4-5.9-3.4-10.7v-50.5zM356.8 114.6v52.2h-9.7l-1.2-7.9c-1.8 2.6-4.2 4.7-7 6.2-2.9 1.6-6.2 2.3-10 2.3-4.8 0-9-1.1-12.7-3.2-3.7-2.1-6.7-5.2-8.8-9.3-2.1-4-3.2-8.8-3.2-14.2 0-5.3 1.1-10 3.2-14s5.1-7.2 8.8-9.4c3.7-2.2 7.9-3.3 12.6-3.3 3.9 0 7.2.7 10.1 2.2 2.9 1.5 5.2 3.5 6.9 6.1l1.3-7.6h9.7zm-15.1 38.7c2.8-3.2 4.2-7.3 4.2-12.4 0-5.2-1.4-9.4-4.2-12.6-2.8-3.3-6.5-4.9-11-4.9-4.6 0-8.2 1.6-11 4.8-2.8 3.2-4.2 7.4-4.2 12.5 0 5.2 1.4 9.4 4.2 12.6 2.8 3.2 6.5 4.8 11 4.8s8.2-1.6 11-4.8zM365.5 97.5l11-2.1v71.3h-11V97.5zM380.3 114.6h11.6l11.9 39.9 11.9-39.9h10.1l11.4 39.9 12.3-39.9h11.2l-17.3 52.2h-11.8l-11-35.5-11.4 35.5-11.9.1-17-52.3zM513.7 114.6v52.2H504l-1.2-7.9c-1.8 2.6-4.2 4.7-7 6.2-2.9 1.6-6.2 2.3-10 2.3-4.8 0-9-1.1-12.7-3.2-3.7-2.1-6.7-5.2-8.8-9.3-2.1-4-3.2-8.8-3.2-14.2 0-5.3 1.1-10 3.2-14s5.1-7.2 8.8-9.4c3.7-2.2 7.9-3.3 12.6-3.3 3.9 0 7.2.7 10.1 2.2 2.9 1.5 5.2 3.5 6.9 6.1l1.3-7.6h9.7zm-15.1 38.7c2.8-3.2 4.2-7.3 4.2-12.4 0-5.2-1.4-9.4-4.2-12.6-2.8-3.3-6.5-4.9-11-4.9-4.6 0-8.2 1.6-11 4.8-2.8 3.2-4.2 7.4-4.2 12.5 0 5.2 1.4 9.4 4.2 12.6 2.8 3.2 6.5 4.8 11 4.8 4.6 0 8.2-1.6 11-4.8zM551.3 114.6v10.3h-4.9c-4.6 0-7.8 1.5-9.9 4.4-2 3-3.1 6.7-3.1 11.3v26.2h-11v-52.2h9.8l1.2 7.8c1.5-2.4 3.4-4.4 5.8-5.8 2.4-1.4 5.6-2.1 9.6-2.1h2.5zM556.3 102.1l11-2.1v14.6h12.6v9.7h-12.6v27.2c0 2 .4 3.5 1.2 4.3.8.9 2.2 1.3 4.2 1.3h8.4v9.7h-10.6c-5 0-8.6-1.2-10.8-3.5s-3.4-5.9-3.4-10.7v-50.5z"
+-      />
+-      <path
+-        fill="#db2d54"
+-        d="M149.1 84.7h-4.8l-44.8 25.9v8.3l44.8 25.9h4.8l44.8-25.9v-8.3l-44.8-25.9zm32.9 30h-35.3V94.4l35.3 20.3zm-35.3 20.4-35.3-20.4 27-15.6v20.2l6.3 3.6h22.9l-20.9 12.2zM99.5 129.9v11l44.8 25.9h4.8l44.8-25.9v-11l-47.2 27.3zM187.3 166.8l6.6-3.8v-11l-25.7 14.8zM99.5 163l6.6 3.8h19.1L99.5 152z"
+-      />
+-    </svg>
++    <span className="flex items-center gap-2" aria-label={t('logo.stalwartAlt', 'SuzuMail Logo')}>
++      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" className="h-7 w-7" aria-hidden="true">
++        <path
++          fill="none"
++          stroke="#F39800"
++          strokeWidth="5"
++          strokeLinecap="round"
++          d="M32 14a22 22 0 0 1 36 0M24 22a30 30 0 0 1 52 0"
++        />
++        <path
++          fill="#F39800"
++          d="M50 26c13 0 22 10.2 22 24.4 0 9.4-3.4 14.8-6.6 19.4-1.8 2.6-3.4 5-3.9 8.2H38.5c-.5-3.2-2.1-5.6-3.9-8.2C31.4 65.2 28 59.8 28 50.4 28 36.2 37 26 50 26z"
++        />
++        <circle cx="50" cy="86" r="6.5" fill="#F39800" />
++      </svg>
++      <span className="text-[19px] font-bold tracking-tight text-foreground">
++        Suzu<span className="text-[#F39800]">Mail</span>
++      </span>
++    </span>
+   );
+ }
+ 
+diff --git a/src/components/forms/widgets/OtpAuthField.tsx b/src/components/forms/widgets/OtpAuthField.tsx
+index 05fe202..269c57b 100644
+--- a/src/components/forms/widgets/OtpAuthField.tsx
++++ b/src/components/forms/widgets/OtpAuthField.tsx
+@@ -23,17 +23,13 @@ interface OtpAuthValue {
+   otpCode?: string | null;
+ }
+ 
+-const STALWART_IMAGE_URL = 'https://stalw.art/img/favicon-32x32.png';
+-
+ function buildOtpAuthUrl(totp: OTPAuth.TOTP): string {
+-  const base = totp.toString();
+-  const sep = base.includes('?') ? '&' : '?';
+-  return `${base}${sep}image=${encodeURIComponent(STALWART_IMAGE_URL)}`;
++  return totp.toString();
+ }
+ 
+ function generateTotp(): { totp: OTPAuth.TOTP; url: string } {
+   const totp = new OTPAuth.TOTP({
+-    issuer: 'Stalwart',
++    issuer: 'SuzuMail',
+     label: 'account',
+     algorithm: 'SHA1',
+     digits: 6,
+diff --git a/src/components/layout/TopBar.tsx b/src/components/layout/TopBar.tsx
+index 5663756..912d8a9 100644
+--- a/src/components/layout/TopBar.tsx
++++ b/src/components/layout/TopBar.tsx
+@@ -29,6 +29,8 @@ import { useAuthStore } from '@/stores/authStore';
+ import { buildEndSessionUrl, getPostLogoutRedirectUri } from '@/services/auth/oauth';
+ import { useEffect, useState } from 'react';
+ import { useIsCommunity } from '@/hooks/usePermissions';
++import { chooseLanguage } from '@/i18n';
++import i18n from '@/i18n';
+ import { SIDEBAR_ID } from './sidebarContext';
+ import { useLayoutNavigation } from './useLayoutNavigation';
+ 
+@@ -83,7 +85,7 @@ export function TopBar() {
+           </Link>
+         </TooltipTrigger>
+         <TooltipContent side="bottom">
+-          {t('version.label', 'Stalwart WebUI v{{version}}', { version: __APP_VERSION__ })}
++          {t('version.label', 'SuzuMail Admin v{{version}}', { version: __APP_VERSION__ })}
+         </TooltipContent>
+       </Tooltip>
+ 
+@@ -170,6 +172,18 @@ export function TopBar() {
+               </>
+             )}
+ 
++            <>
++              <DropdownMenuLabel>{t('language', 'Language')}</DropdownMenuLabel>
++              <DropdownMenuRadioGroup
++                value={(i18n.language ?? 'zh').split('-')[0]}
++                onValueChange={(value) => chooseLanguage(value)}
++              >
++                <DropdownMenuRadioItem value="zh">简体中文</DropdownMenuRadioItem>
++                <DropdownMenuRadioItem value="en">English</DropdownMenuRadioItem>
++              </DropdownMenuRadioGroup>
++              <DropdownMenuSeparator />
++            </>
++
+             {isCommunity && (
+               <>
+                 <DropdownMenuItem onClick={() => setUpsellOpen(true)}>
+diff --git a/src/components/layout/navTree.ts b/src/components/layout/navTree.ts
+index 1d6bf35..cc55558 100644
+--- a/src/components/layout/navTree.ts
++++ b/src/components/layout/navTree.ts
+@@ -44,11 +44,6 @@ export function viewPath(sectionName: string, viewName: string): string {
+ export function pathMatchesView(pathname: string, sectionName: string, viewName: string): boolean {
+   const base = viewPath(sectionName, viewName);
+   if (pathname === base || pathname.startsWith(`${base}/`)) return true;
+-  // SPDX-SnippetBegin
+-  // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+-  // SPDX-License-Identifier: LicenseRef-SEL
+-  if (viewName === 'CustomComponent/Dashboard' && pathname.startsWith(`/${sectionName}/Dashboard/`)) return true;
+-  // SPDX-SnippetEnd
+   return false;
+ }
+ 
+diff --git a/src/extensions/pages.sel.ts b/src/extensions/pages.sel.ts
+deleted file mode 100644
+index ccc5208..0000000
+--- a/src/extensions/pages.sel.ts
++++ /dev/null
+@@ -1,36 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { lazyPage } from '@/extensions/lazyPage';
+-import type { PageGate, PageOverride } from '@/extensions/types';
+-
+-const DashboardPage = lazyPage(
+-  () => import('@/features/dashboard/components/DashboardPage'),
+-  (m) => m.DashboardPage,
+-);
+-
+-const METRICS_GATE: PageGate = { permission: 'liveMetrics', backingObject: 'x:Metric' };
+-
+-export const SEL_PAGES: readonly PageOverride[] = [
+-  { match: { customComponent: 'Dashboard' }, component: DashboardPage, gate: METRICS_GATE },
+-  { match: { viewPrefix: 'Dashboard/' }, component: DashboardPage, gate: METRICS_GATE },
+-  {
+-    match: { customComponent: 'LiveTracing' },
+-    component: lazyPage(
+-      () => import('@/features/tracing/components/LiveTracingPage'),
+-      (m) => m.LiveTracingPage,
+-    ),
+-    gate: { permission: 'liveTracing', enterprise: true },
+-  },
+-  {
+-    match: { object: 'x:Trace' },
+-    modes: ['edit', 'detail'],
+-    component: lazyPage(
+-      () => import('@/features/tracing/components/TraceDetailView'),
+-      (m) => m.TraceDetailView,
+-    ),
+-  },
+-];
+diff --git a/src/extensions/pages.ts b/src/extensions/pages.ts
+index 1653484..7d48e61 100644
+--- a/src/extensions/pages.ts
++++ b/src/extensions/pages.ts
+@@ -5,11 +5,10 @@
+  */
+ 
+ import { lazyPage } from '@/extensions/lazyPage';
+-// SPDX-SnippetBegin
+-// SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+-// SPDX-License-Identifier: LicenseRef-SEL
+-import { SEL_PAGES } from '@/extensions/pages.sel';
+-// SPDX-SnippetEnd
++// SuzuMail Admin: SEL-licensed pages are excluded from this build (see
++// deploy/webadmin-custom/README.md); the community page set is complete
++// without them.
++const SEL_PAGES: readonly PageOverride[] = [];
+ import { resolveObject } from '@/lib/schemaResolver';
+ import type { PermissionCheckers } from '@/lib/permissions';
+ import type { ObjectMatch, PageComponent, PageGate, PageMode, PageOverride, RouteMatch } from '@/extensions/types';
+@@ -84,11 +83,7 @@ export const PAGES: readonly PageOverride[] = [
+       (m) => m.VacationResponsePage,
+     ),
+   },
+-  // SPDX-SnippetBegin
+-  // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+-  // SPDX-License-Identifier: LicenseRef-SEL
+   ...SEL_PAGES,
+-  // SPDX-SnippetEnd
+ ];
+ 
+ export interface RoutePage {
+diff --git a/src/features/dashboard/components/ChartSizedContainer.tsx b/src/features/dashboard/components/ChartSizedContainer.tsx
+deleted file mode 100644
+index a036be5..0000000
+--- a/src/features/dashboard/components/ChartSizedContainer.tsx
++++ /dev/null
+@@ -1,43 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useEffect, useRef, useState, type ReactNode } from 'react';
+-import { cn } from '@/lib/utils';
+-
+-export function ChartSizedContainer({
+-  fill = false,
+-  children,
+-}: {
+-  fill?: boolean;
+-  children: (width: number, height: number) => ReactNode;
+-}) {
+-  const ref = useRef<HTMLDivElement>(null);
+-  const [size, setSize] = useState({ width: 0, height: 0 });
+-
+-  useEffect(() => {
+-    const el = ref.current;
+-    if (!el) return;
+-    const update = (rawWidth: number, rawHeight: number) => {
+-      const width = Math.round(rawWidth);
+-      const height = Math.round(rawHeight);
+-      if (width <= 0 || height <= 0) return;
+-      setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+-    };
+-    const ro = new ResizeObserver((entries) => {
+-      for (const entry of entries) update(entry.contentRect.width, entry.contentRect.height);
+-    });
+-    ro.observe(el);
+-    const rect = el.getBoundingClientRect();
+-    update(rect.width, rect.height);
+-    return () => ro.disconnect();
+-  }, []);
+-
+-  return (
+-    <div ref={ref} className={cn('relative', fill ? 'min-h-[280px] flex-1' : 'h-[280px]')}>
+-      {size.width > 0 && <div className="absolute inset-0">{children(size.width, size.height)}</div>}
+-    </div>
+-  );
+-}
+diff --git a/src/features/dashboard/components/DashboardChart.tsx b/src/features/dashboard/components/DashboardChart.tsx
+deleted file mode 100644
+index 2916679..0000000
+--- a/src/features/dashboard/components/DashboardChart.tsx
++++ /dev/null
+@@ -1,203 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useMemo } from 'react';
+-import { LineChart, Line, AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from 'recharts';
+-
+-import { Info } from 'lucide-react';
+-import { Card } from '@/components/ui/card';
+-import { HelpTooltip } from '@/components/common/HelpTooltip';
+-import { ChartTooltipContent, getChartColor } from '@/components/ui/chart';
+-import type { Chart as ChartSchema, Placement } from '../types/schema';
+-import type { Metric, Period } from '../types/metrics';
+-import { bucketTimestamps, chartBucketValues, getBucketCount, formatTimeTick, formatValue } from '../helpers';
+-import { ChartSizedContainer } from './ChartSizedContainer';
+-import { toneClasses } from './tone';
+-import { cn } from '@/lib/utils';
+-
+-interface DashboardChartProps {
+-  chart: ChartSchema & Placement;
+-  historySamples: Metric[];
+-  historyWindow: { from: Date; to: Date };
+-  period: Period;
+-  className?: string;
+-}
+-
+-export function DashboardChart({ chart, historySamples, historyWindow, period, className }: DashboardChartProps) {
+-  const toneClass = toneClasses(chart.tone);
+-  const { from, to } = historyWindow;
+-  const bucketCount = getBucketCount(period);
+-  const valueFormat = chart.valueFormat ?? 'number';
+-
+-  const data = useMemo(() => {
+-    const seriesValues = chart.series.map((series) =>
+-      chartBucketValues(series, historySamples, from, to, bucketCount, chart.stacked ?? false),
+-    );
+-    const timestamps = bucketTimestamps(from, to, bucketCount);
+-
+-    return timestamps.map((ts, i) => {
+-      const point: Record<string, unknown> = {
+-        time: ts.getTime(),
+-        timeLabel: formatTimeTick(ts, period),
+-      };
+-      chart.series.forEach((series, s) => {
+-        point[series.label] = seriesValues[s][i];
+-      });
+-      return point;
+-    });
+-  }, [historySamples, from, to, bucketCount, chart.series, chart.stacked, period]);
+-
+-  const tickFormatter = (value: number) => formatValue(value, valueFormat);
+-
+-  const tooltipFormatter = (value: number) => formatValue(value, valueFormat);
+-
+-  const renderChart = (chartWidth: number, chartHeight: number) => {
+-    const commonProps = {
+-      data,
+-      width: chartWidth,
+-      height: chartHeight,
+-      margin: { top: 6, right: 4, left: 0, bottom: 0 },
+-    };
+-
+-    const seriesElements = chart.series.map((s, i) => {
+-      const color = getChartColor(i);
+-      const key = s.label;
+-
+-      switch (chart.kind) {
+-        case 'line':
+-          return (
+-            <Line
+-              key={key}
+-              type="monotone"
+-              dataKey={key}
+-              stroke={color}
+-              strokeWidth={2.25}
+-              strokeLinecap="round"
+-              strokeLinejoin="round"
+-              dot={false}
+-              activeDot={{ r: 3.5, strokeWidth: 0 }}
+-              isAnimationActive={false}
+-              connectNulls
+-            />
+-          );
+-        case 'area':
+-          return (
+-            <Area
+-              key={key}
+-              type="monotone"
+-              dataKey={key}
+-              stroke={color}
+-              fill={color}
+-              fillOpacity={chart.stacked ? 0.35 : 0.14}
+-              strokeWidth={2}
+-              activeDot={{ r: 3.5, strokeWidth: 0 }}
+-              stackId={chart.stacked ? '1' : undefined}
+-              isAnimationActive={false}
+-              connectNulls
+-            />
+-          );
+-        case 'bar':
+-          return (
+-            <Bar
+-              key={key}
+-              dataKey={key}
+-              fill={color}
+-              radius={chart.stacked ? 0 : [4, 4, 0, 0]}
+-              maxBarSize={28}
+-              stackId={chart.stacked ? '1' : undefined}
+-              isAnimationActive={false}
+-            />
+-          );
+-      }
+-    });
+-
+-    const axes = (
+-      <>
+-        <CartesianGrid vertical={false} className="stroke-border" />
+-        <XAxis
+-          dataKey="timeLabel"
+-          tick={{ fontSize: 10.5, fill: 'var(--dim)' }}
+-          tickLine={false}
+-          axisLine={false}
+-          tickMargin={8}
+-          minTickGap={16}
+-        />
+-        <YAxis
+-          tickFormatter={tickFormatter}
+-          tick={{ fontSize: 10.5, fill: 'var(--dim)' }}
+-          tickLine={false}
+-          axisLine={false}
+-          width={56}
+-        />
+-        <Tooltip
+-          cursor={chart.kind === 'bar' ? { fill: 'var(--muted)', opacity: 0.6 } : { stroke: 'var(--input)' }}
+-          content={({ active, payload, label }) => (
+-            <ChartTooltipContent
+-              active={active}
+-              payload={payload}
+-              label={label as string}
+-              formatter={tooltipFormatter}
+-            />
+-          )}
+-        />
+-      </>
+-    );
+-
+-    switch (chart.kind) {
+-      case 'line':
+-        return (
+-          <LineChart {...commonProps}>
+-            {axes}
+-            {seriesElements}
+-          </LineChart>
+-        );
+-      case 'area':
+-        return (
+-          <AreaChart {...commonProps}>
+-            {axes}
+-            {seriesElements}
+-          </AreaChart>
+-        );
+-      case 'bar':
+-        return (
+-          <BarChart {...commonProps}>
+-            {axes}
+-            {seriesElements}
+-          </BarChart>
+-        );
+-    }
+-  };
+-
+-  return (
+-    <Card
+-      role="figure"
+-      aria-label={chart.title}
+-      className={cn('flex flex-col gap-3 px-5 pb-3.5 pt-[18px]', toneClass.surface, className)}
+-    >
+-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+-        <div className="flex min-w-0 items-center gap-2">
+-          <h2 className="section-title truncate">{chart.title}</h2>
+-          {chart.description && <HelpTooltip content={chart.description} label={chart.title} icon={Info} />}
+-        </div>
+-        {chart.series.length > 0 && (
+-          <ul className={cn('flex flex-wrap gap-x-3.5 gap-y-1 text-[12.5px]', toneClass.muted)}>
+-            {chart.series.map((s, i) => (
+-              <li key={`${s.label}-${i}`} className="inline-flex items-center gap-1.5">
+-                <span
+-                  aria-hidden="true"
+-                  className="size-2 shrink-0 rounded-full"
+-                  style={{ backgroundColor: getChartColor(i) }}
+-                />
+-                {s.label}
+-              </li>
+-            ))}
+-          </ul>
+-        )}
+-      </div>
+-      <ChartSizedContainer fill={chart.rows === 2}>{(width, height) => renderChart(width, height)}</ChartSizedContainer>
+-    </Card>
+-  );
+-}
+diff --git a/src/features/dashboard/components/DashboardPage.tsx b/src/features/dashboard/components/DashboardPage.tsx
+deleted file mode 100644
+index 31ccca5..0000000
+--- a/src/features/dashboard/components/DashboardPage.tsx
++++ /dev/null
+@@ -1,20 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useSchemaStore } from '@/stores/schemaStore';
+-import { DashboardView } from '@/features/dashboard/components/DashboardView';
+-import type { PageProps } from '@/extensions/types';
+-
+-const DASHBOARD_PREFIX = 'Dashboard/';
+-const DEFAULT_DASHBOARD = 'overview';
+-
+-export function DashboardPage({ viewName, section }: PageProps) {
+-  const firstDashboard = useSchemaStore((s) => s.schema?.dashboards?.[0]?.id);
+-  const dashboardId = viewName.startsWith(DASHBOARD_PREFIX)
+-    ? viewName.slice(DASHBOARD_PREFIX.length)
+-    : (firstDashboard ?? DEFAULT_DASHBOARD);
+-  return <DashboardView dashboardId={dashboardId} section={section} />;
+-}
+diff --git a/src/features/dashboard/components/DashboardView.tsx b/src/features/dashboard/components/DashboardView.tsx
+deleted file mode 100644
+index 70ba99a..0000000
+--- a/src/features/dashboard/components/DashboardView.tsx
++++ /dev/null
+@@ -1,218 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useEffect, useMemo, useCallback } from 'react';
+-import { useNavigate } from 'react-router-dom';
+-import { useTranslation } from 'react-i18next';
+-import { AlertCircle } from 'lucide-react';
+-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+-import { useSchemaStore } from '@/stores/schemaStore';
+-import type { Dashboard, DashboardItem } from '../types/schema';
+-import type { Metric } from '../types/metrics';
+-import { useDashboardStore } from '../stores/dashboardStore';
+-import { useLiveMetricsStore } from '../stores/liveMetricsStore';
+-import { useClusterNodes, useHistoryMetrics } from '../queries';
+-import { useCanAccess } from '@/hooks/usePermissions';
+-import { errorMessage } from '@/lib/jmapErrors';
+-import {
+-  collectHistoryMetricIds,
+-  collectLiveMetricIds,
+-  dashboardItems,
+-  distinctNodeIds,
+-  nodeOptions,
+-  periodWindow,
+-} from '../helpers';
+-import { StatCard } from './StatCard';
+-import { DashboardChart } from './DashboardChart';
+-import { PeriodSelector } from './PeriodSelector';
+-import { NodeSelector } from './NodeSelector';
+-import { HeadlineTile } from './HeadlineTile';
+-import { RankingTile } from './RankingTile';
+-import { cn } from '@/lib/utils';
+-
+-const EMPTY_METRICS: Metric[] = [];
+-const EMPTY_ITEMS: DashboardItem[] = [];
+-
+-const SPAN_CLASSES = [
+-  'col-span-12 md:col-span-6 xl:col-span-1',
+-  'col-span-12 md:col-span-6 xl:col-span-2',
+-  'col-span-12 md:col-span-6 xl:col-span-3',
+-  'col-span-12 md:col-span-6 xl:col-span-4',
+-  'col-span-12 xl:col-span-5',
+-  'col-span-12 xl:col-span-6',
+-  'col-span-12 xl:col-span-7',
+-  'col-span-12 xl:col-span-8',
+-  'col-span-12 xl:col-span-9',
+-  'col-span-12 xl:col-span-10',
+-  'col-span-12 xl:col-span-11',
+-  'col-span-12',
+-] as const;
+-
+-const DEFAULT_SPAN: Record<DashboardItem['type'], number> = {
+-  stat: 3,
+-  chart: 6,
+-  headline: 4,
+-  ranking: 4,
+-};
+-
+-function placementClass(item: DashboardItem): string {
+-  return cn(SPAN_CLASSES[(item.span ?? DEFAULT_SPAN[item.type]) - 1], item.rows === 2 && 'xl:row-span-2');
+-}
+-
+-interface DashboardViewProps {
+-  dashboardId: string;
+-  section: string;
+-}
+-
+-export function DashboardView({ dashboardId, section }: DashboardViewProps) {
+-  const { t } = useTranslation();
+-  const navigate = useNavigate();
+-  const schema = useSchemaStore((s) => s.schema);
+-  const period = useDashboardStore((s) => s.period);
+-  const nodeId = useDashboardStore((s) => s.nodeId);
+-  const setNodeId = useDashboardStore((s) => s.setNodeId);
+-  const canReadNodes = useCanAccess('x:ClusterNode', 'Get');
+-  const subscribeLive = useLiveMetricsStore((s) => s.subscribe);
+-  const unsubscribeLive = useLiveMetricsStore((s) => s.unsubscribe);
+-  const liveStatus = useLiveMetricsStore((s) => s.status);
+-  const liveError = useLiveMetricsStore((s) => s.error);
+-
+-  const dashboards = useMemo<Dashboard[]>(() => schema?.dashboards ?? [], [schema]);
+-  const dashboard = dashboards.find((d) => d.id === dashboardId);
+-
+-  useEffect(() => {
+-    if (!dashboard && dashboards.length > 0) {
+-      navigate(`/${section}/Dashboard/${dashboards[0].id}`, { replace: true });
+-    }
+-  }, [dashboard, dashboards, navigate, section]);
+-
+-  const items = useMemo(() => (dashboard ? dashboardItems(dashboard) : EMPTY_ITEMS), [dashboard]);
+-  const historyIds = useMemo(() => collectHistoryMetricIds(items), [items]);
+-  const liveIds = useMemo(() => collectLiveMetricIds(items), [items]);
+-
+-  const history = useHistoryMetrics(period, historyIds, nodeId);
+-  const allNodesHistory = useHistoryMetrics(period, historyIds, null, nodeId === null);
+-  const clusterNodes = useClusterNodes(canReadNodes);
+-  const historySamples = history.data?.metrics ?? EMPTY_METRICS;
+-  const historyWindow = history.data?.window ?? periodWindow(period);
+-  const nodes = nodeOptions(
+-    clusterNodes.data,
+-    distinctNodeIds(allNodesHistory.data?.metrics ?? historySamples),
+-    nodeId,
+-  );
+-  const showNodeSelector = nodes.length > 1 || nodeId !== null;
+-
+-  useEffect(() => {
+-    if (liveIds.size > 0) {
+-      subscribeLive(liveIds);
+-    }
+-    return () => {
+-      unsubscribeLive();
+-    };
+-  }, [liveIds, subscribeLive, unsubscribeLive]);
+-
+-  const isLoading = history.isFetching;
+-  const { refetch: refetchHistory } = history;
+-
+-  const handleRefresh = useCallback(() => {
+-    if (historyIds.size > 0) void refetchHistory();
+-  }, [historyIds, refetchHistory]);
+-
+-  if (!dashboard) {
+-    if (dashboards.length === 0) {
+-      return (
+-        <div className="rounded-2xl bg-muted p-10 text-center text-muted-foreground">
+-          {t('dashboard.noDashboards', 'No dashboards configured.')}
+-        </div>
+-      );
+-    }
+-    return null;
+-  }
+-
+-  return (
+-    <div className="space-y-3.5">
+-      <div className="flex flex-wrap items-end justify-between gap-4 px-1 pb-1 pt-3">
+-        {dashboards.length > 1 && (
+-          <Tabs
+-            className="min-w-0 max-w-full"
+-            value={dashboardId}
+-            onValueChange={(id) => navigate(`/${section}/Dashboard/${id}`)}
+-          >
+-            <TabsList className="max-w-full justify-start overflow-x-auto">
+-              {dashboards.map((d) => (
+-                <TabsTrigger key={d.id} value={d.id}>
+-                  {d.label}
+-                </TabsTrigger>
+-              ))}
+-            </TabsList>
+-          </Tabs>
+-        )}
+-        {dashboards.length === 1 && <h1 className="page-title">{dashboard.label}</h1>}
+-
+-        <div className="ml-auto flex flex-wrap items-center gap-2">
+-          {showNodeSelector && <NodeSelector nodes={nodes} value={nodeId} onChange={setNodeId} />}
+-          <PeriodSelector onRefresh={handleRefresh} loading={isLoading} />
+-        </div>
+-      </div>
+-
+-      {history.isError && (
+-        <div
+-          role="alert"
+-          className="flex items-center gap-2 rounded-xl bg-destructive-soft p-4 text-sm text-destructive"
+-        >
+-          <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
+-          {errorMessage(history.error, t('dashboard.failedFetchMetrics', 'Failed to fetch metrics'))}
+-        </div>
+-      )}
+-
+-      {liveStatus === 'error' && liveError && (
+-        <div
+-          role="alert"
+-          className="flex items-center gap-2 rounded-xl bg-destructive-soft p-4 text-sm text-destructive"
+-        >
+-          <AlertCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
+-          {liveError}
+-        </div>
+-      )}
+-
+-      {items.length > 0 && (
+-        <div className="grid grid-flow-row-dense grid-cols-12 gap-3.5 xl:grid-flow-row">
+-          {items.map((item, i) => {
+-            const key = `${item.type}-${item.title}-${i}`;
+-            const className = placementClass(item);
+-            switch (item.type) {
+-              case 'stat':
+-                return (
+-                  <StatCard
+-                    key={key}
+-                    card={item}
+-                    className={className}
+-                    historySamples={historySamples}
+-                    historyWindow={historyWindow}
+-                  />
+-                );
+-              case 'chart':
+-                return (
+-                  <DashboardChart
+-                    key={key}
+-                    chart={item}
+-                    className={className}
+-                    historySamples={historySamples}
+-                    historyWindow={historyWindow}
+-                    period={period}
+-                  />
+-                );
+-              case 'headline':
+-                return <HeadlineTile key={key} headline={item} className={className} historySamples={historySamples} />;
+-              case 'ranking':
+-                return <RankingTile key={key} ranking={item} className={className} historySamples={historySamples} />;
+-            }
+-          })}
+-        </div>
+-      )}
+-    </div>
+-  );
+-}
+diff --git a/src/features/dashboard/components/HeadlineTile.tsx b/src/features/dashboard/components/HeadlineTile.tsx
+deleted file mode 100644
+index 07f7416..0000000
+--- a/src/features/dashboard/components/HeadlineTile.tsx
++++ /dev/null
+@@ -1,46 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useTranslation } from 'react-i18next';
+-import { Card } from '@/components/ui/card';
+-import { formatPercent } from '@/lib/format';
+-import { cn } from '@/lib/utils';
+-import type { Headline, Placement } from '../types/schema';
+-import type { Metric } from '../types/metrics';
+-import { headlineRatio } from '../helpers';
+-import { toneClasses } from './tone';
+-import { TileHeader } from './TileHeader';
+-
+-interface HeadlineTileProps {
+-  headline: Headline & Placement;
+-  className?: string;
+-  historySamples: Metric[];
+-}
+-
+-export function HeadlineTile({ headline, className, historySamples }: HeadlineTileProps) {
+-  const { t } = useTranslation();
+-  const toneClass = toneClasses(headline.tone);
+-  const ratio = headlineRatio(headline, historySamples);
+-
+-  return (
+-    <Card
+-      role="figure"
+-      aria-label={headline.title}
+-      className={cn('flex min-h-[148px] flex-col gap-3 px-5 pb-5 pt-[18px]', toneClass.surface, className)}
+-    >
+-      <TileHeader icon={headline.icon} title={headline.title} badgeClass={toneClass.badge} />
+-      <div
+-        data-slot="headline-value"
+-        className="font-display text-[2.75rem] font-[750] leading-none tracking-[-0.035em] tabular-nums"
+-      >
+-        {ratio === null ? t('dashboard.noData', 'No data') : formatPercent(ratio * 100)}
+-      </div>
+-      {headline.description && (
+-        <p className={cn('text-[13px] leading-relaxed', toneClass.muted)}>{headline.description}</p>
+-      )}
+-    </Card>
+-  );
+-}
+diff --git a/src/features/dashboard/components/NodeSelector.tsx b/src/features/dashboard/components/NodeSelector.tsx
+deleted file mode 100644
+index 4ae76c8..0000000
+--- a/src/features/dashboard/components/NodeSelector.tsx
++++ /dev/null
+@@ -1,50 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useTranslation } from 'react-i18next';
+-import { Server } from 'lucide-react';
+-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+-import type { ClusterNodeInfo } from '../types/metrics';
+-
+-const ALL_NODES = 'all';
+-
+-interface NodeSelectorProps {
+-  nodes: ClusterNodeInfo[];
+-  value: number | null;
+-  onChange: (nodeId: number | null) => void;
+-}
+-
+-export function NodeSelector({ nodes, value, onChange }: NodeSelectorProps) {
+-  const { t } = useTranslation();
+-
+-  const handleChange = (raw: string) => {
+-    if (raw === ALL_NODES) {
+-      onChange(null);
+-      return;
+-    }
+-    const nodeId = Number(raw);
+-    if (Number.isInteger(nodeId)) onChange(nodeId);
+-  };
+-
+-  return (
+-    <Select value={value === null ? ALL_NODES : String(value)} onValueChange={handleChange}>
+-      <SelectTrigger variant="pill" aria-label={t('dashboard.node', 'Node')}>
+-        <Server aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+-        <SelectValue />
+-      </SelectTrigger>
+-      <SelectContent>
+-        <SelectItem value={ALL_NODES}>{t('dashboard.allNodes', 'All nodes')}</SelectItem>
+-        {nodes.map((node) => (
+-          <SelectItem key={node.nodeId} value={String(node.nodeId)}>
+-            {node.hostname
+-              ? t('dashboard.nodeWithHost', '{{hostname}} ({{id}})', { hostname: node.hostname, id: node.nodeId })
+-              : t('dashboard.nodeNumber', 'Node {{id}}', { id: node.nodeId })}
+-          </SelectItem>
+-        ))}
+-      </SelectContent>
+-    </Select>
+-  );
+-}
+diff --git a/src/features/dashboard/components/PeriodSelector.tsx b/src/features/dashboard/components/PeriodSelector.tsx
+deleted file mode 100644
+index 883f320..0000000
+--- a/src/features/dashboard/components/PeriodSelector.tsx
++++ /dev/null
+@@ -1,126 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useState } from 'react';
+-import { useTranslation } from 'react-i18next';
+-import { Calendar, CalendarClock, RefreshCw } from 'lucide-react';
+-import { Button } from '@/components/ui/button';
+-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+-import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover';
+-import { Input } from '@/components/ui/input';
+-import { Label } from '@/components/ui/label';
+-import { cn } from '@/lib/utils';
+-import { useDashboardStore } from '../stores/dashboardStore';
+-import type { PresetKey } from '../types/metrics';
+-import { presetLabel, PRESET_KEYS } from '../types/metrics';
+-
+-interface PeriodSelectorProps {
+-  onRefresh: () => void;
+-  loading?: boolean;
+-}
+-
+-export function PeriodSelector({ onRefresh, loading }: PeriodSelectorProps) {
+-  const { t } = useTranslation();
+-  const period = useDashboardStore((s) => s.period);
+-  const setPreset = useDashboardStore((s) => s.setPreset);
+-  const setPeriod = useDashboardStore((s) => s.setPeriod);
+-  const [customOpen, setCustomOpen] = useState(false);
+-  const [customFrom, setCustomFrom] = useState('');
+-  const [customTo, setCustomTo] = useState('');
+-
+-  const currentValue = period.kind === 'preset' ? period.preset : 'custom';
+-
+-  const handleSelectChange = (value: string) => {
+-    if (value === 'custom') {
+-      setCustomOpen(true);
+-    } else {
+-      setPreset(value as PresetKey);
+-    }
+-  };
+-
+-  const customValid = !!customFrom && !!customTo && new Date(customFrom) < new Date(customTo);
+-
+-  const handleApplyCustom = () => {
+-    if (customValid) {
+-      setPeriod({
+-        kind: 'custom',
+-        from: new Date(customFrom),
+-        to: new Date(customTo),
+-      });
+-      setCustomOpen(false);
+-    }
+-  };
+-
+-  return (
+-    <div className="flex items-center gap-2">
+-      <Popover open={customOpen} onOpenChange={setCustomOpen}>
+-        <PopoverAnchor>
+-          <Select value={currentValue} onValueChange={handleSelectChange}>
+-            <SelectTrigger variant="pill" aria-label={t('dashboard.period', 'Period')}>
+-              <CalendarClock aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+-              <SelectValue />
+-            </SelectTrigger>
+-            <SelectContent>
+-              {PRESET_KEYS.map((key) => (
+-                <SelectItem key={key} value={key}>
+-                  {presetLabel(t, key)}
+-                </SelectItem>
+-              ))}
+-              <SelectItem value="custom">
+-                <div className="flex items-center gap-2">
+-                  <Calendar className="h-3.5 w-3.5" />
+-                  {t('dashboard.customEllipsis', 'Custom...')}
+-                </div>
+-              </SelectItem>
+-            </SelectContent>
+-          </Select>
+-        </PopoverAnchor>
+-
+-        <PopoverContent className="w-72 p-4" align="end">
+-          <div className="space-y-3">
+-            <h4 className="section-title text-sm">{t('dashboard.customRange', 'Custom range')}</h4>
+-            <div className="space-y-2">
+-              <Label htmlFor="custom-from" className="text-xs">
+-                {t('dashboard.from', 'From')}
+-              </Label>
+-              <Input
+-                id="custom-from"
+-                type="datetime-local"
+-                value={customFrom}
+-                onChange={(e) => setCustomFrom(e.target.value)}
+-              />
+-            </div>
+-            <div className="space-y-2">
+-              <Label htmlFor="custom-to" className="text-xs">
+-                {t('dashboard.to', 'To')}
+-              </Label>
+-              <Input
+-                id="custom-to"
+-                type="datetime-local"
+-                value={customTo}
+-                onChange={(e) => setCustomTo(e.target.value)}
+-              />
+-            </div>
+-            <Button size="sm" className="w-full" onClick={handleApplyCustom} disabled={!customValid}>
+-              {t('common.apply', 'Apply')}
+-            </Button>
+-          </div>
+-        </PopoverContent>
+-      </Popover>
+-
+-      <Button
+-        variant="outline"
+-        size="icon"
+-        onClick={onRefresh}
+-        disabled={loading}
+-        className="size-8"
+-        aria-label={t('dashboard.refresh', 'Refresh')}
+-      >
+-        <RefreshCw aria-hidden="true" className={cn('size-4', loading && 'animate-spin')} />
+-      </Button>
+-    </div>
+-  );
+-}
+diff --git a/src/features/dashboard/components/RankingTile.tsx b/src/features/dashboard/components/RankingTile.tsx
+deleted file mode 100644
+index c4f6a4e..0000000
+--- a/src/features/dashboard/components/RankingTile.tsx
++++ /dev/null
+@@ -1,62 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { Card } from '@/components/ui/card';
+-import { getChartColor } from '@/components/ui/chart';
+-import { cn } from '@/lib/utils';
+-import type { Ranking, Placement } from '../types/schema';
+-import type { Metric } from '../types/metrics';
+-import { formatValue, rankingEntries } from '../helpers';
+-import { toneClasses } from './tone';
+-import { TileHeader } from './TileHeader';
+-
+-interface RankingTileProps {
+-  ranking: Ranking & Placement;
+-  className?: string;
+-  historySamples: Metric[];
+-}
+-
+-export function RankingTile({ ranking, className, historySamples }: RankingTileProps) {
+-  const toneClass = toneClasses(ranking.tone);
+-  const entries = rankingEntries(ranking, historySamples);
+-  const max = entries.reduce((m, e) => Math.max(m, e.value), 0);
+-  const format = ranking.valueFormat ?? 'number';
+-
+-  return (
+-    <Card
+-      role="figure"
+-      aria-label={ranking.title}
+-      className={cn('flex flex-col gap-3.5 px-5 pb-5 pt-[18px]', toneClass.surface, className)}
+-    >
+-      <TileHeader
+-        icon={ranking.icon}
+-        title={ranking.title}
+-        description={ranking.description}
+-        badgeClass={toneClass.badge}
+-      />
+-      <ul className="grid gap-2.5">
+-        {entries.map((entry, i) => (
+-          <li
+-            key={entry.label}
+-            className="grid grid-cols-[minmax(0,7.5rem)_minmax(0,1fr)_minmax(3.5rem,auto)] items-center gap-3 text-[13px]"
+-          >
+-            <span className="truncate">{entry.label}</span>
+-            <span className={cn('h-2 overflow-hidden rounded-full', toneClass.track)} aria-hidden="true">
+-              <span
+-                className="block h-full rounded-full"
+-                style={{
+-                  width: max > 0 ? `${(entry.value / max) * 100}%` : '0%',
+-                  backgroundColor: getChartColor(i),
+-                }}
+-              />
+-            </span>
+-            <span className={cn('text-right tabular-nums', toneClass.muted)}>{formatValue(entry.value, format)}</span>
+-          </li>
+-        ))}
+-      </ul>
+-    </Card>
+-  );
+-}
+diff --git a/src/features/dashboard/components/StatCard.tsx b/src/features/dashboard/components/StatCard.tsx
+deleted file mode 100644
+index cc11518..0000000
+--- a/src/features/dashboard/components/StatCard.tsx
++++ /dev/null
+@@ -1,143 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useMemo } from 'react';
+-import { useTranslation } from 'react-i18next';
+-import { ArrowDownRight, ArrowUpRight, HelpCircle, Info, Minus } from 'lucide-react';
+-import { DynamicIcon } from '@/components/common/DynamicIcon';
+-import { LineChart, Line } from 'recharts';
+-import { Card } from '@/components/ui/card';
+-import { HelpTooltip } from '@/components/common/HelpTooltip';
+-import type { Card as CardSchema, Placement } from '../types/schema';
+-import type { Metric } from '../types/metrics';
+-import { cardValue, deltaSentiment, formatValue, sparklineData, computeDelta } from '../helpers';
+-import { useLiveMetricsStore } from '../stores/liveMetricsStore';
+-import { getChartColor } from '@/components/ui/chart';
+-import { formatPercent } from '@/lib/format';
+-import { cn } from '@/lib/utils';
+-import { toneClasses } from './tone';
+-
+-function DeltaBadge({
+-  pct,
+-  direction,
+-  className,
+-}: {
+-  pct: number;
+-  direction: 'up' | 'down' | 'neutral';
+-  className: string;
+-}) {
+-  const { t } = useTranslation();
+-  const value = formatPercent(Math.abs(pct), Number.isInteger(pct) ? 0 : 1);
+-  const label =
+-    direction === 'up'
+-      ? t('dashboard.deltaUp', 'Up {{value}}', { value })
+-      : direction === 'down'
+-        ? t('dashboard.deltaDown', 'Down {{value}}', { value })
+-        : t('dashboard.deltaNone', 'No change');
+-  const Icon = direction === 'up' ? ArrowUpRight : direction === 'down' ? ArrowDownRight : Minus;
+-  return (
+-    <span
+-      className={cn(
+-        'inline-flex h-[22px] items-center gap-1 rounded-full px-2 text-xs font-semibold tabular-nums',
+-        className,
+-      )}
+-    >
+-      <span className="sr-only">{label}</span>
+-      <Icon aria-hidden="true" className="size-3" />
+-      {direction !== 'neutral' && <span aria-hidden="true">{value}</span>}
+-    </span>
+-  );
+-}
+-
+-interface StatCardProps {
+-  card: CardSchema & Placement;
+-  className?: string;
+-  historySamples: Metric[];
+-  historyWindow: { from: Date; to: Date };
+-}
+-
+-export function StatCard({ card, className, historySamples, historyWindow }: StatCardProps) {
+-  const toneClass = toneClasses(card.tone);
+-  const liveSnapshot = useLiveMetricsStore((s) => s.snapshot);
+-
+-  const value = useMemo(() => {
+-    if (card.source === 'live') {
+-      const liveSamples = card.metrics.map((id) => liveSnapshot.get(id)).filter((m): m is Metric => m !== undefined);
+-      return cardValue(card, liveSamples);
+-    }
+-    return cardValue(card, historySamples);
+-  }, [card, liveSnapshot, historySamples]);
+-
+-  const formattedValue = formatValue(value, card.format);
+-
+-  const { from, to } = historyWindow;
+-
+-  const sparkline = useMemo(() => {
+-    if (card.source !== 'history' || !card.sparkline) return null;
+-    return sparklineData(card, historySamples, from, to).map((v, i) => ({
+-      v,
+-      i,
+-    }));
+-  }, [card, historySamples, from, to]);
+-
+-  const delta = useMemo(() => {
+-    if (card.source !== 'history' || !card.delta) return null;
+-    return computeDelta(card, historySamples, from, to);
+-  }, [card, historySamples, from, to]);
+-
+-  return (
+-    <Card
+-      role="group"
+-      aria-label={card.title}
+-      className={cn('flex min-h-[148px] flex-col gap-2.5 px-5 pb-4 pt-[18px]', toneClass.surface, className)}
+-    >
+-      <div className={cn('flex min-w-0 items-center gap-2.5 text-[13px] font-medium', toneClass.muted)}>
+-        <span className={cn('grid size-9 shrink-0 place-items-center rounded-[11px]', toneClass.badge)}>
+-          <DynamicIcon name={card.icon} fallback={HelpCircle} className="size-[17px]" />
+-        </span>
+-        <span className="min-w-0 truncate">{card.title}</span>
+-        {card.description && <HelpTooltip content={card.description} label={card.title} icon={Info} />}
+-      </div>
+-
+-      <div
+-        data-slot="stat-value"
+-        className="font-display text-[1.75rem] font-bold leading-none tracking-[-0.03em] tabular-nums"
+-      >
+-        {formattedValue}
+-      </div>
+-
+-      {(delta || sparkline) && (
+-        <div className="mt-auto flex items-end justify-between gap-3">
+-          {delta && (
+-            <DeltaBadge
+-              pct={delta.pct}
+-              direction={delta.direction}
+-              className={toneClass.sentiment[deltaSentiment(delta.direction, card.polarity)]}
+-            />
+-          )}
+-          {sparkline && (
+-            <LineChart
+-              className="ml-auto"
+-              width={120}
+-              height={36}
+-              data={sparkline}
+-              margin={{ top: 2, right: 2, bottom: 2, left: 2 }}
+-            >
+-              <Line
+-                type="monotone"
+-                dataKey="v"
+-                stroke={toneClass.accentColor ?? getChartColor(0)}
+-                strokeWidth={2}
+-                dot={false}
+-                isAnimationActive={false}
+-              />
+-            </LineChart>
+-          )}
+-        </div>
+-      )}
+-    </Card>
+-  );
+-}
+diff --git a/src/features/dashboard/components/TileHeader.tsx b/src/features/dashboard/components/TileHeader.tsx
+deleted file mode 100644
+index a941615..0000000
+--- a/src/features/dashboard/components/TileHeader.tsx
++++ /dev/null
+@@ -1,34 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { HelpCircle, Info } from 'lucide-react';
+-import { DynamicIcon } from '@/components/common/DynamicIcon';
+-import { HelpTooltip } from '@/components/common/HelpTooltip';
+-import { cn } from '@/lib/utils';
+-
+-export function TileHeader({
+-  icon,
+-  title,
+-  description,
+-  badgeClass,
+-}: {
+-  icon?: string;
+-  title: string;
+-  description?: string;
+-  badgeClass: string;
+-}) {
+-  return (
+-    <div className="flex min-w-0 items-center gap-2.5">
+-      {icon && (
+-        <span className={cn('grid size-9 shrink-0 place-items-center rounded-[11px]', badgeClass)}>
+-          <DynamicIcon name={icon} fallback={HelpCircle} className="size-[17px]" />
+-        </span>
+-      )}
+-      <h2 className="section-title truncate">{title}</h2>
+-      {description && <HelpTooltip content={description} label={title} icon={Info} />}
+-    </div>
+-  );
+-}
+diff --git a/src/features/dashboard/components/tone.ts b/src/features/dashboard/components/tone.ts
+deleted file mode 100644
+index 78a7ccb..0000000
+--- a/src/features/dashboard/components/tone.ts
++++ /dev/null
+@@ -1,72 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import type { Tone } from '../types/schema';
+-import type { DeltaSentiment } from '../helpers';
+-
+-interface ToneClasses {
+-  surface: string;
+-  badge: string;
+-  muted: string;
+-  track: string;
+-  accentColor: string | undefined;
+-  sentiment: Record<DeltaSentiment, string>;
+-}
+-
+-const TONES: Record<Tone | 'default', ToneClasses> = {
+-  default: {
+-    surface: '',
+-    badge: 'bg-highlight text-highlight-foreground',
+-    muted: 'text-muted-foreground',
+-    track: 'bg-muted',
+-    accentColor: undefined,
+-    sentiment: {
+-      good: 'bg-success-soft text-success',
+-      bad: 'bg-destructive-soft text-destructive',
+-      neutral: 'bg-muted text-muted-foreground',
+-    },
+-  },
+-  flat: {
+-    surface: 'bg-muted shadow-none',
+-    badge: 'bg-card text-highlight-foreground',
+-    muted: 'text-muted-foreground',
+-    track: 'bg-card',
+-    accentColor: undefined,
+-    sentiment: {
+-      good: 'bg-card text-success',
+-      bad: 'bg-card text-destructive',
+-      neutral: 'bg-card text-muted-foreground',
+-    },
+-  },
+-  accent: {
+-    surface: 'bg-highlight shadow-none',
+-    badge: 'bg-card text-highlight-foreground',
+-    muted: 'text-foreground/70',
+-    track: 'bg-card',
+-    accentColor: undefined,
+-    sentiment: {
+-      good: 'bg-card text-success',
+-      bad: 'bg-card text-destructive',
+-      neutral: 'bg-card text-muted-foreground',
+-    },
+-  },
+-  ink: {
+-    surface: 'bg-clay text-clay-foreground shadow-none',
+-    badge: 'bg-card text-highlight-foreground',
+-    muted: 'text-clay-muted',
+-    track: 'bg-card',
+-    accentColor: undefined,
+-    sentiment: {
+-      good: 'bg-card text-success',
+-      bad: 'bg-card text-destructive',
+-      neutral: 'bg-card text-muted-foreground',
+-    },
+-  },
+-};
+-
+-export function toneClasses(tone: Tone | undefined): ToneClasses {
+-  return TONES[tone ?? 'default'];
+-}
+diff --git a/src/features/dashboard/helpers.ts b/src/features/dashboard/helpers.ts
+deleted file mode 100644
+index 8546d97..0000000
+--- a/src/features/dashboard/helpers.ts
++++ /dev/null
+@@ -1,435 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import type { ClusterNodeInfo, Metric, MetricId, Period, PresetKey } from './types/metrics';
+-import type {
+-  Aggregate,
+-  Card,
+-  Dashboard,
+-  DashboardItem,
+-  Headline,
+-  MetricFormat,
+-  MetricScope,
+-  Polarity,
+-  Ranking,
+-} from './types/schema';
+-import { PRESET_MS, BUCKET_CONFIG, CUSTOM_BUCKET_COUNT, SPARKLINE_BUCKET_COUNT } from './types/metrics';
+-import { formatCompactNumber, formatDate, formatElapsed, formatPercent, formatSize, formatTime } from '@/lib/format';
+-
+-export function periodWindow(p: Period): { from: Date; to: Date } {
+-  if (p.kind === 'custom') return { from: p.from, to: p.to };
+-  const to = new Date();
+-  const ms = PRESET_MS[p.preset];
+-  return { from: new Date(to.getTime() - ms), to };
+-}
+-
+-export function revivePeriod(raw: unknown): Period | null {
+-  if (!raw || typeof raw !== 'object') return null;
+-  const p = raw as Record<string, unknown>;
+-  if (p.kind === 'preset') {
+-    return typeof p.preset === 'string' && p.preset in PRESET_MS
+-      ? { kind: 'preset', preset: p.preset as PresetKey }
+-      : null;
+-  }
+-  if (p.kind === 'custom') {
+-    const from = new Date(p.from as string | number | Date);
+-    const to = new Date(p.to as string | number | Date);
+-    if (isNaN(from.getTime()) || isNaN(to.getTime()) || from >= to) return null;
+-    return { kind: 'custom', from, to };
+-  }
+-  return null;
+-}
+-
+-export function periodKey(p: Period): string {
+-  if (p.kind === 'custom') return `custom|${p.from.toISOString()}|${p.to.toISOString()}`;
+-  return p.preset;
+-}
+-
+-export function getBucketCount(p: Period): number {
+-  if (p.kind === 'custom') return CUSTOM_BUCKET_COUNT;
+-  return BUCKET_CONFIG[p.preset];
+-}
+-
+-function aggregate(values: number[], agg: Aggregate | undefined): number {
+-  if (values.length === 0) return 0;
+-  let sum = 0;
+-  for (const v of values) sum += v;
+-  return agg === 'avg' ? sum / values.length : sum;
+-}
+-
+-export interface MetricTarget {
+-  metrics: MetricId[];
+-  aggregate?: Aggregate;
+-  scope?: MetricScope;
+-}
+-
+-export interface CarriedGauge {
+-  nodeId: number;
+-  value: number;
+-}
+-
+-function nodeOf(m: Metric): number {
+-  return m.nodeId ?? 0;
+-}
+-
+-function timeOf(m: Metric): number {
+-  return m.timestamp ? Date.parse(m.timestamp) : NaN;
+-}
+-
+-function seriesKey(nodeId: number, metric: MetricId): string {
+-  return `${nodeId}:${metric}`;
+-}
+-
+-function pushValue(groups: Map<number, number[]>, nodeId: number, value: number) {
+-  const list = groups.get(nodeId);
+-  if (list) list.push(value);
+-  else groups.set(nodeId, [value]);
+-}
+-
+-const samplesByMetric = new WeakMap<Metric[], Map<MetricId, Metric[]>>();
+-
+-function indexSamples(samples: Metric[]): Map<MetricId, Metric[]> {
+-  let index = samplesByMetric.get(samples);
+-  if (!index) {
+-    index = new Map();
+-    for (const m of samples) {
+-      const list = index.get(m.metric);
+-      if (list) list.push(m);
+-      else index.set(m.metric, [m]);
+-    }
+-    samplesByMetric.set(samples, index);
+-  }
+-  return index;
+-}
+-
+-export function selectSamples(target: MetricTarget, samples: Metric[]): Metric[] {
+-  const index = indexSamples(samples);
+-  const unique = new Set(target.metrics);
+-  if (unique.size === 1) return index.get(target.metrics[0]) ?? [];
+-  return [...unique].flatMap((id) => index.get(id) ?? []);
+-}
+-
+-export function latestSamples(samples: Metric[]): Metric[] {
+-  const latest = new Map<string, Metric>();
+-  for (const m of samples) {
+-    const key = seriesKey(nodeOf(m), m.metric);
+-    const prev = latest.get(key);
+-    if (!prev || !(timeOf(m) < timeOf(prev))) latest.set(key, m);
+-  }
+-  return Array.from(latest.values());
+-}
+-
+-export function reduceSamples(
+-  target: MetricTarget,
+-  samples: Metric[],
+-  carried: readonly CarriedGauge[] = [],
+-): number | null {
+-  const counters: number[] = [];
+-  const histograms = new Map<MetricId, { count: number; sum: number }>();
+-  const gauges = new Map<number, number[]>();
+-
+-  for (const m of target.aggregate === 'last' ? latestSamples(samples) : samples) {
+-    switch (m['@type']) {
+-      case 'Counter':
+-        counters.push(m.count);
+-        break;
+-      case 'Histogram': {
+-        const acc = histograms.get(m.metric);
+-        if (acc) {
+-          acc.count += m.count;
+-          acc.sum += m.sum;
+-        } else {
+-          histograms.set(m.metric, { count: m.count, sum: m.sum });
+-        }
+-        break;
+-      }
+-      case 'Gauge':
+-        pushValue(gauges, nodeOf(m), m.count);
+-        break;
+-    }
+-  }
+-  for (const c of carried) pushValue(gauges, c.nodeId, c.value);
+-
+-  let result: number | null = null;
+-  if (counters.length > 0) result = aggregate(counters, target.aggregate);
+-
+-  const means: number[] = [];
+-  for (const { count, sum } of histograms.values()) {
+-    if (count > 0) means.push(sum / count);
+-  }
+-  if (means.length > 0) result = (result ?? 0) + aggregate(means, target.aggregate);
+-
+-  if (gauges.size > 0) {
+-    const perNode = (target.scope ?? 'cluster') === 'node';
+-    let combined = perNode ? 0 : -Infinity;
+-    for (const values of gauges.values()) {
+-      const v = aggregate(values, target.aggregate);
+-      combined = perNode ? combined + v : Math.max(combined, v);
+-    }
+-    result = (result ?? 0) + combined;
+-  }
+-
+-  return result;
+-}
+-
+-function median(sorted: number[]): number {
+-  const mid = sorted.length >> 1;
+-  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+-}
+-
+-export function inferSamplingIntervals(samples: Metric[]): Map<string, number> {
+-  const times = new Map<string, number[]>();
+-  for (const m of samples) {
+-    if (m['@type'] !== 'Gauge') continue;
+-    const t = timeOf(m);
+-    if (Number.isNaN(t)) continue;
+-    const key = seriesKey(nodeOf(m), m.metric);
+-    const list = times.get(key);
+-    if (list) list.push(t);
+-    else times.set(key, [t]);
+-  }
+-
+-  const intervals = new Map<string, number>();
+-  for (const [key, list] of times) {
+-    if (list.length < 2) continue;
+-    list.sort((a, b) => a - b);
+-    const gaps: number[] = [];
+-    for (let i = 1; i < list.length; i++) {
+-      const gap = list[i] - list[i - 1];
+-      if (gap > 0) gaps.push(gap);
+-    }
+-    if (gaps.length === 0) continue;
+-    gaps.sort((a, b) => a - b);
+-    intervals.set(key, median(gaps));
+-  }
+-  return intervals;
+-}
+-
+-export function bucketValues(
+-  target: MetricTarget,
+-  samples: Metric[],
+-  from: Date,
+-  to: Date,
+-  bucketCount: number,
+-): (number | null)[] {
+-  const selected = selectSamples(target, samples);
+-  const buckets = bucketize(selected, from, to, bucketCount);
+-  const intervals = (target.scope ?? 'cluster') === 'node' ? inferSamplingIntervals(selected) : null;
+-  if (!intervals || intervals.size === 0) return buckets.map((bucket) => reduceSamples(target, bucket));
+-
+-  const width = (to.getTime() - from.getTime()) / bucketCount;
+-  const last = new Map<string, { nodeId: number; time: number; value: number }>();
+-
+-  return buckets.map((bucket, i) => {
+-    const start = from.getTime() + width * i;
+-    const latest = new Map<string, { nodeId: number; time: number; value: number }>();
+-    for (const m of bucket) {
+-      if (m['@type'] !== 'Gauge') continue;
+-      const nodeId = nodeOf(m);
+-      const key = seriesKey(nodeId, m.metric);
+-      const time = timeOf(m);
+-      const prev = latest.get(key);
+-      if (!prev || time >= prev.time) latest.set(key, { nodeId, time, value: m.count });
+-    }
+-
+-    const carried: CarriedGauge[] = [];
+-    for (const [key, prev] of last) {
+-      if (latest.has(key)) continue;
+-      const interval = intervals.get(key);
+-      if (interval !== undefined && start - prev.time < interval) {
+-        carried.push({ nodeId: prev.nodeId, value: prev.value });
+-      }
+-    }
+-    for (const [key, cur] of latest) last.set(key, cur);
+-
+-    return reduceSamples(target, bucket, carried);
+-  });
+-}
+-
+-export function chartBucketValues(
+-  target: MetricTarget,
+-  samples: Metric[],
+-  from: Date,
+-  to: Date,
+-  bucketCount: number,
+-  stacked: boolean,
+-): (number | null)[] {
+-  const values = bucketValues(target, samples, from, to, bucketCount);
+-  const index = indexSamples(samples);
+-  const kind = target.metrics.map((id) => index.get(id)?.[0]).find((m) => m !== undefined)?.['@type'];
+-  if (kind === 'Gauge') {
+-    if (!stacked) return values;
+-    let lastSeen = 0;
+-    return values.map((v) => {
+-      if (v !== null) lastSeen = v;
+-      return lastSeen;
+-    });
+-  }
+-  if (kind === 'Histogram' && !stacked) return values;
+-  return values.map((v) => v ?? 0);
+-}
+-
+-export function cardValue(card: Card, samples: Metric[]): number {
+-  return reduceSamples(card, selectSamples(card, samples)) ?? 0;
+-}
+-
+-export function bucketize(samples: Metric[], from: Date, to: Date, bucketCount: number): Metric[][] {
+-  const buckets: Metric[][] = Array.from({ length: bucketCount }, () => []);
+-  const start = from.getTime();
+-  const end = to.getTime();
+-  const span = end - start;
+-  if (span <= 0) return buckets;
+-  for (const m of samples) {
+-    const t = timeOf(m);
+-    if (Number.isNaN(t) || t < start || t > end) continue;
+-    const idx = Math.min(bucketCount - 1, Math.floor(((t - start) / span) * bucketCount));
+-    buckets[idx].push(m);
+-  }
+-  return buckets;
+-}
+-
+-export function bucketTimestamps(from: Date, to: Date, bucketCount: number): Date[] {
+-  const span = to.getTime() - from.getTime();
+-  const width = span / bucketCount;
+-  return Array.from({ length: bucketCount }, (_, i) => new Date(from.getTime() + width * (i + 0.5)));
+-}
+-
+-export function computeDelta(
+-  card: Card,
+-  samples: Metric[],
+-  from: Date,
+-  to: Date,
+-): { pct: number; direction: 'up' | 'down' | 'neutral' } | null {
+-  const mid = (from.getTime() + to.getTime()) / 2;
+-  const firstHalf: Metric[] = [];
+-  const secondHalf: Metric[] = [];
+-  for (const m of selectSamples(card, samples)) {
+-    const t = timeOf(m);
+-    if (Number.isNaN(t)) continue;
+-    (t < mid ? firstHalf : secondHalf).push(m);
+-  }
+-
+-  const first = reduceSamples(card, firstHalf) ?? 0;
+-  const second = reduceSamples(card, secondHalf) ?? 0;
+-
+-  if (first === 0) return null;
+-  const pct = ((second - first) / Math.abs(first)) * 100;
+-  if (pct === 0) return { pct: 0, direction: 'neutral' };
+-  return { pct: Math.round(pct * 10) / 10, direction: pct > 0 ? 'up' : 'down' };
+-}
+-
+-export function sparklineData(card: Card, samples: Metric[], from: Date, to: Date): number[] {
+-  return bucketValues(card, samples, from, to, SPARKLINE_BUCKET_COUNT).map((v) => v ?? 0);
+-}
+-
+-export function distinctNodeIds(samples: Metric[]): number[] {
+-  const ids = new Set<number>();
+-  for (const m of samples) {
+-    if (m.nodeId !== undefined) ids.add(m.nodeId);
+-  }
+-  return Array.from(ids).sort((a, b) => a - b);
+-}
+-
+-export function nodeOptions(
+-  registry: ClusterNodeInfo[] | undefined,
+-  seen: Iterable<number>,
+-  selected: number | null,
+-): ClusterNodeInfo[] {
+-  const byId = new Map<number, ClusterNodeInfo>();
+-  for (const node of registry ?? []) byId.set(node.nodeId, node);
+-  for (const nodeId of seen) {
+-    if (!byId.has(nodeId)) byId.set(nodeId, { nodeId });
+-  }
+-  if (selected !== null && !byId.has(selected)) byId.set(selected, { nodeId: selected });
+-  return Array.from(byId.values()).sort((a, b) => a.nodeId - b.nodeId);
+-}
+-
+-export function formatValue(value: number, format: MetricFormat): string {
+-  switch (format) {
+-    case 'number':
+-      return formatCompactNumber(value);
+-    case 'bytes':
+-      return formatSize(value, { compact: true });
+-    case 'duration':
+-      return formatElapsed(value);
+-    case 'percent':
+-      return formatPercent(value);
+-    default:
+-      return String(value);
+-  }
+-}
+-
+-const TICK_DATE: Intl.DateTimeFormatOptions = { month: '2-digit', day: '2-digit' };
+-
+-export function formatTimeTick(date: Date, period: Period): string {
+-  const intraday =
+-    period.kind === 'preset' ? period.preset === '24h' : period.to.getTime() - period.from.getTime() <= 86_400_000;
+-  return intraday ? formatTime(date) : formatDate(date, TICK_DATE);
+-}
+-
+-export function dashboardItems(dashboard: Dashboard): DashboardItem[] {
+-  if (dashboard.items && dashboard.items.length > 0) return dashboard.items;
+-  const charts = dashboard.charts ?? [];
+-  return [
+-    ...(dashboard.cards ?? []).map((card): DashboardItem => ({ type: 'stat', ...card })),
+-    ...charts.map((chart, i): DashboardItem => ({
+-      type: 'chart',
+-      ...chart,
+-      ...(charts.length % 2 === 1 && i === charts.length - 1 && { span: 12 }),
+-    })),
+-  ];
+-}
+-
+-function itemHistoryMetrics(item: DashboardItem): MetricId[] {
+-  switch (item.type) {
+-    case 'stat':
+-      return item.source === 'history' ? item.metrics : [];
+-    case 'chart':
+-    case 'ranking':
+-      return item.series.flatMap((series) => series.metrics);
+-    case 'headline':
+-      return [...item.numerator, ...item.denominator];
+-  }
+-}
+-
+-export function collectHistoryMetricIds(items: readonly DashboardItem[]): Set<MetricId> {
+-  return new Set(items.flatMap(itemHistoryMetrics));
+-}
+-
+-export function collectLiveMetricIds(items: readonly DashboardItem[]): Set<MetricId> {
+-  return new Set(items.flatMap((item) => (item.type === 'stat' && item.source === 'live' ? item.metrics : [])));
+-}
+-
+-export function headlineRatio(headline: Headline, samples: Metric[]): number | null {
+-  const reduce = (metrics: MetricId[]) => {
+-    const target = { metrics, aggregate: headline.aggregate, scope: headline.scope };
+-    return reduceSamples(target, selectSamples(target, samples)) ?? 0;
+-  };
+-  const denominator = reduce(headline.denominator);
+-  if (denominator <= 0) return null;
+-  return reduce(headline.numerator) / denominator;
+-}
+-
+-interface RankingEntry {
+-  label: string;
+-  value: number;
+-}
+-
+-export function rankingEntries(ranking: Ranking, samples: Metric[]): RankingEntry[] {
+-  return ranking.series
+-    .map((series) => ({ label: series.label, value: reduceSamples(series, selectSamples(series, samples)) ?? 0 }))
+-    .sort((a, b) => b.value - a.value);
+-}
+-
+-export type DeltaSentiment = 'good' | 'bad' | 'neutral';
+-
+-export function deltaSentiment(
+-  direction: 'up' | 'down' | 'neutral',
+-  polarity: Polarity = 'higherIsBetter',
+-): DeltaSentiment {
+-  if (direction === 'neutral' || polarity === 'neutral') return 'neutral';
+-  return (direction === 'up') === (polarity === 'higherIsBetter') ? 'good' : 'bad';
+-}
+diff --git a/src/features/dashboard/liveMetrics.ts b/src/features/dashboard/liveMetrics.ts
+deleted file mode 100644
+index 87ec848..0000000
+--- a/src/features/dashboard/liveMetrics.ts
++++ /dev/null
+@@ -1,24 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { parseJsonBatch } from '@/services/sse';
+-import type { Metric } from './types/metrics';
+-
+-const METRIC_TYPES = new Set(['Counter', 'Gauge', 'Histogram']);
+-
+-export function isMetric(value: unknown): value is Metric {
+-  if (!value || typeof value !== 'object') return false;
+-  const m = value as Record<string, unknown>;
+-  return (
+-    typeof m['@type'] === 'string' &&
+-    METRIC_TYPES.has(m['@type']) &&
+-    typeof m.metric === 'string' &&
+-    typeof m.count === 'number' &&
+-    (m['@type'] !== 'Histogram' || typeof m.sum === 'number')
+-  );
+-}
+-
+-export const parseMetricBatch = parseJsonBatch(isMetric);
+diff --git a/src/features/dashboard/queries.ts b/src/features/dashboard/queries.ts
+deleted file mode 100644
+index c6471f6..0000000
+--- a/src/features/dashboard/queries.ts
++++ /dev/null
+@@ -1,90 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useQuery } from '@tanstack/react-query';
+-import { jmapKeys } from '@/data/keys';
+-import { jmapQueryAllAndGet } from '@/services/jmap/client';
+-import { periodKey, periodWindow } from './helpers';
+-import type { ClusterNodeInfo, Metric, MetricId, Period } from './types/metrics';
+-
+-const HISTORY_STALE_MS = 60_000;
+-
+-export interface HistoryMetrics {
+-  metrics: Metric[];
+-  window: { from: Date; to: Date };
+-}
+-
+-export function historyMetricsKey(period: Period, ids: Set<MetricId>, nodeId: number | null = null) {
+-  return [...jmapKeys.type('x:Metric'), 'history', periodKey(period), nodeId ?? 'all', Array.from(ids).sort()] as const;
+-}
+-
+-export function historyMetricsFilter(
+-  window: { from: Date; to: Date },
+-  ids: Set<MetricId>,
+-  nodeId: number | null,
+-): Record<string, unknown> {
+-  const filter: Record<string, unknown> = {
+-    timestampIsGreaterThanOrEqual: window.from.toISOString(),
+-    timestampIsLessThanOrEqual: window.to.toISOString(),
+-    metric: Array.from(ids),
+-  };
+-  if (nodeId !== null) filter.nodeId = nodeId;
+-  return filter;
+-}
+-
+-export async function fetchHistoryMetrics(
+-  period: Period,
+-  ids: Set<MetricId>,
+-  nodeId: number | null,
+-  signal?: AbortSignal,
+-): Promise<HistoryMetrics> {
+-  const window = periodWindow(period);
+-  if (ids.size === 0) return { metrics: [], window };
+-  const { list } = await jmapQueryAllAndGet(
+-    'x:Metric',
+-    { filter: historyMetricsFilter(window, ids, nodeId) },
+-    undefined,
+-    { signal },
+-  );
+-  return { metrics: list as unknown as Metric[], window };
+-}
+-
+-export function useHistoryMetrics(period: Period, ids: Set<MetricId>, nodeId: number | null = null, enabled = true) {
+-  return useQuery({
+-    queryKey: historyMetricsKey(period, ids, nodeId),
+-    queryFn: ({ signal }) => fetchHistoryMetrics(period, ids, nodeId, signal),
+-    enabled: enabled && ids.size > 0,
+-    staleTime: HISTORY_STALE_MS,
+-    placeholderData: (previous) => previous,
+-  });
+-}
+-
+-export function clusterNodesKey() {
+-  return [...jmapKeys.type('x:ClusterNode'), 'dashboardNodes'] as const;
+-}
+-
+-export function parseClusterNodes(list: Record<string, unknown>[]): ClusterNodeInfo[] {
+-  const nodes: ClusterNodeInfo[] = [];
+-  for (const item of list) {
+-    const nodeId = item.nodeId;
+-    if (typeof nodeId !== 'number' || !Number.isInteger(nodeId)) continue;
+-    const hostname = typeof item.hostname === 'string' && item.hostname !== '' ? item.hostname : undefined;
+-    nodes.push({ nodeId, hostname });
+-  }
+-  return nodes.sort((a, b) => a.nodeId - b.nodeId);
+-}
+-
+-export function useClusterNodes(enabled: boolean) {
+-  return useQuery({
+-    queryKey: clusterNodesKey(),
+-    queryFn: async ({ signal }) => {
+-      const { list } = await jmapQueryAllAndGet('x:ClusterNode', {}, ['nodeId', 'hostname'], { signal });
+-      return parseClusterNodes(list);
+-    },
+-    enabled,
+-    staleTime: HISTORY_STALE_MS,
+-  });
+-}
+diff --git a/src/features/dashboard/stores/dashboardStore.ts b/src/features/dashboard/stores/dashboardStore.ts
+deleted file mode 100644
+index 26cce20..0000000
+--- a/src/features/dashboard/stores/dashboardStore.ts
++++ /dev/null
+@@ -1,40 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { create } from 'zustand';
+-import { persist } from 'zustand/middleware';
+-import type { Period, PresetKey } from '../types/metrics';
+-import { revivePeriod } from '../helpers';
+-
+-interface DashboardState {
+-  period: Period;
+-  setPeriod: (period: Period) => void;
+-  setPreset: (preset: PresetKey) => void;
+-  nodeId: number | null;
+-  setNodeId: (nodeId: number | null) => void;
+-}
+-
+-export const useDashboardStore = create<DashboardState>()(
+-  persist(
+-    (set) => ({
+-      period: { kind: 'preset', preset: '24h' } as Period,
+-
+-      setPeriod: (period) => set({ period }),
+-      setPreset: (preset) => set({ period: { kind: 'preset', preset } }),
+-
+-      nodeId: null,
+-      setNodeId: (nodeId) => set({ nodeId }),
+-    }),
+-    {
+-      name: 'dashboard.period',
+-      partialize: (state) => ({ period: state.period }),
+-      merge: (persisted, current) => ({
+-        ...current,
+-        period: revivePeriod((persisted as { period?: unknown } | undefined)?.period) ?? current.period,
+-      }),
+-    },
+-  ),
+-);
+diff --git a/src/features/dashboard/stores/liveMetricsStore.ts b/src/features/dashboard/stores/liveMetricsStore.ts
+deleted file mode 100644
+index eccb4fa..0000000
+--- a/src/features/dashboard/stores/liveMetricsStore.ts
++++ /dev/null
+@@ -1,147 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { create } from 'zustand';
+-import i18n from '@/i18n';
+-import { errorMessage } from '@/lib/jmapErrors';
+-import { openEventStream, type EventStream, type StreamStatus } from '@/services/sse';
+-import type { MetricId, Metric } from '../types/metrics';
+-import { parseMetricBatch } from '../liveMetrics';
+-
+-type LiveStatus = 'idle' | 'connecting' | 'open' | 'error' | 'closed';
+-
+-interface LiveMetricsState {
+-  snapshot: Map<MetricId, Metric>;
+-  subscribedIds: Set<MetricId>;
+-  status: LiveStatus;
+-  error: string | null;
+-
+-  subscribe: (ids: Set<MetricId>) => void;
+-  unsubscribe: () => void;
+-  handleBatch: (batch: Metric[]) => void;
+-}
+-
+-const SUBSCRIBE_DEBOUNCE_MS = 200;
+-const HIDDEN_CLOSE_DELAY_MS = 60_000;
+-const LIVE_INTERVAL_SECONDS = '30';
+-
+-let stream: EventStream | null = null;
+-let generation = 0;
+-let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+-let visibilityTimer: ReturnType<typeof setTimeout> | null = null;
+-
+-function liveStatus(status: StreamStatus): Pick<LiveMetricsState, 'status' | 'error'> {
+-  switch (status.kind) {
+-    case 'idle':
+-      return { status: 'idle', error: null };
+-    case 'connecting':
+-    case 'reconnecting':
+-      return { status: 'connecting', error: null };
+-    case 'open':
+-      return { status: 'open', error: null };
+-    case 'closed':
+-      return { status: 'closed', error: null };
+-    case 'failed':
+-      return {
+-        status: 'error',
+-        error:
+-          status.error.reason === 'token'
+-            ? errorMessage(
+-                status.error.cause,
+-                i18n.t('dashboard.liveMetricsFailed', 'Failed to connect to live metrics.'),
+-              )
+-            : status.error.reason === 'rejected'
+-              ? i18n.t('dashboard.liveMetricsRejected', 'The server refused the live metrics stream.')
+-              : i18n.t('dashboard.liveMetricsDisconnected', 'Live metrics stream disconnected after multiple retries.'),
+-      };
+-  }
+-}
+-
+-function closeStream() {
+-  generation++;
+-  const current = stream;
+-  stream = null;
+-  current?.stop();
+-}
+-
+-function openStream(ids: Set<MetricId>) {
+-  closeStream();
+-  if (ids.size === 0) {
+-    useLiveMetricsStore.setState({ status: 'idle', error: null, subscribedIds: ids });
+-    return;
+-  }
+-  useLiveMetricsStore.setState({ subscribedIds: ids });
+-  const session = generation;
+-  stream = openEventStream<Metric[]>({
+-    tokenPath: '/api/token/metrics',
+-    path: '/api/live/metrics',
+-    params: { interval: LIVE_INTERVAL_SECONDS, metrics: Array.from(ids).join(',') },
+-    eventName: 'metrics',
+-    parse: parseMetricBatch,
+-    onMessage: (batch) => {
+-      if (session === generation) useLiveMetricsStore.getState().handleBatch(batch);
+-    },
+-    onStatus: (status) => {
+-      if (session === generation) useLiveMetricsStore.setState(liveStatus(status));
+-    },
+-  });
+-}
+-
+-function clearTimer(timer: ReturnType<typeof setTimeout> | null) {
+-  if (timer !== null) clearTimeout(timer);
+-}
+-
+-function handleVisibilityChange() {
+-  if (document.hidden) {
+-    clearTimer(visibilityTimer);
+-    visibilityTimer = setTimeout(() => {
+-      visibilityTimer = null;
+-      if (stream) {
+-        closeStream();
+-        useLiveMetricsStore.setState({ status: 'closed', error: null });
+-      }
+-    }, HIDDEN_CLOSE_DELAY_MS);
+-    return;
+-  }
+-  clearTimer(visibilityTimer);
+-  visibilityTimer = null;
+-  const state = useLiveMetricsStore.getState();
+-  if (state.status === 'closed' && state.subscribedIds.size > 0) openStream(state.subscribedIds);
+-}
+-
+-if (typeof document !== 'undefined') {
+-  document.addEventListener('visibilitychange', handleVisibilityChange);
+-}
+-
+-export const useLiveMetricsStore = create<LiveMetricsState>()((set) => ({
+-  snapshot: new Map(),
+-  subscribedIds: new Set(),
+-  status: 'idle',
+-  error: null,
+-
+-  subscribe: (ids) => {
+-    clearTimer(debounceTimer);
+-    debounceTimer = setTimeout(() => {
+-      debounceTimer = null;
+-      openStream(ids);
+-    }, SUBSCRIBE_DEBOUNCE_MS);
+-  },
+-
+-  unsubscribe: () => {
+-    clearTimer(debounceTimer);
+-    debounceTimer = null;
+-    closeStream();
+-    set({ snapshot: new Map(), subscribedIds: new Set(), status: 'idle', error: null });
+-  },
+-
+-  handleBatch: (batch) => {
+-    set((state) => {
+-      const next = new Map(state.snapshot);
+-      for (const m of batch) next.set(m.metric, m);
+-      return { snapshot: next };
+-    });
+-  },
+-}));
+diff --git a/src/features/dashboard/types/metrics.ts b/src/features/dashboard/types/metrics.ts
+deleted file mode 100644
+index ccf252b..0000000
+--- a/src/features/dashboard/types/metrics.ts
++++ /dev/null
+@@ -1,53 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-export type MetricId = string;
+-
+-export type Metric =
+-  | { '@type': 'Counter'; metric: MetricId; count: number; nodeId?: number; timestamp?: string }
+-  | { '@type': 'Gauge'; metric: MetricId; count: number; nodeId?: number; timestamp?: string }
+-  | { '@type': 'Histogram'; metric: MetricId; count: number; sum: number; nodeId?: number; timestamp?: string };
+-
+-export interface ClusterNodeInfo {
+-  nodeId: number;
+-  hostname?: string;
+-}
+-
+-export type Period = { kind: 'preset'; preset: PresetKey } | { kind: 'custom'; from: Date; to: Date };
+-
+-export type PresetKey = '24h' | '7d' | '30d' | '90d';
+-
+-export const PRESET_MS: Record<PresetKey, number> = {
+-  '24h': 86_400_000,
+-  '7d': 7 * 86_400_000,
+-  '30d': 30 * 86_400_000,
+-  '90d': 90 * 86_400_000,
+-};
+-
+-export function presetLabel(t: (key: string, fallback: string) => string, key: PresetKey): string {
+-  switch (key) {
+-    case '24h':
+-      return t('dashboard.preset24h', 'Last 24 hours');
+-    case '7d':
+-      return t('dashboard.preset7d', 'Last 7 days');
+-    case '30d':
+-      return t('dashboard.preset30d', 'Last 30 days');
+-    case '90d':
+-      return t('dashboard.preset90d', 'Last 90 days');
+-  }
+-}
+-
+-export const PRESET_KEYS: PresetKey[] = ['24h', '7d', '30d', '90d'];
+-
+-export const BUCKET_CONFIG: Record<PresetKey, number> = {
+-  '24h': 48,
+-  '7d': 56,
+-  '30d': 60,
+-  '90d': 90,
+-};
+-
+-export const CUSTOM_BUCKET_COUNT = 60;
+-export const SPARKLINE_BUCKET_COUNT = 20;
+diff --git a/src/features/dashboard/types/schema.ts b/src/features/dashboard/types/schema.ts
+deleted file mode 100644
+index c62a181..0000000
+--- a/src/features/dashboard/types/schema.ts
++++ /dev/null
+@@ -1,84 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-export type Dashboard = {
+-  id: string;
+-  label: string;
+-  cards?: Card[];
+-  charts?: Chart[];
+-  items?: DashboardItem[];
+-};
+-
+-export type Tone = 'flat' | 'accent' | 'ink';
+-
+-export type Placement = {
+-  span?: number;
+-  rows?: number;
+-  tone?: Tone;
+-};
+-
+-export type DashboardItem = Placement &
+-  (
+-    | ({ type: 'stat' } & Card)
+-    | ({ type: 'chart' } & Chart)
+-    | ({ type: 'headline' } & Headline)
+-    | ({ type: 'ranking' } & Ranking)
+-  );
+-
+-export type Headline = {
+-  title: string;
+-  icon?: string;
+-  numerator: string[];
+-  denominator: string[];
+-  aggregate?: Aggregate;
+-  scope?: MetricScope;
+-  description?: string;
+-};
+-
+-export type Ranking = {
+-  title: string;
+-  icon?: string;
+-  series: Series[];
+-  valueFormat?: MetricFormat;
+-  description?: string;
+-};
+-
+-export type Card = {
+-  title: string;
+-  icon: string;
+-  source: CardSource;
+-  metrics: string[];
+-  aggregate?: Aggregate;
+-  scope?: MetricScope;
+-  format: MetricFormat;
+-  description?: string;
+-  sparkline?: boolean;
+-  delta?: boolean;
+-  polarity?: Polarity;
+-};
+-
+-export type Chart = {
+-  title: string;
+-  kind: ChartKind;
+-  series: Series[];
+-  stacked?: boolean;
+-  valueFormat?: MetricFormat;
+-  description?: string;
+-};
+-
+-export type Series = {
+-  label: string;
+-  metrics: string[];
+-  aggregate?: Aggregate;
+-  scope?: MetricScope;
+-};
+-
+-export type Aggregate = 'sum' | 'avg' | 'last';
+-export type Polarity = 'higherIsBetter' | 'lowerIsBetter' | 'neutral';
+-export type MetricScope = 'node' | 'cluster';
+-export type ChartKind = 'line' | 'area' | 'bar';
+-export type CardSource = 'live' | 'history';
+-export type MetricFormat = 'number' | 'bytes' | 'duration' | 'percent';
+diff --git a/src/features/tracing/components/LiveTracingForm.tsx b/src/features/tracing/components/LiveTracingForm.tsx
+deleted file mode 100644
+index 22cfe11..0000000
+--- a/src/features/tracing/components/LiveTracingForm.tsx
++++ /dev/null
+@@ -1,156 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useId, useState } from 'react';
+-import { useTranslation } from 'react-i18next';
+-import { Check, Loader2, Play, Plus, X } from 'lucide-react';
+-import { Button } from '@/components/ui/button';
+-import { Input } from '@/components/ui/input';
+-import { Label } from '@/components/ui/label';
+-import { Badge } from '@/components/ui/badge';
+-import { Card, CardContent } from '@/components/ui/card';
+-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+-import { useSchemaStore } from '@/stores/schemaStore';
+-import { getEnum } from '@/lib/schemaResolver';
+-import { upsertFilter, type KeyValueFilter } from '../liveTracing';
+-
+-interface LiveTracingFormProps {
+-  keywords: string;
+-  onKeywordsChange: (keywords: string) => void;
+-  filters: KeyValueFilter[];
+-  onFiltersChange: (filters: KeyValueFilter[]) => void;
+-  starting: boolean;
+-  onStart: () => void;
+-}
+-
+-export function LiveTracingForm({
+-  keywords,
+-  onKeywordsChange,
+-  filters,
+-  onFiltersChange,
+-  starting,
+-  onStart,
+-}: LiveTracingFormProps) {
+-  const { t } = useTranslation();
+-  const keywordsId = useId();
+-  const [addingFilter, setAddingFilter] = useState(false);
+-
+-  return (
+-    <div className="mx-auto max-w-2xl space-y-3.5 pt-6">
+-      <div className="space-y-1 px-1 pb-1 pt-3">
+-        <h1 className="page-title">{t('tracing.liveTitle', 'Live Tracing')}</h1>
+-        <p className="text-sm text-muted-foreground">
+-          {t('tracing.liveSubtitle', 'Stream server events in real time.')}
+-        </p>
+-      </div>
+-
+-      <Card>
+-        <CardContent className="space-y-4 p-5">
+-          <div className="space-y-2">
+-            <Label htmlFor={keywordsId}>{t('tracing.keywordsLabel', 'Keywords (optional)')}</Label>
+-            <Input
+-              id={keywordsId}
+-              placeholder={t('tracing.keywordsPlaceholder', 'Enter keywords to filter events...')}
+-              value={keywords}
+-              onChange={(e) => onKeywordsChange(e.target.value)}
+-              onKeyDown={(e) => {
+-                if (e.key === 'Enter' && !starting) onStart();
+-              }}
+-            />
+-          </div>
+-
+-          {filters.length > 0 && (
+-            <ul className="flex flex-wrap gap-2" aria-label={t('tracing.activeFilters', 'Active filters')}>
+-              {filters.map((f) => (
+-                <li key={f.key}>
+-                  <Badge className="h-7 gap-1 pl-3 pr-1.5 text-[12.5px] font-medium">
+-                    {f.label} = {f.value}
+-                    <button
+-                      type="button"
+-                      onClick={() => onFiltersChange(filters.filter((other) => other.key !== f.key))}
+-                      className="ml-0.5 grid size-5 place-items-center rounded-full hover:bg-card hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+-                      aria-label={t('tracing.removeFilter', 'Remove filter {{label}}', { label: f.label })}
+-                    >
+-                      <X aria-hidden="true" className="h-3 w-3" />
+-                    </button>
+-                  </Badge>
+-                </li>
+-              ))}
+-            </ul>
+-          )}
+-
+-          {addingFilter ? (
+-            <FilterEditor
+-              onAdd={(filter) => {
+-                onFiltersChange(upsertFilter(filters, filter));
+-                setAddingFilter(false);
+-              }}
+-              onCancel={() => setAddingFilter(false)}
+-            />
+-          ) : (
+-            <Button variant="outline" size="sm" onClick={() => setAddingFilter(true)}>
+-              <Plus aria-hidden="true" />
+-              {t('tracing.addFilter', 'Add filter')}
+-            </Button>
+-          )}
+-
+-          <Button className="w-full" onClick={onStart} disabled={starting}>
+-            {starting ? <Loader2 aria-hidden="true" className="animate-spin" /> : <Play aria-hidden="true" />}
+-            {starting ? t('tracing.connecting', 'Connecting...') : t('tracing.startTracing', 'Start tracing')}
+-          </Button>
+-        </CardContent>
+-      </Card>
+-    </div>
+-  );
+-}
+-
+-function FilterEditor({ onAdd, onCancel }: { onAdd: (filter: KeyValueFilter) => void; onCancel: () => void }) {
+-  const { t } = useTranslation();
+-  const schema = useSchemaStore((s) => s.schema);
+-  const keyEnum = getEnum(schema, 'Key');
+-  const [key, setKey] = useState('');
+-  const [value, setValue] = useState('');
+-
+-  const add = () => {
+-    const trimmed = value.trim();
+-    if (!key || !trimmed) return;
+-    const label = keyEnum.find((e) => e.name === key)?.label ?? key;
+-    onAdd({ key, label, value: trimmed });
+-  };
+-
+-  return (
+-    <div className="flex items-center gap-2 rounded-xl bg-muted p-2">
+-      <Select value={key} onValueChange={setKey}>
+-        <SelectTrigger className="w-48" aria-label={t('tracing.filterKey', 'Filter key')}>
+-          <SelectValue placeholder={t('field.selectKey', 'Select key...')} />
+-        </SelectTrigger>
+-        <SelectContent className="max-h-60">
+-          {keyEnum.map((entry) => (
+-            <SelectItem key={entry.name} value={entry.name}>
+-              {entry.label}
+-            </SelectItem>
+-          ))}
+-        </SelectContent>
+-      </Select>
+-      <Input
+-        placeholder={t('tracing.valuePlaceholder', 'Value...')}
+-        aria-label={t('tracing.filterValue', 'Filter value')}
+-        value={value}
+-        onChange={(e) => setValue(e.target.value)}
+-        className="flex-1"
+-        onKeyDown={(e) => {
+-          if (e.key === 'Enter') add();
+-        }}
+-      />
+-      <Button size="icon" variant="ghost" onClick={add} aria-label={t('tracing.confirmFilter', 'Add this filter')}>
+-        <Check aria-hidden="true" className="h-4 w-4" />
+-      </Button>
+-      <Button size="icon" variant="ghost" onClick={onCancel} aria-label={t('common.cancel', 'Cancel')}>
+-        <X aria-hidden="true" className="h-4 w-4" />
+-      </Button>
+-    </div>
+-  );
+-}
+diff --git a/src/features/tracing/components/LiveTracingPage.tsx b/src/features/tracing/components/LiveTracingPage.tsx
+deleted file mode 100644
+index e03e614..0000000
+--- a/src/features/tracing/components/LiveTracingPage.tsx
++++ /dev/null
+@@ -1,58 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useState } from 'react';
+-import { useTranslation } from 'react-i18next';
+-import { errorMessage } from '@/lib/jmapErrors';
+-import type { StreamStatus } from '@/services/sse';
+-import type { KeyValueFilter } from '../liveTracing';
+-import { useLiveTracing } from '../hooks/useLiveTracing';
+-import { LiveTracingForm } from './LiveTracingForm';
+-import { LiveTracingSession } from './LiveTracingSession';
+-
+-type TFn = ReturnType<typeof useTranslation>['t'];
+-
+-function streamErrorMessage(t: TFn, status: StreamStatus): string | null {
+-  if (status.kind !== 'failed') return null;
+-  if (status.error.reason === 'token') {
+-    return errorMessage(status.error.cause, t('tracing.liveFailedStart', 'Failed to start live tracing.'));
+-  }
+-  if (status.error.reason === 'rejected') {
+-    return t('tracing.liveRejected', 'The server refused the live tracing stream.');
+-  }
+-  return t('tracing.liveDisconnected', 'Live tracing stream disconnected after multiple retries.');
+-}
+-
+-export function LiveTracingPage() {
+-  const { t } = useTranslation();
+-  const { status, buffer, start, stop, reset } = useLiveTracing();
+-  const [keywords, setKeywords] = useState('');
+-  const [filters, setFilters] = useState<KeyValueFilter[]>([]);
+-
+-  const starting = status.kind === 'connecting' && status.attempt === 0;
+-  if (status.kind === 'idle' || starting) {
+-    return (
+-      <LiveTracingForm
+-        keywords={keywords}
+-        onKeywordsChange={setKeywords}
+-        filters={filters}
+-        onFiltersChange={setFilters}
+-        starting={starting}
+-        onStart={() => start(keywords, filters)}
+-      />
+-    );
+-  }
+-
+-  return (
+-    <LiveTracingSession
+-      status={status}
+-      buffer={buffer}
+-      error={streamErrorMessage(t, status)}
+-      onStop={stop}
+-      onRestart={reset}
+-    />
+-  );
+-}
+diff --git a/src/features/tracing/components/LiveTracingSession.tsx b/src/features/tracing/components/LiveTracingSession.tsx
+deleted file mode 100644
+index 8c7e134..0000000
+--- a/src/features/tracing/components/LiveTracingSession.tsx
++++ /dev/null
+@@ -1,104 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useTranslation } from 'react-i18next';
+-import { RotateCcw, Square } from 'lucide-react';
+-import { Button } from '@/components/ui/button';
+-import { Card, CardContent } from '@/components/ui/card';
+-import { isStreamActive, type StreamStatus } from '@/services/sse';
+-import { MAX_LIVE_EVENTS, type TraceBuffer } from '../liveTracing';
+-import { TraceTimeline } from './TraceTimeline';
+-
+-interface LiveTracingSessionProps {
+-  status: StreamStatus;
+-  buffer: TraceBuffer;
+-  error: string | null;
+-  onStop: () => void;
+-  onRestart: () => void;
+-}
+-
+-function StreamIndicator({ status }: { status: StreamStatus }) {
+-  const { t } = useTranslation();
+-  if (status.kind === 'open') {
+-    return (
+-      <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-success-soft px-2.5 text-xs font-semibold text-success">
+-        <span aria-hidden="true" className="relative flex size-1.5">
+-          <span className="absolute inline-flex size-full animate-ping rounded-full bg-current opacity-75" />
+-          <span className="relative inline-flex size-1.5 rounded-full bg-current" />
+-        </span>
+-        {t('tracing.streamingEvents', 'Streaming events...')}
+-      </span>
+-    );
+-  }
+-  if (status.kind === 'reconnecting' || status.kind === 'connecting') {
+-    return (
+-      <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-warning-soft px-2.5 text-xs font-semibold text-warning">
+-        <span aria-hidden="true" className="size-1.5 animate-pulse rounded-full bg-current" />
+-        {t('tracing.reconnecting', 'Reconnecting...')}
+-      </span>
+-    );
+-  }
+-  if (status.kind === 'closed') {
+-    return (
+-      <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs font-semibold text-muted-foreground">
+-        <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+-        {t('tracing.stopped', 'Stopped')}
+-      </span>
+-    );
+-  }
+-  return null;
+-}
+-
+-export function LiveTracingSession({ status, buffer, error, onStop, onRestart }: LiveTracingSessionProps) {
+-  const { t } = useTranslation();
+-  const active = isStreamActive(status);
+-  const count = buffer.events.length;
+-
+-  return (
+-    <div className="space-y-3.5">
+-      <div className="flex flex-wrap items-end justify-between gap-4 px-1 pb-1 pt-3">
+-        <div className="flex flex-wrap items-center gap-3">
+-          <h1 className="page-title">{t('tracing.liveTitle', 'Live Tracing')}</h1>
+-          <div role="status">
+-            <StreamIndicator status={status} />
+-          </div>
+-        </div>
+-        {active ? (
+-          <Button variant="outline" onClick={onStop}>
+-            <Square aria-hidden="true" />
+-            {t('tracing.stopTracing', 'Stop tracing')}
+-          </Button>
+-        ) : (
+-          <Button variant="outline" onClick={onRestart}>
+-            <RotateCcw aria-hidden="true" />
+-            {t('tracing.restart', 'Restart')}
+-          </Button>
+-        )}
+-      </div>
+-
+-      {error && (
+-        <div role="alert" className="rounded-xl bg-destructive-soft p-4 text-sm text-destructive">
+-          {error}
+-        </div>
+-      )}
+-
+-      <Card>
+-        <CardContent className="p-5">
+-          <TraceTimeline
+-            events={buffer.events}
+-            anchorTimestamp={buffer.anchorTimestamp ?? undefined}
+-            keyOffset={buffer.dropped}
+-          />
+-        </CardContent>
+-      </Card>
+-
+-      <p className="text-center text-xs text-dim">
+-        {t('tracing.eventCount', '{{count}} events', { count })}
+-        {count >= MAX_LIVE_EVENTS && ' ' + t('tracing.bufferFull', '(buffer full)')}
+-      </p>
+-    </div>
+-  );
+-}
+diff --git a/src/features/tracing/components/TraceDetailView.tsx b/src/features/tracing/components/TraceDetailView.tsx
+deleted file mode 100644
+index 60801cc..0000000
+--- a/src/features/tracing/components/TraceDetailView.tsx
++++ /dev/null
+@@ -1,81 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useMemo } from 'react';
+-import { useNavigate } from 'react-router-dom';
+-import { useTranslation } from 'react-i18next';
+-import { ArrowLeft, Loader2 } from 'lucide-react';
+-import { Button } from '@/components/ui/button';
+-import { Card, CardContent } from '@/components/ui/card';
+-import { useResolvedView } from '@/hooks/useResolvedView';
+-import { useJmapObject } from '@/data/objects';
+-import type { PageProps } from '@/extensions/types';
+-import { errorMessage } from '@/lib/jmapErrors';
+-import { normalizeTraceEvents } from '../normalize';
+-import { TraceTimeline } from './TraceTimeline';
+-import { TraceSummaryCards } from './TraceSummaryCards';
+-
+-export function TraceDetailView({ viewName, objectId }: PageProps) {
+-  const { t } = useTranslation();
+-  const navigate = useNavigate();
+-  const resolved = useResolvedView(viewName);
+-  const objectName = resolved?.object.objectName;
+-  const query = useJmapObject(objectName, objectId);
+-  const trace = query.data;
+-  const events = useMemo(() => (trace ? normalizeTraceEvents(trace.events) : null), [trace]);
+-
+-  const backButton = (
+-    <Button variant="outline" size="sm" onClick={() => navigate(-1)}>
+-      <ArrowLeft aria-hidden="true" />
+-      {t('common.back', 'Back')}
+-    </Button>
+-  );
+-
+-  if (query.isPending && query.fetchStatus !== 'idle') {
+-    return (
+-      <div
+-        className="flex items-center justify-center p-12"
+-        role="status"
+-        aria-label={t('common.loading', 'Loading...')}
+-      >
+-        <Loader2 aria-hidden="true" className="h-6 w-6 animate-spin text-muted-foreground" />
+-      </div>
+-    );
+-  }
+-
+-  const error = !resolved
+-    ? t('view.couldNotResolve', 'Could not resolve object')
+-    : query.isError
+-      ? errorMessage(query.error, t('tracing.failedToLoadTrace', 'Failed to load trace'))
+-      : query.isSuccess && !query.data
+-        ? t('tracing.traceNotFound', 'Trace not found')
+-        : null;
+-
+-  if (error) {
+-    return (
+-      <div className="space-y-3.5 pt-3">
+-        {backButton}
+-        <div role="alert" className="rounded-xl bg-destructive-soft p-4 text-sm text-destructive">
+-          {error}
+-        </div>
+-      </div>
+-    );
+-  }
+-
+-  if (!events) return null;
+-
+-  return (
+-    <div className="space-y-3.5 pt-3">
+-      {backButton}
+-      <TraceSummaryCards events={events} />
+-      <Card>
+-        <CardContent className="p-5">
+-          <TraceTimeline events={events} anchorTimestamp={events[0]?.timestamp} />
+-        </CardContent>
+-      </Card>
+-    </div>
+-  );
+-}
+diff --git a/src/features/tracing/components/TraceSummaryCards.tsx b/src/features/tracing/components/TraceSummaryCards.tsx
+deleted file mode 100644
+index db607ee..0000000
+--- a/src/features/tracing/components/TraceSummaryCards.tsx
++++ /dev/null
+@@ -1,53 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import type { ReactNode } from 'react';
+-import { useTranslation } from 'react-i18next';
+-import { Activity, Clock, FileText, Timer, type LucideIcon } from 'lucide-react';
+-import { Card } from '@/components/ui/card';
+-import { formatDateTime, formatElapsed, formatNumber } from '@/lib/format';
+-import { traceDurationMs } from '../format';
+-import { useTraceLabels } from '../hooks/useTraceLabels';
+-import type { TraceEvent } from '../types';
+-
+-function SummaryCard({ icon: Icon, label, children }: { icon: LucideIcon; label: string; children: ReactNode }) {
+-  return (
+-    <Card className="flex min-w-0 items-center gap-3 px-5 py-4">
+-      <span className="grid size-9 shrink-0 place-items-center rounded-[11px] bg-highlight text-highlight-foreground">
+-        <Icon aria-hidden="true" className="size-[17px]" />
+-      </span>
+-      <div className="min-w-0">
+-        <div className="text-[13px] font-medium text-muted-foreground">{label}</div>
+-        <p className="truncate font-display text-lg font-bold tracking-[-0.012em]">{children}</p>
+-      </div>
+-    </Card>
+-  );
+-}
+-
+-export function TraceSummaryCards({ events }: { events: TraceEvent[] }) {
+-  const { t } = useTranslation();
+-  const labels = useTraceLabels();
+-  const first = events.at(0);
+-  const last = events.at(-1);
+-  const durationMs = first && last && events.length >= 2 ? traceDurationMs(first.timestamp, last.timestamp) : null;
+-
+-  return (
+-    <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3.5">
+-      <SummaryCard icon={FileText} label={t('tracing.spanType', 'Span Type')}>
+-        {first ? labels.event(first.event).label : '-'}
+-      </SummaryCard>
+-      <SummaryCard icon={Clock} label={t('tracing.date', 'Date')}>
+-        {first ? formatDateTime(first.timestamp, 'medium') : '-'}
+-      </SummaryCard>
+-      <SummaryCard icon={Timer} label={t('tracing.duration', 'Duration')}>
+-        {durationMs !== null ? formatElapsed(durationMs) : '-'}
+-      </SummaryCard>
+-      <SummaryCard icon={Activity} label={t('tracing.events', 'Events')}>
+-        {formatNumber(events.length)}
+-      </SummaryCard>
+-    </div>
+-  );
+-}
+diff --git a/src/features/tracing/components/TraceTimeline.tsx b/src/features/tracing/components/TraceTimeline.tsx
+deleted file mode 100644
+index 5145596..0000000
+--- a/src/features/tracing/components/TraceTimeline.tsx
++++ /dev/null
+@@ -1,122 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useEffect, useRef } from 'react';
+-import { useTranslation } from 'react-i18next';
+-import { CircleDot, CircleX, Clock } from 'lucide-react';
+-import { formatElapsed, formatTime } from '@/lib/format';
+-import { traceEventKind } from '../format';
+-import { useTraceLabels } from '../hooks/useTraceLabels';
+-import type { TraceEvent } from '../types';
+-import { TraceKeyValueList } from './TraceValue';
+-
+-const STICKY_BOTTOM_PX = 50;
+-
+-interface TraceTimelineProps {
+-  events: TraceEvent[];
+-  anchorTimestamp?: string;
+-  keyOffset?: number;
+-}
+-
+-export function TraceTimeline({ events, anchorTimestamp, keyOffset = 0 }: TraceTimelineProps) {
+-  const { t } = useTranslation();
+-  const containerRef = useRef<HTMLDivElement>(null);
+-  const stickToBottom = useRef(true);
+-  const lastKey = keyOffset + events.length;
+-
+-  useEffect(() => {
+-    const el = containerRef.current;
+-    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
+-  }, [lastKey]);
+-
+-  const handleScroll = () => {
+-    const el = containerRef.current;
+-    if (el) stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICKY_BOTTOM_PX;
+-  };
+-
+-  if (events.length === 0) {
+-    return (
+-      <div className="rounded-xl bg-muted p-10 text-center text-muted-foreground">
+-        {t('tracing.noEvents', 'No trace events to display.')}
+-      </div>
+-    );
+-  }
+-
+-  const anchorMs = new Date(anchorTimestamp ?? events[0].timestamp).getTime();
+-
+-  return (
+-    <div className="relative">
+-      <div ref={containerRef} onScroll={handleScroll} className="max-h-[70vh] overflow-y-auto scroll-smooth">
+-        <ol className="space-y-1 pb-6">
+-          {events.map((event, idx) => (
+-            <TraceEventItem key={keyOffset + idx} event={event} anchorMs={anchorMs} />
+-          ))}
+-        </ol>
+-      </div>
+-      <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-8 bg-gradient-to-t from-card to-transparent" />
+-    </div>
+-  );
+-}
+-
+-function TraceEventIcon({ eventType }: { eventType: string }) {
+-  switch (traceEventKind(eventType)) {
+-    case 'error':
+-      return (
+-        <span className="grid size-7 place-items-center rounded-full bg-destructive-soft text-destructive">
+-          <CircleX aria-hidden="true" className="size-3.5" />
+-        </span>
+-      );
+-    case 'span':
+-      return (
+-        <span className="grid size-7 place-items-center rounded-full bg-highlight text-highlight-foreground">
+-          <Clock aria-hidden="true" className="size-3.5" />
+-        </span>
+-      );
+-    default:
+-      return (
+-        <span className="grid size-7 place-items-center rounded-full bg-muted text-muted-foreground">
+-          <CircleDot aria-hidden="true" className="size-3.5" />
+-        </span>
+-      );
+-  }
+-}
+-
+-function TraceEventItem({ event, anchorMs }: { event: TraceEvent; anchorMs: number }) {
+-  const labels = useTraceLabels();
+-  const { label, explanation, known } = labels.event(event.event);
+-  const offset = new Date(event.timestamp).getTime() - anchorMs;
+-
+-  return (
+-    <li className="flex gap-3 rounded-xl px-2 py-2.5">
+-      <div className="shrink-0">
+-        <TraceEventIcon eventType={event.event} />
+-      </div>
+-      <div className="min-w-0 flex-1">
+-        <div className="flex min-h-7 items-start justify-between gap-2">
+-          <div className="min-w-0 pt-1">
+-            {known ? (
+-              <span className="text-sm font-semibold">{label}</span>
+-            ) : (
+-              <span className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-[13px]">{label}</span>
+-            )}
+-            {explanation && <p className="mt-0.5 text-xs text-muted-foreground">{explanation}</p>}
+-          </div>
+-          <div className="shrink-0 pt-1 text-right text-xs tabular-nums">
+-            <time dateTime={event.timestamp} className="block text-muted-foreground">
+-              {formatTime(event.timestamp, { seconds: true, milliseconds: /\.\d/.test(event.timestamp) })}
+-            </time>
+-            <div className="text-dim">(+{formatElapsed(offset)})</div>
+-          </div>
+-        </div>
+-        {event.keyValues.length > 0 && (
+-          <div className="mt-2 space-y-1 rounded-xl bg-muted p-3">
+-            <TraceKeyValueList keyValues={event.keyValues} />
+-          </div>
+-        )}
+-      </div>
+-    </li>
+-  );
+-}
+diff --git a/src/features/tracing/components/TraceValue.tsx b/src/features/tracing/components/TraceValue.tsx
+deleted file mode 100644
+index 78c8ff2..0000000
+--- a/src/features/tracing/components/TraceValue.tsx
++++ /dev/null
+@@ -1,122 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { Link } from 'react-router-dom';
+-import { useTranslation } from 'react-i18next';
+-import { useSchemaStore } from '@/stores/schemaStore';
+-import { formatDateTime, formatElapsed, formatNumber } from '@/lib/format';
+-import { intToBase32, isIdKey, isPortKey } from '../format';
+-import { useTraceLabels } from '../hooks/useTraceLabels';
+-import type { TraceKeyValue, TraceValue } from '../types';
+-
+-const MAX_EVENT_DEPTH = 2;
+-const INLINE_LIST_MAX = 3;
+-
+-export function TraceKeyValueList({ keyValues, depth = 0 }: { keyValues: TraceKeyValue[]; depth?: number }) {
+-  return keyValues.map((kv, i) => <TraceKeyValueRow key={`${kv.key}-${i}`} kv={kv} depth={depth} />);
+-}
+-
+-function TraceKeyValueRow({ kv, depth }: { kv: TraceKeyValue; depth: number }) {
+-  const labels = useTraceLabels();
+-  return (
+-    <div className="flex gap-2 text-sm" style={{ paddingInlineStart: depth * 16 }}>
+-      <span className="min-w-24 shrink-0 pt-0.5 text-right text-xs font-medium text-muted-foreground">
+-        {labels.key(kv.key)}
+-      </span>
+-      <span className="min-w-0 break-words pt-0.5 text-xs">
+-        <TraceValueDisplay keyName={kv.key} value={kv.value} depth={depth} />
+-      </span>
+-    </div>
+-  );
+-}
+-
+-function IdValue({ keyName, raw }: { keyName: string; raw: number | string }) {
+-  const section = useSchemaStore((s) => s.viewToSection['x:QueuedMessage']) ?? 'Management';
+-  const encoded = intToBase32(raw);
+-  if (keyName === 'queueId') {
+-    return (
+-      <Link
+-        to={`/${section}/x:QueuedMessage/${encoded}`}
+-        className="font-mono text-brand-text underline underline-offset-2 hover:no-underline"
+-      >
+-        {encoded}
+-      </Link>
+-    );
+-  }
+-  return <span className="font-mono">{encoded}</span>;
+-}
+-
+-function NestedEvent({ event, value, depth }: { event: string; value: TraceKeyValue[]; depth: number }) {
+-  const labels = useTraceLabels();
+-  if (depth >= MAX_EVENT_DEPTH) {
+-    return (
+-      <pre className="whitespace-pre-wrap rounded-lg bg-muted-strong p-2.5 font-mono text-xs">
+-        {JSON.stringify({ event, values: value }, null, 2)}
+-      </pre>
+-    );
+-  }
+-  const { label, explanation } = labels.event(event);
+-  return (
+-    <div className="mt-1 space-y-1 border-l-2 border-input pl-3">
+-      <div className="text-xs font-semibold">{label}</div>
+-      {explanation && <div className="text-xs text-muted-foreground">{explanation}</div>}
+-      <TraceKeyValueList keyValues={value} depth={depth + 1} />
+-    </div>
+-  );
+-}
+-
+-function TraceValueDisplay({ keyName, value, depth }: { keyName: string; value: TraceValue; depth: number }) {
+-  const { t } = useTranslation();
+-  switch (value['@type']) {
+-    case 'String':
+-    case 'IpAddr':
+-      return <>{value.value}</>;
+-    case 'UnsignedInt':
+-    case 'Integer': {
+-      const raw: unknown = value.value;
+-      const numeric =
+-        raw && typeof raw === 'object' && 'source' in raw ? (raw as { source: string }).source : (raw as number);
+-      if (isIdKey(keyName)) return <IdValue keyName={keyName} raw={numeric} />;
+-      if (isPortKey(keyName)) return <>{String(numeric)}</>;
+-      return <>{formatNumber(Number(numeric))}</>;
+-    }
+-    case 'Boolean':
+-      if (keyName === 'tls') {
+-        return <>{value.value ? t('tracing.enabled', 'enabled') : t('tracing.disabled', 'disabled')}</>;
+-      }
+-      return <>{String(value.value)}</>;
+-    case 'Float':
+-      return <>{formatNumber(value.value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>;
+-    case 'UTCDateTime':
+-      return <>{formatDateTime(value.value, 'medium')}</>;
+-    case 'Duration':
+-      return <>{formatElapsed(value.value)}</>;
+-    case 'List':
+-      if (value.value.length <= INLINE_LIST_MAX) {
+-        return value.value.map((v, i) => (
+-          <span key={i}>
+-            {i > 0 && ', '}
+-            <TraceValueDisplay keyName={keyName} value={v} depth={depth} />
+-          </span>
+-        ));
+-      }
+-      return (
+-        <div className="space-y-0.5">
+-          {value.value.map((v, i) => (
+-            <div key={i}>
+-              <TraceValueDisplay keyName={keyName} value={v} depth={depth} />
+-            </div>
+-          ))}
+-        </div>
+-      );
+-    case 'Event':
+-      return <NestedEvent event={value.event} value={value.value} depth={depth} />;
+-    case 'Null':
+-      return <span className="text-dim">&mdash;</span>;
+-    default:
+-      return <>{JSON.stringify(value)}</>;
+-  }
+-}
+diff --git a/src/features/tracing/format.ts b/src/features/tracing/format.ts
+deleted file mode 100644
+index 6db3af1..0000000
+--- a/src/features/tracing/format.ts
++++ /dev/null
+@@ -1,46 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-const BASE32_ALPHABET = 'abcdefghijklmnopqrstuvwxyz792013';
+-
+-export function intToBase32(input: number | string): string {
+-  let n: bigint;
+-  try {
+-    n = BigInt(typeof input === 'number' ? Math.floor(input) : input);
+-  } catch {
+-    return String(input);
+-  }
+-  if (n === 0n) return 'a';
+-  const chars: string[] = [];
+-  while (n > 0n) {
+-    chars.push(BASE32_ALPHABET[Number(n % 32n)]);
+-    n = n / 32n;
+-  }
+-  return chars.reverse().join('');
+-}
+-
+-export function isIdKey(key: string): boolean {
+-  return key === 'id' || key.endsWith('Id');
+-}
+-
+-export function isPortKey(key: string): boolean {
+-  return key === 'port' || key.endsWith('Port');
+-}
+-
+-export type TraceEventKind = 'error' | 'span' | 'info';
+-
+-const ERROR_MARKERS = ['error', 'failed', 'invalid', 'reject'];
+-
+-export function traceEventKind(eventType: string): TraceEventKind {
+-  if (ERROR_MARKERS.some((marker) => eventType.includes(marker))) return 'error';
+-  if (eventType.endsWith('-start') || eventType.endsWith('-end')) return 'span';
+-  return 'info';
+-}
+-
+-export function traceDurationMs(firstTimestamp: string, lastTimestamp: string): number | null {
+-  const ms = new Date(lastTimestamp).getTime() - new Date(firstTimestamp).getTime();
+-  return Number.isFinite(ms) ? ms : null;
+-}
+diff --git a/src/features/tracing/hooks/useLiveTracing.ts b/src/features/tracing/hooks/useLiveTracing.ts
+deleted file mode 100644
+index 9aee6cb..0000000
+--- a/src/features/tracing/hooks/useLiveTracing.ts
++++ /dev/null
+@@ -1,35 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useState } from 'react';
+-import { useEventStream } from '@/hooks/useEventStream';
+-import { appendTraceEvents, buildTracingParams, EMPTY_TRACE_BUFFER, type KeyValueFilter } from '../liveTracing';
+-import { parseTraceBatch } from '../normalize';
+-import type { TraceEvent } from '../types';
+-
+-export function useLiveTracing() {
+-  const { status, start: startStream, stop, reset: resetStream } = useEventStream<TraceEvent[]>();
+-  const [buffer, setBuffer] = useState(EMPTY_TRACE_BUFFER);
+-
+-  const start = (keywords: string, filters: KeyValueFilter[]) => {
+-    setBuffer(EMPTY_TRACE_BUFFER);
+-    startStream({
+-      tokenPath: '/api/token/tracing',
+-      path: '/api/live/tracing',
+-      params: buildTracingParams(keywords, filters),
+-      eventName: 'trace',
+-      parse: parseTraceBatch,
+-      onMessage: (batch) => setBuffer((prev) => appendTraceEvents(prev, batch)),
+-    });
+-  };
+-
+-  const reset = () => {
+-    resetStream();
+-    setBuffer(EMPTY_TRACE_BUFFER);
+-  };
+-
+-  return { status, buffer, start, stop, reset };
+-}
+diff --git a/src/features/tracing/hooks/useTraceLabels.ts b/src/features/tracing/hooks/useTraceLabels.ts
+deleted file mode 100644
+index 7e400bf..0000000
+--- a/src/features/tracing/hooks/useTraceLabels.ts
++++ /dev/null
+@@ -1,55 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { useSchemaStore } from '@/stores/schemaStore';
+-import { getEnum } from '@/lib/schemaResolver';
+-import type { Schema } from '@/types/schema';
+-
+-export interface EventLabel {
+-  label: string;
+-  explanation?: string;
+-  known: boolean;
+-}
+-
+-export interface TraceLabels {
+-  event: (eventType: string) => EventLabel;
+-  key: (key: string) => string;
+-}
+-
+-const cache = new WeakMap<Schema, TraceLabels>();
+-const EMPTY_LABELS: TraceLabels = {
+-  event: (eventType) => ({ label: eventType, known: false }),
+-  key: (key) => key,
+-};
+-
+-function buildLabels(schema: Schema): TraceLabels {
+-  const events = new Map(getEnum(schema, 'EventType').map((e) => [e.name, e]));
+-  const keys = new Map(getEnum(schema, 'Key').map((e) => [e.name, e.label]));
+-  return {
+-    event: (eventType) => {
+-      const entry = events.get(eventType);
+-      return entry
+-        ? { label: entry.label, explanation: entry.explanation, known: true }
+-        : { label: eventType, known: false };
+-    },
+-    key: (key) => keys.get(key) ?? key,
+-  };
+-}
+-
+-export function traceLabelsFor(schema: Schema | null): TraceLabels {
+-  if (!schema) return EMPTY_LABELS;
+-  let labels = cache.get(schema);
+-  if (!labels) {
+-    labels = buildLabels(schema);
+-    cache.set(schema, labels);
+-  }
+-  return labels;
+-}
+-
+-export function useTraceLabels(): TraceLabels {
+-  const schema = useSchemaStore((s) => s.schema);
+-  return traceLabelsFor(schema);
+-}
+diff --git a/src/features/tracing/liveTracing.ts b/src/features/tracing/liveTracing.ts
+deleted file mode 100644
+index f607699..0000000
+--- a/src/features/tracing/liveTracing.ts
++++ /dev/null
+@@ -1,51 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import type { StreamParams } from '@/services/sse';
+-import type { TraceEvent } from './types';
+-
+-export const MAX_LIVE_EVENTS = 1000;
+-
+-export interface KeyValueFilter {
+-  key: string;
+-  label: string;
+-  value: string;
+-}
+-
+-export interface TraceBuffer {
+-  events: TraceEvent[];
+-  dropped: number;
+-  anchorTimestamp: string | null;
+-}
+-
+-export const EMPTY_TRACE_BUFFER: TraceBuffer = { events: [], dropped: 0, anchorTimestamp: null };
+-
+-export function appendTraceEvents(buffer: TraceBuffer, batch: TraceEvent[], max = MAX_LIVE_EVENTS): TraceBuffer {
+-  if (batch.length === 0) return buffer;
+-  const combined = buffer.events.concat(batch);
+-  const overflow = Math.max(0, combined.length - max);
+-  return {
+-    events: overflow > 0 ? combined.slice(overflow) : combined,
+-    dropped: buffer.dropped + overflow,
+-    anchorTimestamp: buffer.anchorTimestamp ?? batch[0].timestamp,
+-  };
+-}
+-
+-export function upsertFilter(filters: KeyValueFilter[], next: KeyValueFilter): KeyValueFilter[] {
+-  const index = filters.findIndex((f) => f.key === next.key);
+-  if (index === -1) return [...filters, next];
+-  return filters.map((f, i) => (i === index ? next : f));
+-}
+-
+-export function buildTracingParams(keywords: string, filters: KeyValueFilter[]): StreamParams {
+-  const params: StreamParams = {};
+-  const filter = keywords.trim();
+-  if (filter) params.filter = filter;
+-  for (const f of filters) {
+-    if (f.key !== 'filter' && f.key !== 'token') params[f.key] = f.value;
+-  }
+-  return params;
+-}
+diff --git a/src/features/tracing/normalize.ts b/src/features/tracing/normalize.ts
+deleted file mode 100644
+index 326d2e9..0000000
+--- a/src/features/tracing/normalize.ts
++++ /dev/null
+@@ -1,86 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-import { jmapMapToArray } from '@/lib/jmapUtils';
+-import type { TraceEvent, TraceKeyValue, TraceValue } from './types';
+-
+-export function normalizeTraceValue(raw: unknown): TraceValue {
+-  if (!raw || typeof raw !== 'object') return { '@type': 'Null' };
+-  const obj = raw as Record<string, unknown>;
+-  if (obj['@type'] === 'List') {
+-    return { '@type': 'List', value: jmapMapToArray<unknown>(obj.value).map(normalizeTraceValue) };
+-  }
+-  if (obj['@type'] === 'Event') {
+-    return { '@type': 'Event', event: String(obj.event ?? ''), value: normalizeKeyValues(obj.value) };
+-  }
+-  if (typeof obj['@type'] !== 'string') return { '@type': 'Null' };
+-  if (!isValidScalar(obj['@type'], obj.value)) return { '@type': 'String', value: jsonText(obj.value) };
+-  return raw as TraceValue;
+-}
+-
+-function isValidScalar(type: string, value: unknown): boolean {
+-  switch (type) {
+-    case 'String':
+-    case 'IpAddr':
+-    case 'UTCDateTime':
+-      return typeof value === 'string';
+-    case 'UnsignedInt':
+-    case 'Integer':
+-      return (
+-        typeof value === 'number' ||
+-        typeof value === 'string' ||
+-        (!!value && typeof value === 'object' && typeof (value as Record<string, unknown>).source === 'string')
+-      );
+-    case 'Boolean':
+-      return typeof value === 'boolean';
+-    case 'Float':
+-    case 'Duration':
+-      return typeof value === 'number';
+-    default:
+-      return true;
+-  }
+-}
+-
+-function jsonText(value: unknown): string {
+-  try {
+-    return JSON.stringify(value) ?? '';
+-  } catch {
+-    return String(value);
+-  }
+-}
+-
+-export function normalizeKeyValues(raw: unknown): TraceKeyValue[] {
+-  return jmapMapToArray<Record<string, unknown> | null>(raw)
+-    .filter((kv): kv is Record<string, unknown> => !!kv && typeof kv === 'object')
+-    .map((kv) => ({ key: String(kv.key ?? ''), value: normalizeTraceValue(kv.value) }));
+-}
+-
+-function normalizeTraceEvent(evt: Record<string, unknown>): TraceEvent {
+-  return {
+-    event: String(evt.event ?? ''),
+-    timestamp: String(evt.timestamp ?? ''),
+-    keyValues: normalizeKeyValues(evt.keyValues),
+-  };
+-}
+-
+-export function normalizeTraceEvents(raw: unknown): TraceEvent[] {
+-  return jmapMapToArray<Record<string, unknown> | null>(raw)
+-    .filter((evt): evt is Record<string, unknown> => !!evt && typeof evt === 'object')
+-    .map(normalizeTraceEvent);
+-}
+-
+-function isRawTraceEvent(value: unknown): value is Record<string, unknown> {
+-  if (!value || typeof value !== 'object') return false;
+-  const obj = value as Record<string, unknown>;
+-  return typeof obj.event === 'string' && typeof obj.timestamp === 'string';
+-}
+-
+-export function parseTraceBatch(data: string): TraceEvent[] {
+-  const parsed: unknown = JSON.parse(data);
+-  const items = Array.isArray(parsed) ? parsed : [parsed];
+-  if (!items.every(isRawTraceEvent)) throw new TypeError('Unexpected trace event payload');
+-  return items.map(normalizeTraceEvent);
+-}
+diff --git a/src/features/tracing/types.ts b/src/features/tracing/types.ts
+deleted file mode 100644
+index cabb5e1..0000000
+--- a/src/features/tracing/types.ts
++++ /dev/null
+@@ -1,33 +0,0 @@
+-/*
+- * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+- *
+- * SPDX-License-Identifier: LicenseRef-SEL
+- */
+-
+-export interface Trace {
+-  events: TraceEvent[];
+-}
+-
+-export interface TraceEvent {
+-  event: string;
+-  keyValues: TraceKeyValue[];
+-  timestamp: string;
+-}
+-
+-export interface TraceKeyValue {
+-  key: string;
+-  value: TraceValue;
+-}
+-
+-export type TraceValue =
+-  | { '@type': 'String'; value: string }
+-  | { '@type': 'UnsignedInt'; value: number }
+-  | { '@type': 'Integer'; value: number }
+-  | { '@type': 'Boolean'; value: boolean }
+-  | { '@type': 'Float'; value: number }
+-  | { '@type': 'UTCDateTime'; value: string }
+-  | { '@type': 'Duration'; value: number }
+-  | { '@type': 'IpAddr'; value: string }
+-  | { '@type': 'List'; value: TraceValue[] }
+-  | { '@type': 'Event'; event: string; value: TraceKeyValue[] }
+-  | { '@type': 'Null' };
+diff --git a/src/hooks/useDocumentTitle.ts b/src/hooks/useDocumentTitle.ts
+index 3a8255b..062a450 100644
+--- a/src/hooks/useDocumentTitle.ts
++++ b/src/hooks/useDocumentTitle.ts
+@@ -6,7 +6,7 @@
+ 
+ import { useEffect } from 'react';
+ 
+-const APP_NAME = 'Stalwart WebUI';
++const APP_NAME = 'SuzuMail Admin';
+ 
+ export function useDocumentTitle(title?: string | null) {
+   useEffect(() => {
+diff --git a/src/i18n/en.json b/src/i18n/en.json
+index 4e31894..18e0008 100644
+--- a/src/i18n/en.json
++++ b/src/i18n/en.json
+@@ -15,19 +15,19 @@
+   },
+   "bootstrap": {
+     "complete": "Setup complete",
+-    "configuredSuccessfully": "Stalwart has been configured successfully.",
++    "configuredSuccessfully": "SuzuMail has been configured successfully.",
+     "credentialsCreated": "Your administrator account has been created. Write these down now: the password will not be shown again.",
+     "emptyForm": "Setup form is empty. The server did not return any bootstrap fields.",
+     "failedToComplete": "Failed to complete setup.",
+     "failedToLoad": "Failed to load bootstrap state.",
+     "finishSetup": "Finish setup",
+     "loadingSetup": "Loading setup...",
+-    "nextStepBody": "restart Stalwart for the new configuration to take effect. Once restarted, sign in with the credentials above to continue administering your server.",
+-    "nextStepBodyNoCredentials": "restart Stalwart for the new configuration to take effect. No administrator account was created because accounts come from the external directory. Once restarted, sign in with the recovery administrator set in STALWART_RECOVERY_ADMIN and assign an administrator role to a directory account.",
++    "nextStepBody": "restart SuzuMail for the new configuration to take effect. Once restarted, sign in with the credentials above to continue administering your server.",
++    "nextStepBodyNoCredentials": "restart SuzuMail for the new configuration to take effect. No administrator account was created because accounts come from the external directory. Once restarted, sign in with the recovery administrator set in STALWART_RECOVERY_ADMIN and assign an administrator role to a directory account.",
+     "nextStepLabel": "Next step:",
+     "noConfirm": "The server did not confirm the update.",
+     "stepOf": "Step {{current}} of {{total}}",
+-    "welcome": "Welcome to Stalwart",
++    "welcome": "Welcome to SuzuMail",
+     "welcomeSubtitle": "Let's get your server set up."
+   },
+   "common": {
+@@ -401,11 +401,11 @@
+   },
+   "logo": {
+     "alt": "Logo",
+-    "stalwartAlt": "Stalwart Logo"
++    "stalwartAlt": "SuzuMail Logo"
+   },
+   "logout": "Logout",
+   "version": {
+-    "label": "Stalwart WebUI v{{version}}"
++    "label": "SuzuMail Admin v{{version}}"
+   },
+   "oauth": {
+     "backToLogin": "Back to login",
+@@ -768,5 +768,6 @@
+     "search": "Search",
+     "searchLabel": "Search {{label}}",
+     "noMatch": "No entries match “{{search}}”."
+-  }
+-}
++  },
++  "language": "Language"
++}
+\ No newline at end of file
+diff --git a/src/i18n/index.ts b/src/i18n/index.ts
+index 96fa4ca..d488a66 100644
+--- a/src/i18n/index.ts
++++ b/src/i18n/index.ts
+@@ -7,21 +7,61 @@
+ import i18n from 'i18next';
+ import { initReactI18next } from 'react-i18next';
+ import en from './en.json';
++import zh from './zh.json';
+ 
+ const RTL_LANGUAGES = ['ar', 'he', 'fa', 'ur'];
+ 
++// SuzuMail Admin: the user's explicit language choice (stored locally) wins;
++// otherwise the default UI language is Simplified Chinese (zh), with English
++// available from the user menu. The server account locale only applies when
++// it names one of the bundled languages and no local choice exists.
++export const LOCALE_STORAGE_KEY = 'suzumail-admin-locale';
++export const SUPPORTED_LANGUAGES = ['zh', 'en'] as const;
++
++export function storedLanguage(): string | null {
++  try {
++    const value = window.localStorage.getItem(LOCALE_STORAGE_KEY);
++    return value && (SUPPORTED_LANGUAGES as readonly string[]).includes(value) ? value : null;
++  } catch {
++    return null;
++  }
++}
++
++function persistLanguage(lang: string): void {
++  try {
++    window.localStorage.setItem(LOCALE_STORAGE_KEY, lang);
++  } catch {
++    // Storage unavailable (private mode); language still applies to this session.
++  }
++}
++
+ i18n.use(initReactI18next).init({
+-  resources: { en: { translation: en } },
+-  lng: navigator.language?.split('-')[0] || 'en',
++  resources: { en: { translation: en }, zh: { translation: zh } },
++  lng: storedLanguage() ?? 'zh',
+   fallbackLng: 'en',
+   interpolation: { escapeValue: false },
+ });
+ 
++document.documentElement.lang = (i18n.language ?? 'zh').startsWith('zh') ? 'zh-CN' : 'en';
++
+ export function setLocale(locale: string) {
+   const lang = locale.split('_')[0].split('-')[0];
+-  i18n.changeLanguage(lang);
+-  const isRtl = RTL_LANGUAGES.includes(lang);
++  // The account locale arriving at sign-in must not override a stored choice.
++  if (storedLanguage()) {
++    void i18n.changeLanguage(storedLanguage() ?? undefined);
++  } else if ((SUPPORTED_LANGUAGES as readonly string[]).includes(lang)) {
++    void i18n.changeLanguage(lang);
++  }
++  const active = i18n.language?.split('-')[0] ?? 'zh';
++  const isRtl = RTL_LANGUAGES.includes(active);
+   document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
++  document.documentElement.lang = active === 'zh' ? 'zh-CN' : active;
++}
++
++export function chooseLanguage(lang: string) {
++  persistLanguage(lang);
++  void i18n.changeLanguage(lang);
++  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : lang;
+ }
+ 
+ export default i18n;
+diff --git a/src/i18n/schema-zh.json b/src/i18n/schema-zh.json
+new file mode 100644
+index 0000000..0cd9d62
+--- /dev/null
++++ b/src/i18n/schema-zh.json
+@@ -0,0 +1,427 @@
++{
++ "AI Classifier": "AI 分类器",
++ "API Host": "API 主机",
++ "API Key": "API 密钥",
++ "API Key ID": "API 密钥 ID",
++ "API Secret": "API 密钥",
++ "API Token": "API 令牌",
++ "API URL": "API URL",
++ "API User": "API 用户",
++ "Access": "访问",
++ "Access Key ID": "访问密钥 ID",
++ "Access Rights": "访问权限",
++ "Account": "账户",
++ "Account Key": "账户密钥",
++ "Account Task": "账户任务",
++ "Accounts": "账户",
++ "Actions": "操作",
++ "Active": "活动",
++ "Added": "添加时间",
++ "Address": "地址",
++ "Address Book": "通讯录",
++ "Address Books": "通讯录",
++ "Address books": "通讯录",
++ "Address or Domain": "地址或域名",
++ "Alert condition": "告警条件",
++ "Algorithm": "算法",
++ "Aliases": "别名",
++ "Allow Invalid Certificates": "允许无效证书",
++ "Allow Invalid Certs": "允许无效证书",
++ "Allow Relaying": "允许中继",
++ "Allowed IPs": "允许的 IP",
++ "Anonymous": "匿名",
++ "App Passwords": "应用密码",
++ "Application": "应用",
++ "Archived At": "归档时间",
++ "Archived Item": "归档项",
++ "Archived Items": "归档项",
++ "Archived Until": "归档至",
++ "Associated Domain": "关联域名",
++ "Authenticated": "已认证",
++ "Authenticated Encryption": "认证加密",
++ "Authentication": "身份验证",
++ "Authentication Results": "身份验证结果",
++ "Auto-Expunge": "自动清除",
++ "Base URL": "基础 URL",
++ "Bearer Token": "Bearer 令牌",
++ "Blob": "Blob",
++ "Blob Store": "Blob 存储",
++ "Cache": "缓存",
++ "Cache TTL": "缓存 TTL",
++ "Calendar": "日历",
++ "Calendar Alarms": "日历提醒",
++ "Calendar Scheduling": "日历排期",
++ "Calendars": "日历",
++ "Capabilities": "能力",
++ "Capacity": "容量",
++ "Certificate": "证书",
++ "Certificate Management": "证书管理",
++ "Certificates": "证书",
++ "Challenge type": "质询类型",
++ "Change Threshold": "变化阈值",
++ "Changes": "更改",
++ "Chunking": "分块",
++ "Client ID": "客户端 ID",
++ "Client Secret": "客户端密钥",
++ "Cloud Environment": "云环境",
++ "Cluster": "集群",
++ "Collector": "收集器",
++ "Comment": "注释",
++ "Compatibility": "兼容性",
++ "Compression": "压缩",
++ "Concurrent Requests": "并发请求数",
++ "Conditions": "条件",
++ "Configuration": "配置",
++ "Connect Timeout": "连接超时",
++ "Connection": "连接",
++ "Contact": "联系人",
++ "Contact Email": "联系电子邮件",
++ "Contact Form": "联系表单",
++ "Contacts": "联系人",
++ "Contents": "内容",
++ "Count": "数量",
++ "Create Timeout": "创建超时",
++ "Created At": "创建时间",
++ "Credential": "凭据",
++ "Credentials": "凭据",
++ "DKIM": "DKIM",
++ "DKIM Result": "DKIM 结果",
++ "DKIM Results": "DKIM 结果",
++ "DKIM Signature": "DKIM 签名",
++ "DKIM Signatures": "DKIM 签名",
++ "DMARC": "DMARC",
++ "DMARC Report": "DMARC 报告",
++ "DNS": "DNS",
++ "DNS Management": "DNS 管理",
++ "DNS Resolver": "DNS 解析器",
++ "DNS server type": "DNS 服务器类型",
++ "DNSBL Configuration": "DNSBL 配置",
++ "DNSBL Lookup": "DNSBL 查询",
++ "DSN": "DSN",
++ "Data Cleanup": "数据清理",
++ "Data Store": "数据存储",
++ "Database": "数据库",
++ "Date": "日期",
++ "Default Display Name": "默认显示名称",
++ "Default Expiry": "默认到期",
++ "Default Folders": "默认文件夹",
++ "Default Href Name": "默认链接名称",
++ "Default Quotas": "默认配额",
++ "Defaults": "默认值",
++ "Delete": "删除",
++ "Deliver At": "投递时间",
++ "Description": "描述",
++ "Details": "详情",
++ "Directory": "目录",
++ "Directory type": "目录类型",
++ "Discovery": "发现",
++ "Disk Usage": "磁盘使用量",
++ "Display": "显示",
++ "Disposition": "处置",
++ "Document": "文档",
++ "Domain": "域名",
++ "Domain Name": "域名",
++ "Domains": "域名",
++ "Due": "到期",
++ "Duration": "持续时间",
++ "E-mail Address": "电子邮件地址",
++ "EHLO": "EHLO",
++ "EHLO Domain": "EHLO 域名",
++ "EHLO Hostname": "EHLO 主机名",
++ "Email": "电子邮件",
++ "Email Address": "电子邮件地址",
++ "Email Aliases": "电子邮件别名",
++ "Email Limits": "电子邮件限制",
++ "Emails": "电子邮件",
++ "Enable": "启用",
++ "Enable EDNS": "启用 EDNS",
++ "Enable TLS": "启用 TLS",
++ "Enable rule": "启用规则",
++ "Enable the DNSBL server": "启用 DNSBL 服务器",
++ "Enable this tracer": "启用此跟踪器",
++ "Enabled": "已启用",
++ "Encryption": "加密",
++ "Encryption Key": "加密密钥",
++ "Encryption at Rest": "静态加密",
++ "Endpoint": "端点",
++ "Endpoint URL": "端点 URL",
++ "Enhanced Code": "增强代码",
++ "Envelope ID": "信封 ID",
++ "Errors": "错误",
++ "Event": "事件",
++ "Event Id": "事件 ID",
++ "Event filtering": "事件过滤",
++ "Events": "事件",
++ "Exchange": "Exchange",
++ "Expiration": "到期",
++ "Expiration Date": "到期日期",
++ "Expiration date": "到期日期",
++ "Expires At": "到期时间",
++ "Expiry": "到期",
++ "Export interval": "导出间隔",
++ "Extension": "扩展",
++ "Extensions": "扩展",
++ "External Identifier": "外部标识符",
++ "External Public Key": "外部公钥",
++ "External Public Keys": "外部公钥",
++ "Extra parameters": "额外参数",
++ "Failed": "失败",
++ "File Storage": "文件存储",
++ "Filtering mode": "过滤模式",
++ "Filters": "过滤器",
++ "Fingerprint": "指纹",
++ "First Seen": "首次出现",
++ "Frequency": "频率",
++ "From": "发件人",
++ "From Address": "发件人地址",
++ "From Name": "发件人名称",
++ "General": "通用",
++ "Generation": "代次",
++ "Glob Pattern": "Glob 模式",
++ "Groups": "群组",
++ "HTML Body": "HTML 正文",
++ "HTTP Headers": "HTTP 标头",
++ "Hash Algorithm": "哈希算法",
++ "Header": "标头",
++ "Header Name": "标头名称",
++ "Headers": "标头",
++ "History": "历史",
++ "Host": "主机",
++ "Hostname": "主机名",
++ "Hour": "小时",
++ "IP Address(es)": "IP 地址",
++ "Implicit TLS": "隐式 TLS",
++ "In-Memory Store": "内存存储",
++ "Index": "索引",
++ "Index Queue": "索引队列",
++ "Initial Propagation Delay": "初始传播延迟",
++ "Input": "输入",
++ "Interval": "间隔",
++ "Intervals": "间隔",
++ "JMAP over WebSocket": "基于 WebSocket 的 JMAP",
++ "Key": "键",
++ "Key Data": "密钥数据",
++ "Key Details": "密钥详情",
++ "Key Discovery": "密钥发现",
++ "Key Prefix": "键前缀",
++ "Key Type": "密钥类型",
++ "Keys": "键",
++ "Last Renewal": "上次续订",
++ "Last Seen": "最后出现",
++ "Level": "级别",
++ "Limits": "限制",
++ "Listeners": "监听器",
++ "Locale": "语言区域",
++ "Locale & Time Zone": "语言区域与时区",
++ "Logging level": "日志级别",
++ "Logo": "标志",
++ "Lossy mode": "有损模式",
++ "MAIL FROM": "MAIL FROM",
++ "MTA-STS": "MTA-STS",
++ "Mailboxes": "邮箱",
++ "Mailing Lists": "邮件列表",
++ "Maintenance Type": "维护类型",
++ "Manage Address Books": "管理通讯录",
++ "Manage address books": "管理通讯录",
++ "Manage calendars": "管理日历",
++ "Manage mailboxes": "管理邮箱",
++ "Masked Emails": "掩码电子邮件",
++ "Match condition": "匹配条件",
++ "Max Attempts": "最大尝试次数",
++ "Max Connections": "最大连接数",
++ "Max Depth": "最大深度",
++ "Max Recipients": "最大收件人数",
++ "Max Report Size": "最大报告大小",
++ "Max Results": "最大结果数",
++ "Max Size": "最大大小",
++ "Max Snapshot Size": "最大快照大小",
++ "Maximum concurrent requests": "最大并发请求数",
++ "Maximum output tokens": "最大输出令牌数",
++ "Message": "邮件",
++ "Metadata": "元数据",
++ "Method": "方法",
++ "Metric": "指标",
++ "Metrics": "指标",
++ "Metrics Store": "指标存储",
++ "Min Snapshot Size": "最小快照大小",
++ "Minimum Interval": "最小间隔",
++ "Minute": "分钟",
++ "Model": "模型",
++ "My Rights": "我的权限",
++ "Name": "名称",
++ "Name Length": "名称长度",
++ "Namespace": "命名空间",
++ "Next Retry": "下次重试",
++ "Next Transition": "下次转换",
++ "Node ID": "节点 ID",
++ "Operator": "操作符",
++ "Options": "选项",
++ "Organization": "组织",
++ "Organization Name": "组织名称",
++ "Original Message": "原始邮件",
++ "PTR Records": "PTR 记录",
++ "Parameters": "参数",
++ "Partition": "分区",
++ "Passkey": "通行密钥",
++ "Password": "密码",
++ "Path": "路径",
++ "Period End": "期间结束",
++ "Period Start": "期间开始",
++ "Permissions": "权限",
++ "Policy": "策略",
++ "Polling Interval": "轮询间隔",
++ "Pools": "池",
++ "Port": "端口",
++ "Position": "位置",
++ "Preserve Intermediates": "保留中间结果",
++ "Principal": "主体",
++ "Priority": "优先级",
++ "Private Key": "私钥",
++ "Private Key (PEM)": "私钥 (PEM)",
++ "Private Key Password": "私钥密码",
++ "Private Key Path": "私钥路径",
++ "Private Zones Only": "仅私有区域",
++ "Profile": "个人资料",
++ "Propagation Timeout": "传播超时",
++ "Protocol": "协议",
++ "Protocol Version": "协议版本",
++ "Provider": "提供方",
++ "Proxy": "代理",
++ "Public Key": "公钥",
++ "Public Keys": "公钥",
++ "Queued Deletions": "排队删除",
++ "Queued Updates": "排队更新",
++ "Quota Type": "配额类型",
++ "Quotas": "配额",
++ "RCPT TO": "RCPT TO",
++ "Rate": "速率",
++ "Rate Limiting": "速率限制",
++ "Rate limit": "速率限制",
++ "Read Items": "已读项",
++ "Reason": "原因",
++ "Reason for allowing": "允许原因",
++ "Reasoning": "推理",
++ "Received At": "接收时间",
++ "Received Headers": "接收标头",
++ "Recipients": "收件人",
++ "Record Types": "记录类型",
++ "Records": "记录",
++ "Recycle Timeout": "回收超时",
++ "Refresh Interval": "刷新间隔",
++ "Region": "地区",
++ "Registration": "注册",
++ "Remote IP": "远程 IP",
++ "Replacement Key": "替换密钥",
++ "Report": "报告",
++ "Report ID": "报告 ID",
++ "Reporting Period": "报告期",
++ "Reports": "报告",
++ "Request Limits": "请求限制",
++ "Request Size": "请求大小",
++ "Request log probabilities": "请求日志概率",
++ "Response": "响应",
++ "Response Code": "响应代码",
++ "Restrictions": "限制",
++ "Result": "结果",
++ "Retention": "保留",
++ "Retention Policy": "保留策略",
++ "Retries": "重试次数",
++ "Retry": "重试",
++ "Roles": "角色",
++ "Roles & Permissions": "角色与权限",
++ "Rotation": "轮换",
++ "Rotation Stage": "轮换阶段",
++ "Route Details": "路由详情",
++ "Rule": "规则",
++ "Rule Configuration": "规则配置",
++ "Rule ID": "规则 ID",
++ "Run Script": "运行脚本",
++ "S/MIME Trust": "S/MIME 信任",
++ "SAS Token": "SAS 令牌",
++ "SMTP Extensions": "SMTP 扩展",
++ "SPF Result": "SPF 结果",
++ "SPF Results": "SPF 结果",
++ "Schedule": "日程",
++ "Scheduling": "排期",
++ "Scope": "范围",
++ "Score": "分数",
++ "Secret": "密钥",
++ "Secret Access Key": "秘密访问密钥",
++ "Secret Key": "密钥",
++ "Security": "安全",
++ "Selector": "选择器",
++ "Send rate": "发送速率",
++ "Sender": "发件人",
++ "Separator": "分隔符",
++ "Server Response": "服务器响应",
++ "Server URL": "服务器 URL",
++ "Servers": "服务器",
++ "Service name": "服务名称",
++ "Session Token": "会话令牌",
++ "Set Metadata": "设置元数据",
++ "Settings": "设置",
++ "Share": "共享",
++ "Shared With": "共享给",
++ "Sharing": "共享",
++ "Signature": "签名",
++ "Size": "大小",
++ "Sort Order": "排序顺序",
++ "Source": "来源",
++ "Source IP": "源 IP",
++ "Special Use": "特殊用途",
++ "Status": "状态",
++ "Storage": "存储",
++ "Store type": "存储类型",
++ "Strategy": "策略",
++ "Subject": "主题",
++ "Subject Alternative Names": "主题备用名称",
++ "Subscribed": "已订阅",
++ "Subscription": "订阅",
++ "TLS": "TLS",
++ "TLS Report": "TLS 报告",
++ "TTL": "TTL",
++ "Tag": "标签",
++ "Tag name": "标签名称",
++ "Task Manager": "任务管理器",
++ "Task type": "任务类型",
++ "Tasks": "任务",
++ "Temperature": "温度",
++ "Tenant": "租户",
++ "Tenant ID": "租户 ID",
++ "Tenants": "租户",
++ "Throttle": "节流",
++ "Time Zone": "时区",
++ "Timeout": "超时",
++ "Timeouts": "超时",
++ "Timestamp": "时间戳",
++ "Timing": "时序",
++ "To": "收件人",
++ "Tracer settings": "跟踪器设置",
++ "Trust": "信任",
++ "Try TCP on Error": "出错时尝试 TCP",
++ "Type": "类型",
++ "URL": "URL",
++ "URL Prefix": "URL 前缀",
++ "Update Interval": "更新间隔",
++ "Username": "用户名",
++ "Vacation Response": "休假自动回复",
++ "Value": "值",
++ "Values": "值",
++ "Verification": "验证",
++ "Version": "版本",
++ "Virtual Queue": "虚拟队列",
++ "Wait Timeout": "等待超时",
++ "Working Hours": "工作时间",
++ "Write Cadence": "写入节奏",
++ "Zone": "区域",
++ "address": "地址",
++ "addresses": "地址",
++ "domain": "域名",
++ "domains": "域名",
++ "key": "键",
++ "keys": "键",
++ "report": "报告",
++ "reports": "报告",
++ "script": "脚本",
++ "scripts": "脚本"
++}
+\ No newline at end of file
+diff --git a/src/i18n/schemaZh.ts b/src/i18n/schemaZh.ts
+new file mode 100644
+index 0000000..2dd42f2
+--- /dev/null
++++ b/src/i18n/schemaZh.ts
+@@ -0,0 +1,54 @@
++/*
++ * SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
++ *
++ * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
++ */
++
++// SuzuMail Admin: client-side label mapping layer for server-driven schema
++// text. The server returns form titles, section titles, field labels, list
++// names and layout names in English; this dictionary maps those display
++// strings to Simplified Chinese on a deep copy of the schema used only for
++// rendering. Underlying configuration keys, schema field names (`name` on
++// fields), permission names and API identifiers are never rewritten.
++import schemaZh from './schema-zh.json';
++
++const DICT: Record<string, string> = schemaZh as Record<string, string>;
++
++export function translateSchemaText(text: string): string {
++  return DICT[text] ?? text;
++}
++
++function walk(node: unknown, keys: ReadonlySet<string>): void {
++  if (Array.isArray(node)) {
++    for (const item of node) walk(item, keys);
++    return;
++  }
++  if (node && typeof node === 'object') {
++    const record = node as Record<string, unknown>;
++    for (const [key, value] of Object.entries(record)) {
++      if (typeof value === 'string' && keys.has(key)) {
++        record[key] = translateSchemaText(value);
++      } else {
++        walk(value, keys);
++      }
++    }
++  }
++}
++
++const FORM_KEYS = new Set(['title', 'label', 'keyLabel', 'description']);
++const LIST_KEYS = new Set(['title', 'subtitle', 'label', 'singularName', 'pluralName']);
++const LAYOUT_KEYS = new Set(['name', 'title']);
++const OBJECT_KEYS = new Set(['description']);
++
++// Returns a translated deep copy of the schema for display in Chinese.
++// Enum variant labels and long property descriptions under `schemas` are
++// intentionally not rewritten (see deploy/webadmin-custom/README.md).
++export function localizeSchema<T>(schema: T, language: string): T {
++  if (!language.startsWith('zh')) return schema;
++  const copy = structuredClone(schema) as Record<string, unknown>;
++  if (copy.forms) walk(copy.forms, FORM_KEYS);
++  if (copy.lists) walk(copy.lists, LIST_KEYS);
++  if (copy.layouts) walk(copy.layouts, LAYOUT_KEYS);
++  if (copy.objects) walk(copy.objects, OBJECT_KEYS);
++  return copy as T;
++}
+diff --git a/src/i18n/zh.json b/src/i18n/zh.json
+new file mode 100644
+index 0000000..e640fdf
+--- /dev/null
++++ b/src/i18n/zh.json
+@@ -0,0 +1,773 @@
++{
++  "accounts": "账户",
++  "actions": {
++    "actionFailed": "操作失败。",
++    "backToActions": "返回操作列表",
++    "confirmTitle": "执行此操作？",
++    "execute": "执行",
++    "executeAnother": "再执行一个操作",
++    "executedSuccess": "操作执行成功。",
++    "executing": "正在执行 {{label}}...",
++    "failedTitle": "操作失败",
++    "noAdditionalData": "未返回其他数据。",
++    "otherGroup": "其他",
++    "title": "操作"
++  },
++  "bootstrap": {
++    "complete": "设置完成",
++    "configuredSuccessfully": "SuzuMail 已配置成功。",
++    "credentialsCreated": "管理员账户已创建。请立即记下以下信息：密码不会再次显示。",
++    "emptyForm": "设置表单为空。服务器未返回任何初始化字段。",
++    "failedToComplete": "未能完成设置。",
++    "failedToLoad": "未能加载初始化状态。",
++    "finishSetup": "完成设置",
++    "loadingSetup": "正在加载设置...",
++    "nextStepBody": "重启 SuzuMail 使新配置生效。重启后，使用上方凭据登录以继续管理服务器。",
++    "nextStepBodyNoCredentials": "重启 SuzuMail 使新配置生效。由于账户来自外部目录，未创建管理员账户。重启后，使用 STALWART_RECOVERY_ADMIN 中设置的恢复管理员登录，并为目录账户分配管理员角色。",
++    "nextStepLabel": "下一步：",
++    "noConfirm": "服务器未确认更新。",
++    "stepOf": "第 {{current}} 步，共 {{total}} 步",
++    "welcome": "欢迎使用 SuzuMail",
++    "welcomeSubtitle": "让我们来设置您的服务器。"
++  },
++  "common": {
++    "apply": "应用",
++    "back": "返回",
++    "cancel": "取消",
++    "clear": "清除",
++    "clearSearch": "清除搜索",
++    "clipboardBlocked": "浏览器阻止了剪贴板访问。请手动选择并复制该值。",
++    "close": "关闭",
++    "confirm": "确认",
++    "continue": "继续",
++    "copied": "已复制",
++    "copy": "复制",
++    "copyFailed": "复制失败",
++    "copyValue": "复制 {{name}}",
++    "create": "创建",
++    "delete": "删除",
++    "helpFor": "帮助：{{name}}",
++    "loading": "正在加载...",
++    "moreInfo": "更多信息",
++    "next": "下一步",
++    "no": "否",
++    "noResultsDot": "无结果。",
++    "retry": "重试",
++    "save": "保存",
++    "search": "搜索",
++    "searchPlaceholder": "搜索...",
++    "yes": "是"
++  },
++  "dashboard": {
++    "allNodes": "全部节点",
++    "customEllipsis": "自定义...",
++    "customRange": "自定义范围",
++    "deltaDown": "下降 {{value}}",
++    "deltaNone": "无变化",
++    "deltaUp": "上升 {{value}}",
++    "failedFetchMetrics": "获取指标失败",
++    "from": "从",
++    "liveMetricsDisconnected": "实时指标流在多次重试后断开。",
++    "liveMetricsFailed": "连接实时指标失败。",
++    "liveMetricsRejected": "服务器拒绝了实时指标流。",
++    "noDashboards": "未配置仪表板。",
++    "noData": "无数据",
++    "node": "节点",
++    "nodeNumber": "节点 {{id}}",
++    "nodeWithHost": "{{hostname}} ({{id}})",
++    "period": "时段",
++    "preset24h": "最近 24 小时",
++    "preset30d": "最近 30 天",
++    "preset7d": "最近 7 天",
++    "preset90d": "最近 90 天",
++    "refresh": "刷新",
++    "title": "仪表板",
++    "to": "到"
++  },
++  "deliveryTrace": {
++    "attemptCount_one": "{{count}} 次尝试",
++    "attemptCount_other": "{{count}} 次尝试",
++    "attemptLabel": "投递尝试：{{hostname}}",
++    "body": {
++      "connectionStart": "正在连接 {{ip}}",
++      "connectionSuccess": "已连接",
++      "daneVerifySuccess": "DANE 验证通过",
++      "ehloSuccess": "EHLO 已接受",
++      "ipLookupOverflow": "{{shown}} +{{extra}} 更多",
++      "mailFromSuccess": "发件人已接受",
++      "mtaStsFetchSuccess": "策略获取成功",
++      "mtaStsNotFound": "未发布 MTA-STS 策略",
++      "mtaStsVerifySuccess": "MTA-STS 主机名已验证",
++      "mxLookupStart": "正在查询 {{domain}} 的 MX",
++      "mxLookupSuccess_one": "解析到 {{count}} 条 MX 记录",
++      "mxLookupSuccess_other": "解析到 {{count}} 条 MX 记录",
++      "quitCompleted": "会话已关闭",
++      "rcptToSuccess": "收件人已接受",
++      "readGreetingSuccess": "已收到服务器问候",
++      "startTlsSuccess": "TLS 协商完成",
++      "tlsRptLookupSuccess_one": "找到 {{count}} 个报告 URI",
++      "tlsRptLookupSuccess_other": "找到 {{count}} 个报告 URI",
++      "tlsRptNotFound": "未发布 TLS-RPT 记录",
++      "tlsaLookupSuccess": "找到 TLSA 记录",
++      "tlsaNotFound": "未找到 TLSA 记录"
++    },
++    "cancelTrace": "取消跟踪",
++    "connectionLost": "跟踪完成前连接中断。",
++    "deliveryFailed": "投递失败",
++    "deliverySuccessful": "投递成功",
++    "failedToStart": "启动跟踪失败。",
++    "inDuration": "用时 {{elapsed}}",
++    "invalidTarget": "请输入有效的电子邮件地址或域名。",
++    "phase": {
++      "connection": "TCP 连接",
++      "daneVerify": "DANE 验证",
++      "ipLookup": "IP 查询",
++      "mtaStsFetch": "MTA-STS 策略获取",
++      "mtaStsVerify": "MTA-STS 验证",
++      "mxLookup": "MX 查询",
++      "readGreeting": "读取问候",
++      "tlsRptLookup": "TLS-RPT 查询",
++      "tlsaLookup": "TLSA / DANE 查询"
++    },
++    "rejected": "服务器拒绝了跟踪流。",
++    "runAnother": "再跟踪一次",
++    "severity": {
++      "error": "失败",
++      "ok": "成功",
++      "pending": "进行中",
++      "warn": "警告"
++    },
++    "startTrace": "开始跟踪",
++    "startedAgoMin": "{{m}} 分 {{s}} 秒前开始",
++    "startedAgoSec": "{{s}} 秒前开始",
++    "subtitle": "执行一次真实的出站 SMTP 投递尝试，实时观看每一次 DNS 查询、TLS 握手和 SMTP 命令。",
++    "targetLabel": "目标地址或域名",
++    "targetPlaceholder": "john@example.org 或 example.org",
++    "timedOut": "跟踪在 120 秒后超时。",
++    "title": "投递跟踪",
++    "traceCompletedFor": "对 {{target}} 的跟踪已完成",
++    "traceFailedFor": "对 {{target}} 的跟踪失败",
++    "tracingDelivery": "正在跟踪到 {{target}} 的投递",
++    "viewDetails": "查看详情",
++    "waiting": "等待更多事件"
++  },
++  "destroyContents": {
++    "AddressBook": "其中的每个联系人也会被删除。",
++    "Calendar": "其中的每个事件也会被删除。",
++    "Mailbox": "其中的每封邮件也会被删除。"
++  },
++  "duration": {
++    "days": "天",
++    "hours": "小时",
++    "milliseconds": "毫秒",
++    "minutes": "分钟",
++    "seconds": "秒"
++  },
++  "enterprise": {
++    "featureDisabled": "此功能需要企业版许可证。",
++    "featureHint": "企业版功能",
++    "trialTitle": "解锁企业版功能",
++    "trialDescription": "获取多租户、AI 垃圾邮件过滤、告警等高级功能。",
++    "trialButton": "开始 30 天免费试用",
++    "whyNotFree": "为什么这不是免费的？"
++  },
++  "errorBoundary": {
++    "title": "出错了",
++    "tryAgain": "重试"
++  },
++  "errors": {
++    "unexpectedError": "发生意外错误。",
++    "viewNotFound": "未找到视图",
++    "loadSchemaFailed": "加载管理面板配置失败。",
++    "notFound": "请求的资源未找到。",
++    "sessionExpired": "会话已过期。请重新登录。",
++    "requestAborted": "请求已取消。",
++    "unknownComponent": "未知组件：{{name}}",
++    "unknownView": "未知视图：{{name}}"
++  },
++  "expression": {
++    "addCondition": "添加条件",
++    "condition": "条件",
++    "defaultValue": "默认值",
++    "else": "否则",
++    "if": "如果",
++    "result": "结果",
++    "then": "则",
++    "value": "值",
++    "conditionN": "条件 {{n}}",
++    "resultN": "结果 {{n}}",
++    "removeCondition": "移除条件 {{n}}"
++  },
++  "field": {
++    "add": "添加",
++    "addItem": "添加项",
++    "clearValue": "清除 {{name}}",
++    "contentModified": "内容已修改（将保存为新的 blob）",
++    "enable": "启用",
++    "itemN": "{{label}} {{n}}",
++    "key": "键...",
++    "loadingContent": "正在加载内容...",
++    "noMatches": "无匹配项",
++    "noPermissionToView": "您没有查看 {{name}} 的权限",
++    "none": "无",
++    "notSet": "未设置",
++    "optional": "（可选）",
++    "pickDate": "选择日期",
++    "selectEllipsis": "选择...",
++    "selectKey": "选择键...",
++    "selectOptions": "选择选项...",
++    "time": "时间",
++    "type": "类型",
++    "typeAndPressEnter": "输入后按回车...",
++    "unknownObjectType": "未知对象类型：{{name}}",
++    "blobLoadFailed": "加载内容失败。",
++    "blobNotFound": "找不到存储的内容。",
++    "addValue": "添加 {{name}}",
++    "chooseValue": "选择 {{name}}",
++    "colorPicker": "颜色选择器",
++    "hideValue": "隐藏值",
++    "newKey": "新键",
++    "optionsLoadFailed": "加载选项失败。",
++    "removeEntry": "移除条目 {{name}}",
++    "removeItem": "移除 {{name}}",
++    "removeItemN": "移除第 {{n}} 项",
++    "showValue": "显示值",
++    "unit": "单位",
++    "unsupportedType": "不支持的字段类型：{{type}}",
++    "chooseTime": "选择时间",
++    "dayPeriod": "上午/下午",
++    "endOfDay": "一天结束",
++    "endOfDayOption": "一天结束 (24:00)",
++    "hours": "小时",
++    "minutes": "分钟",
++    "segmentOf": "{{field}}，{{segment}}",
++    "entriesAdded_one": "已添加 {{count}} 个值。",
++    "entriesAdded_other": "已添加 {{count}} 个值。",
++    "entriesDuplicate_one": "已跳过 {{count}} 个重复项：{{list}}",
++    "entriesDuplicate_other": "已跳过 {{count}} 个重复项：{{list}}",
++    "entriesInvalid": "未添加，无效：{{list}}",
++    "entriesOverLimit": "未添加，上限为 {{max}}：{{list}}",
++    "entriesSample_one": "{{list}} 以及另外 {{count}} 个",
++    "entriesSample_other": "{{list}} 以及另外 {{count}} 个",
++    "midnight": "午夜"
++  },
++  "filters": {
++    "after": "之后",
++    "all": "全部",
++    "before": "之前",
++    "on": "当天"
++  },
++  "form": {
++    "correctErrorsBelow": "请修正下方的错误。",
++    "createTitle": "创建 {{name}}",
++    "createdServerGenerated": "以下值由服务器生成。请立即保存，之后可能无法再获取。",
++    "createdSuccess": "创建成功",
++    "deleteDescription": "此操作无法撤销。这将永久删除此 {{name}}。",
++    "deleteTitle": "删除 {{name}}？",
++    "deletedSuccess": "{{name}} 删除成功",
++    "editTitle": "编辑 {{name}}",
++    "editTitleWithValue": "编辑 {{name}}：{{value}}",
++    "failedToDelete": "删除失败。",
++    "failedToLoadData": "加载数据失败。",
++    "failedToSave": "保存失败。",
++    "invalidLocalDate": "请输入有效的日期，格式为 YYYY-MM-DD。",
++    "invalidLocalTime": "请输入有效的时间。",
++    "invalidValue": "无效值。",
++    "item": "项",
++    "leave": "离开",
++    "loadingData": "正在加载数据...",
++    "loadingSchema": "正在加载架构...",
++    "maxLengthIs": "最大长度为 {{max}}。",
++    "maxValueIs": "最大值为 {{max}}。",
++    "minLengthIs": "最小长度为 {{min}}。",
++    "minValueIs": "最小值为 {{min}}。",
++    "minItems_one": "至少添加一个条目。",
++    "minItems_other": "至少添加 {{count}} 个条目。",
++    "noChangesToSave": "没有要保存的更改",
++    "objectNotFound": "对象未找到。",
++    "otpCodeRequired": "输入您当前的验证器代码以授权此更改。",
++    "required": "此字段为必填项。",
++    "savedSuccess": "保存成功",
++    "selectType": "选择类型...",
++    "sectionIndex": "表单分区",
++    "actions": "表单操作",
++    "stay": "留下",
++    "unsavedChanges": "您有未保存的更改。确定要离开吗？",
++    "unsavedChangesLabel": "未保存的更改",
++    "unsavedChangesTitle": "未保存的更改",
++    "notConfirmed": "服务器未确认更改。",
++    "invalidWeeklySchedule": "请修正此日程中的时间段。"
++  },
++  "globalSearch": {
++    "create": "创建",
++    "fields": "字段",
++    "formSections": "表单分区",
++    "list": "列表",
++    "noResults": "未找到结果。",
++    "pages": "页面",
++    "placeholder": "搜索页面、字段、设置...",
++    "settings": "设置",
++    "title": "搜索",
++    "typeToSearch": "输入以搜索管理面板。"
++  },
++  "jmapErrors": {
++    "addressBookHasContents": "此通讯录中有联系人。请先移除他们。",
++    "alreadyExists": "已存在具有相同标识符的项。",
++    "calendarHasEvent": "此日历包含事件。请先移除它们。",
++    "forbidden": "您没有执行此操作的权限。",
++    "invalidForeignKey": "此项引用的另一项不存在。",
++    "mailboxHasChild": "此邮箱有子邮箱。请先删除它们。",
++    "mailboxHasEmail": "此邮箱包含邮件。请先移除它们。",
++    "nodeHasChildren": "此项有子项。请先删除它们。",
++    "notFound": "未找到该项。它可能已被删除。",
++    "objectIsLinked": "此项被其他项引用，无法删除。",
++    "overQuota": "此操作超出您的存储配额。",
++    "primaryKeyViolation": "已存在具有相同键的项。",
++    "rateLimit": "请求过多。请稍后重试。",
++    "singleton": "此项为单例，无法删除。",
++    "tooLarge": "该项过大。",
++    "unexpected": "意外错误 ({{type}})。",
++    "validationFailed": "数据未通过验证。",
++    "serverUnavailable": "服务器暂时不可用。请稍后重试。",
++    "serverFail": "服务器在处理请求时遇到错误。",
++    "unknownMethod": "服务器不支持此操作 ({{method}})。",
++    "invalidArguments": "服务器拒绝了请求参数。",
++    "accountNotFound": "所选账户不可用于此操作。",
++    "accountReadOnly": "所选账户为只读。",
++    "anchorNotFound": "分页时列表已变化。请重新加载。",
++    "unsupportedFilter": "服务器不支持此过滤器。",
++    "unsupportedSort": "服务器不支持按此列排序。",
++    "requestTooLarge": "请求过大。请尝试选择更少的项。",
++    "stateMismatch": "服务器上的数据已变化。请重新加载后重试。"
++  },
++  "list": {
++    "actions": "操作",
++    "actionsFor": "{{label}} 的操作",
++    "allMatchingSelected": "已选择符合当前过滤条件的全部 {{total}} 个 {{name}}。",
++    "allPageSelected": "已选择本页全部 {{count}} 项。",
++    "bulkErrorGrouped": "{{count}} 项：{{message}}",
++    "bulkErrorMore": "…以及另外 {{count}} 个。",
++    "bulkFailDelete_one": "删除 {{count}} 项失败。",
++    "bulkFailDelete_other": "删除 {{count}} 项失败。",
++    "bulkFailUpdate_one": "更新 {{count}} 项失败。",
++    "bulkFailUpdate_other": "更新 {{count}} 项失败。",
++    "bulkMixedDelete": "{{success}} 个已删除，{{failed}} 个失败。",
++    "bulkMixedUpdate": "{{success}} 个已更新，{{failed}} 个失败。",
++    "bulkSuccessDelete_one": "{{count}} 项删除成功。",
++    "bulkSuccessDelete_other": "{{count}} 项删除成功。",
++    "bulkSuccessUpdate_one": "{{count}} 项更新成功。",
++    "bulkSuccessUpdate_other": "{{count}} 项更新成功。",
++    "clearSelection": "清除选择",
++    "confirmItemDescription": "对 {{label}} 应用“{{action}}”？",
++    "confirmMassDescription": "对 {{count}} 个 {{name}} 应用“{{action}}”？",
++    "confirmTitle": "确认操作",
++    "create": "创建 {{name}}",
++    "delete": "删除",
++    "deleteAll": "删除全部",
++    "deleteAllMatchingDescription": "确定要删除符合当前过滤条件的全部 {{name}} 吗？此操作无法撤销。",
++    "deleteAllMatchingTitle": "删除全部匹配的 {{name}}",
++    "deleteItemDescription": "确定要删除 {{label}} 吗？此操作无法撤销。",
++    "deleteItemTitle": "删除 {{name}}？",
++    "deleteManyDescription": "确定要删除 {{count}} 个 {{name}} 吗？此操作无法撤销。",
++    "deleteManyTitle": "删除 {{count}} 个 {{name}}",
++    "deleteNotConfirmed": "删除失败：服务器未确认该项已销毁。",
++    "filterOperator": "{{label}} 比较",
++    "filterPlaceholder": "搜索 {{label}}...",
++    "filters": "过滤器",
++    "massActionCount": "操作 ({{count}})",
++    "next": "下一页",
++    "noListConfigured": "此视图未配置列表。",
++    "noResults": "未找到结果",
++    "pagination": "分页",
++    "previous": "上一页",
++    "resetFilters": "重置",
++    "searchFilters": "搜索",
++    "selectAllMatchingNamed": "选择符合当前过滤条件的全部 {{total}} 个 {{name}}",
++    "selectAllOnPage": "选择本页全部",
++    "selectFilterPlaceholder": "选择 {{label}}...",
++    "selectNamed": "选择 {{label}}",
++    "showing": "显示 {{from}}-{{to}}，共 {{total}} 个 {{name}}",
++    "showingItems": "显示 {{count}} 项",
++    "sortAscending": "升序排序",
++    "sortClear": "清除排序",
++    "sortDescending": "降序排序"
++  },
++  "login": {
++    "continue": "继续",
++    "error": "发生意外错误",
++    "prompt": "输入您的账户名以继续",
++    "title": "登录",
++    "usernamePlaceholder": "user@example.com"
++  },
++  "logo": {
++    "alt": "标志",
++    "stalwartAlt": "SuzuMail 标志"
++  },
++  "logout": "退出登录",
++  "version": {
++    "label": "SuzuMail Admin v{{version}}"
++  },
++  "oauth": {
++    "backToLogin": "返回登录",
++    "clientIdUnavailable": "登录未配置：身份提供方不支持客户端元数据文档，且未为此应用配置 OAuth 客户端 ID。",
++    "discoveryFailed": "对“{{username}}”的发现失败：{{status}} {{statusText}}",
++    "error": "身份验证失败",
++    "missingData": "缺少 OAuth 会话数据。请重新登录。",
++    "missingParams": "缺少授权码或 state 参数",
++    "processing": "正在完成登录...",
++    "stateMismatch": "state 参数不匹配。请重新登录。",
++    "title": "正在登录",
++    "tokenExchangeFailed": "令牌交换失败：{{status}} {{statusText}}"
++  },
++  "otp": {
++    "codeIncorrect": "代码不正确。请确保您的验证器时钟已同步。",
++    "confirmationCodeLabel": "确认代码",
++    "currentCodeLabel": "当前代码",
++    "currentCodePrompt": "输入您当前的 6 位代码以授权对此账户的任何更改（包括停用双重身份验证）。",
++    "disable": "停用",
++    "enterCodePrompt": "输入您的验证器中显示的代码。",
++    "manualEntryDescription": "如果无法扫描二维码，请将此密钥手动输入到您的验证器应用中。",
++    "manualEntryLabel": "或手动输入此代码",
++    "qrCodeAlt": "TOTP 二维码",
++    "scanDescription": "使用 Google Authenticator、1Password、Authy 或任何其他 TOTP 应用扫描下方二维码，然后输入它显示的 6 位代码以确认设置。",
++    "scanPrompt": "使用您的验证器应用扫描",
++    "secret": "密钥",
++    "setUp": "设置 TOTP",
++    "statusDisabled": "双重身份验证未启用。",
++    "statusEnabled": "双重身份验证已启用。"
++  },
++  "passkey": {
++    "alreadyRegistered": "此设备已为您的账户持有通行密钥。",
++    "create": "创建通行密钥",
++    "createAgain": "再次创建",
++    "createFailed": "无法创建通行密钥。请重试。",
++    "createPrompt": "确认您的密码，然后按照浏览器提示在此设备或安全密钥上创建通行密钥。",
++    "currentSecretLabel": "当前密码",
++    "otpRequired": "输入您当前的验证器代码以创建通行密钥。",
++    "ready": "通行密钥已创建。保存以将其添加到您的账户。",
++    "secretRequired": "输入您当前的密码以创建通行密钥。",
++    "unsupported": "此浏览器不支持通行密钥。",
++    "waiting": "等待您的通行密钥"
++  },
++  "rate": {
++    "count": "数量",
++    "per": "每",
++    "periodValue": "周期值",
++    "summary": "每 {{period}} {{amount}}"
++  },
++  "sections": "分区",
++  "sidebar": {
++    "label": "侧边栏",
++    "overview": "概览",
++    "toggle": "切换导航"
++  },
++  "sievepad": {
++    "debug": "调试",
++    "defaultName": "Sieve 脚本",
++    "dontShowAgain": "不再显示",
++    "failed": "打开 Sievepad 失败。",
++    "warningDescription": "将打开一个新标签页访问 sievepad.com，其中包含此脚本的副本。Sievepad 完全在您的浏览器中编译和运行脚本：不会上传或存储到任何服务器。",
++    "warningTitle": "在 Sievepad 中调试"
++  },
++  "toggleTheme": "切换主题",
++  "tracing": {
++    "activeFilters": "活动的过滤器",
++    "addFilter": "添加过滤器",
++    "bufferFull": "（缓冲区已满）",
++    "confirmFilter": "添加此过滤器",
++    "connecting": "正在连接...",
++    "date": "日期",
++    "disabled": "已停用",
++    "duration": "持续时间",
++    "enabled": "已启用",
++    "eventCount_one": "{{count}} 个事件",
++    "eventCount_other": "{{count}} 个事件",
++    "events": "事件",
++    "failedToLoadTrace": "加载跟踪失败",
++    "filterKey": "过滤键",
++    "filterValue": "过滤值",
++    "keywordsLabel": "关键词（可选）",
++    "keywordsPlaceholder": "输入关键词以过滤事件...",
++    "liveDisconnected": "实时跟踪流在多次重试后断开。",
++    "liveFailedStart": "启动实时跟踪失败。",
++    "liveRejected": "服务器拒绝了实时跟踪流。",
++    "liveSubtitle": "实时流式传输服务器事件。",
++    "liveTitle": "实时跟踪",
++    "noEvents": "没有要显示的跟踪事件。",
++    "reconnecting": "正在重新连接...",
++    "removeFilter": "移除过滤器 {{label}}",
++    "restart": "重新启动",
++    "spanType": "跨度类型",
++    "startTracing": "开始跟踪",
++    "stopTracing": "停止跟踪",
++    "stopped": "已停止",
++    "streamingEvents": "正在流式传输事件...",
++    "traceNotFound": "未找到跟踪",
++    "valuePlaceholder": "值..."
++  },
++  "tryEnterprise": "试用企业版",
++  "userMenu": "用户菜单",
++  "value": {
++    "itemCount_one": "{{count}} 项",
++    "itemCount_other": "{{count}} 项"
++  },
++  "view": {
++    "couldNotResolve": "无法解析对象",
++    "failedToLoad": "加载失败",
++    "objectNotFound": "对象未找到"
++  },
++  "mailRules": {
++    "summary": {
++      "quoted": "“{{value}}”",
++      "detail": "{{label}}：{{detail}}",
++      "test": "{{operator}} {{values}}",
++      "slot": "{{days}} {{start}}–{{end}}",
++      "allAndAny": "{{all}}，且 {{any}} 之一",
++      "rule": {
++        "always_then": "对每封邮件，然后 {{actions}}。",
++        "always_thenStop": "对每封邮件，然后 {{actions}}，并停止处理更多规则。",
++        "always_onlyStop": "对每封邮件，然后停止处理更多规则。",
++        "always_nothing": "对每封邮件，然后什么都不做。",
++        "alwaysExcept_then": "对每封邮件，除非 {{exceptions}}，然后 {{actions}}。",
++        "alwaysExcept_thenStop": "对每封邮件，除非 {{exceptions}}，然后 {{actions}}，并停止处理更多规则。",
++        "alwaysExcept_onlyStop": "对每封邮件，除非 {{exceptions}}，然后停止处理更多规则。",
++        "alwaysExcept_nothing": "对每封邮件，除非 {{exceptions}}，然后什么都不做。",
++        "if_then": "如果 {{conditions}}，然后 {{actions}}。",
++        "if_thenStop": "如果 {{conditions}}，然后 {{actions}}，并停止处理更多规则。",
++        "if_onlyStop": "如果 {{conditions}}，然后停止处理更多规则。",
++        "if_nothing": "如果 {{conditions}}，然后什么都不做。",
++        "ifExcept_then": "如果 {{conditions}}，除非 {{exceptions}}，然后 {{actions}}。",
++        "ifExcept_thenStop": "如果 {{conditions}}，除非 {{exceptions}}，然后 {{actions}}，并停止处理更多规则。",
++        "ifExcept_onlyStop": "如果 {{conditions}}，除非 {{exceptions}}，然后停止处理更多规则。",
++        "ifExcept_nothing": "如果 {{conditions}}，除非 {{exceptions}}，然后什么都不做。"
++      },
++      "action": {
++        "clearKeywords": "移除早期规则添加的全部关键词",
++        "clearFlag": "清除标记",
++        "removeKeywords_one": "移除关键词 {{keywords}}",
++        "removeKeywords_other": "移除关键词 {{keywords}}",
++        "markRead": "标记为已读",
++        "flag": "标记它",
++        "markNotJunk": "标记为非垃圾邮件",
++        "addKeywords_one": "添加关键词 {{keywords}}",
++        "addKeywords_other": "添加关键词 {{keywords}}",
++        "setImportance": "将重要性设为 {{level}}",
++        "redirect": "重定向到 {{addresses}}",
++        "redirectWithoutCopy": "重定向到 {{addresses}} 且不保留副本",
++        "reply": "使用模板回复",
++        "replySubject": "使用 {{subject}} 回复",
++        "replyEveryMessage": "回复每封邮件",
++        "replySubjectEveryMessage": "使用 {{subject}} 回复每封邮件",
++        "replyDays_one": "每位发件人每天最多回复一次",
++        "replyDays_other": "每位发件人每 {{count}} 天最多回复一次",
++        "replySubjectDays_one": "使用 {{subject}} 回复，每位发件人每天最多一次",
++        "replySubjectDays_other": "使用 {{subject}} 回复，每位发件人每 {{count}} 天最多一次",
++        "copyTo": "复制到 {{mailboxes}}",
++        "moveTo": "移动到 {{mailboxes}}",
++        "discard": "永久删除它",
++        "reject": "拒收它",
++        "rejectReason": "以 {{reason}} 拒收它"
++      }
++    },
++    "issue": {
++      "rejectNotAlone": "拒收邮件的规则不能有其他操作。",
++      "forwardingNotAllowed": "您的账户不允许转发邮件，因此此规则在启用时无法保存。",
++      "sizeInvalid": "大小必须至少为 1 KB 且至多为 {{max}}。",
++      "keywordConflict": "一条规则不能同时添加和移除同一关键词。"
++    },
++    "loadFailed": "加载邮件规则失败。",
++    "enableRule": "启用 {{name}}",
++    "createRule": "创建规则",
++    "ruleList": "邮件规则",
++    "dragRule": "重新排序 {{name}}",
++    "edit": "编辑",
++    "view": "查看",
++    "summaryLabel": "摘要",
++    "moveUp": "上移",
++    "moveDown": "下移",
++    "dnd": {
++      "picked": "已拿起 {{name}}，位置 {{position}}/{{count}}。",
++      "over": "{{name}} 已移动到位置 {{position}}/{{count}}。",
++      "dropped": "{{name}} 已放在位置 {{position}}/{{count}}。",
++      "cancelled": "重新排序已取消，{{name}} 已返回其位置。",
++      "instructions": "要重新排序规则，按空格或回车拿起它，使用方向键移动，然后再按空格或回车放下，或按 Escape 取消。",
++      "roleDescription": "可排序规则"
++    },
++    "reorderFailed": "无法重新排序规则",
++    "reorderPinned": "此顺序会移动一条转发规则，而您的账户不允许更改转发规则。",
++    "noRules": "尚无邮件规则。创建一个来分类、归档或回复邮件。",
++    "deleteTitle": "删除此规则？",
++    "mailboxId": "邮箱 id",
++    "chooseMailbox": "选择邮箱",
++    "unknownMailbox": "未知邮箱 ({{id}})",
++    "builder": {
++      "conditionN": "条件 {{n}}",
++      "exceptionN": "例外 {{n}}",
++      "noConditions": "无条件：规则适用于每封邮件。",
++      "addCondition": "添加条件",
++      "addException": "添加例外",
++      "rejectNotAlone": "拒收必须是唯一的操作。",
++      "rejectStops": "拒收邮件的规则始终会停止处理更多规则。",
++      "actionRequired": "至少添加一个操作，或停止处理更多规则。",
++      "missingFields": "填写 {{fields}}。",
++      "replyEveryMessage": "回复间隔为 0 天时，每封邮件都会得到回复。",
++      "onlyStop": "没有其他操作时，匹配的邮件只会阻止后续规则运行。",
++      "moveToHint": "移动到垃圾邮件也会将邮件标记为垃圾邮件。",
++      "markNotJunkHint": "使邮件远离垃圾邮件。",
++      "keywordsToAdd": "要添加的关键词",
++      "keywordsToRemove": "要移除的关键词",
++      "discardHint": "邮件不会进入垃圾箱。",
++      "rejectHint": "拒收必须是唯一的操作。只有当发件人地址可验证时才通知发件人；否则邮件会被删除而不通知。",
++      "alternativeN": "备选 {{n}}",
++      "addAlternative": "添加备选",
++      "which": "条件",
++      "what": "操作",
++      "conditionsHint": "邮件必须符合每个条件。",
++      "alternatives": "备选条件",
++      "alternativesHint": "邮件必须至少符合一个备选条件。",
++      "alternativesHintAnd": "邮件还必须至少符合一个备选条件。",
++      "addAlternativeHint": "匹配多个条件之一，例如两位发件人。",
++      "exceptions": "例外",
++      "exceptionsHint": "规则会跳过符合任何例外的邮件。",
++      "addExceptionHint": "跳过本来会匹配的邮件。",
++      "and": "且",
++      "or": "或",
++      "preview": "摘要",
++      "previewIncomplete": "尚无内容：选择如何处理匹配的邮件。",
++      "whenItRuns": "规则在新邮件到达时运行。保存不会改变邮箱中已有的邮件。",
++      "noActions": "尚无操作。在下方至少选择一个。",
++      "noActionsReadOnly": "无操作。",
++      "addAction": "添加操作",
++      "addAnotherAction": "再添加一个操作",
++      "stopHint": "列表中此规则下方的规则将被跳过（对匹配的邮件）。",
++      "group": {
++        "file": "归档",
++        "mark": "标记",
++        "answer": "回复",
++        "remove": "删除"
++      },
++      "itemField": "{{item}}：{{field}}"
++    },
++    "removeItem": "移除 {{label}}",
++    "action": {
++      "markRead": "标记为已读",
++      "flag": "标记",
++      "clearFlag": "清除标记",
++      "markNotJunk": "标记为非垃圾邮件",
++      "addKeywords": "添加关键词",
++      "removeKeywords": "移除关键词",
++      "clearKeywords": "移除早期规则添加的全部关键词",
++      "setImportance": "设置重要性",
++      "redirect": "重定向到其他地址",
++      "reply": "使用模板回复",
++      "copyTo": "复制到",
++      "moveTo": "移动到",
++      "discard": "永久删除",
++      "reject": "附带消息拒收",
++      "stopProcessing": "停止处理更多规则"
++    },
++    "keyword": {
++      "seen": "已读",
++      "flagged": "已标记",
++      "answered": "已回复",
++      "forwarded": "已转发",
++      "draft": "草稿",
++      "deleted": "已标记删除",
++      "important": "重要",
++      "junk": "垃圾邮件",
++      "notJunk": "非垃圾邮件",
++      "phishing": "钓鱼"
++    },
++    "trashMailbox": "垃圾箱",
++    "junkMailbox": "垃圾邮件",
++    "addMailbox": "再添加一个邮箱"
++  },
++  "schedule": {
++    "add": "添加时间段",
++    "dayRange": "{{first}}–{{last}}",
++    "days": "星期",
++    "empty": "尚无时间段。",
++    "end": "{{slot}} 结束",
++    "everyDay": "每天",
++    "interval": "时间段 {{n}}",
++    "issueEmpty": "至少添加一个时间段。",
++    "issueEndNotAfterStart": "结束时间必须晚于开始时间。将跨越午夜的时间拆为两个时间段。",
++    "issueMissingTime": "输入开始和结束时间。",
++    "issueNoDays": "至少选择一天。",
++    "issueSameStartEnd": "开始和结束时间不能相同。",
++    "issueStartAtEndOfDay": "开始时间必须在 24:00 之前。",
++    "nextDay": "次日",
++    "noDays": "无日期",
++    "presetOutsideWorkdays": "晚上、夜间和周末",
++    "remove": "移除 {{slot}}",
++    "slot": "{{days}}，{{start}} 到 {{end}}",
++    "slotAllDay": "{{days}}，全天",
++    "slotOvernight": "{{days}}，{{start}} 到次日 {{end}}",
++    "start": "{{slot}} 开始",
++    "startFrom": "开始于：",
++    "to": "到"
++  },
++  "timeZone": {
++    "currentOffset": "当前 {{offset}}",
++    "search": "按城市、地区或偏移搜索...",
++    "useMine": "使用我的时区 ({{zone}})"
++  },
++  "vacation": {
++    "tooLong": "太长：服务器最多接受 {{limit}} 字节。",
++    "endBeforeStart": "结束时间必须在开始时间之后。",
++    "startsNow": "立即开始",
++    "noEnd": "无结束日期",
++    "start": "开始",
++    "startNow": "立即开始",
++    "end": "结束",
++    "removeEnd": "无结束日期",
++    "until": "直到",
++    "editingEdge": "要设置的日期",
++    "startTime": "开始时间",
++    "endTime": "结束时间",
++    "clearPeriod": "清除时段",
++    "period": "时段",
++    "periodHelp": "回复仅在此期间内发送。开始时间留空表示立即开始，结束时间留空表示持续到您关闭回复为止。",
++    "statusUnsaved": "保存后生效。",
++    "textFromHtml": "由服务器从 HTML 正文生成；换行可能略有不同。",
++    "preview": "预览",
++    "subject": "主题",
++    "defaultSubject": "由服务器选择，通常为“Auto:”加上原主题。",
++    "message": "消息",
++    "defaultText": "未设置消息：服务器发送此文本。",
++    "htmlTab": "HTML",
++    "textTab": "纯文本",
++    "htmlPreview": "HTML 回复预览",
++    "spamNote": "回复从不发送给被分类为垃圾邮件的邮件。",
++    "statusOff": "关闭：不发送自动回复。",
++    "statusInvalid": "时段在开始之前结束。",
++    "statusEnded": "时段已于 {{date}} 结束：不发送回复。",
++    "statusScheduledUntil": "已排期：从 {{from}} 到 {{until}} 发送回复。",
++    "statusScheduled": "已排期：从 {{from}} 开始发送回复，无结束日期。",
++    "statusActiveUntil": "正在回复，直到 {{until}}。",
++    "statusActive": "正在回复，直到您关闭它。"
++  },
++  "senderLists": {
++    "added_one": "已添加 {{count}} 个条目。",
++    "added_other": "已添加 {{count}} 个条目。",
++    "duplicates": "已在列表中：{{list}}。",
++    "invalid": "不是电子邮件地址或域名：{{list}}。",
++    "overLimit": "列表最多容纳 {{max}} 个条目；未添加：{{list}}。",
++    "failed": "无法添加 {{address}}：{{reason}}",
++    "addFailed": "无法添加条目",
++    "addHint": "输入一个或多个条目，或粘贴以逗号、空格或换行分隔的列表。按回车添加。",
++    "placeholder": "name@example.org 或 @example.org",
++    "add": "添加",
++    "domain": "域名",
++    "remove": "移除 {{address}}",
++    "removeFailed": "无法移除 {{address}}",
++    "loadFailed": "加载列表失败。",
++    "empty": "尚无条目。添加电子邮件地址或域名。",
++    "count_one": "{{count}} 个条目",
++    "count_other": "{{count}} 个条目",
++    "search": "搜索",
++    "searchLabel": "搜索 {{label}}",
++    "noMatch": "没有条目匹配“{{search}}”。"
++  },
++  "language": "语言"
++}
+\ No newline at end of file
+diff --git a/src/pages/AdminPanel.tsx b/src/pages/AdminPanel.tsx
+index 3a35502..559fab5 100644
+--- a/src/pages/AdminPanel.tsx
++++ b/src/pages/AdminPanel.tsx
+@@ -62,15 +62,8 @@ export default function AdminPanel() {
+   const pageTitle = useMemo(() => {
+     if (!section) return t('dashboard.title', 'Dashboard');
+     if (!viewName) return section;
++    // SuzuMail Admin: SEL dashboard title lookup excluded with the SEL pages.
+     let label: string | undefined;
+-    // SPDX-SnippetBegin
+-    // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+-    // SPDX-License-Identifier: LicenseRef-SEL
+-    if (viewName.startsWith('Dashboard/')) {
+-      const dashboardId = viewName.slice('Dashboard/'.length);
+-      label = schema?.dashboards?.find((dashboard) => dashboard.id === dashboardId)?.label;
+-    }
+-    // SPDX-SnippetEnd
+     if (label === undefined) {
+       for (const entry of searchIndex) {
+         if (entry.type !== 'link' || entry.viewName !== viewName) continue;
+diff --git a/src/stores/schemaStore.ts b/src/stores/schemaStore.ts
+index ed689d0..9a74645 100644
+--- a/src/stores/schemaStore.ts
++++ b/src/stores/schemaStore.ts
+@@ -6,6 +6,8 @@
+ 
+ import { create } from 'zustand';
+ import { layoutViewFor } from '@/lib/layout';
++import i18n from '@/i18n';
++import { localizeSchema } from '@/i18n/schemaZh';
+ import type { Schema, LayoutSubItem } from '@/types/schema';
+ 
+ export interface SearchIndexEntry {
+@@ -162,6 +164,23 @@ function buildSearchIndex(
+   return entries;
+ }
+ 
++let rawSchema: Schema | null = null;
++
++function applySchema(
++  set: (partial: Partial<SchemaState>) => void,
++  schema: Schema,
++): void {
++  const localized = localizeSchema(schema, i18n.language ?? 'zh');
++  const { viewToSection, linkEntries } = walkLayouts(localized);
++  const searchIndex = buildSearchIndex(localized, viewToSection, linkEntries);
++  set({
++    schema: localized,
++    isLoaded: true,
++    viewToSection,
++    searchIndex,
++  });
++}
++
+ export const useSchemaStore = create<SchemaState>()((set) => ({
+   schema: null,
+   isLoaded: false,
+@@ -169,13 +188,22 @@ export const useSchemaStore = create<SchemaState>()((set) => ({
+   searchIndex: [],
+ 
+   setSchema: (schema) => {
+-    const { viewToSection, linkEntries } = walkLayouts(schema);
+-    const searchIndex = buildSearchIndex(schema, viewToSection, linkEntries);
+-    set({
+-      schema,
+-      isLoaded: true,
+-      viewToSection,
+-      searchIndex,
+-    });
++    rawSchema = schema;
++    applySchema(set, schema);
+   },
+ }));
++
++i18n.on('languageChanged', () => {
++  if (rawSchema) {
++    useSchemaStore.setState((state) => {
++      const localized = localizeSchema(rawSchema as Schema, i18n.language ?? 'zh');
++      const { viewToSection, linkEntries } = walkLayouts(localized);
++      return {
++        ...state,
++        schema: localized,
++        viewToSection,
++        searchIndex: buildSearchIndex(localized, viewToSection, linkEntries),
++      };
++    });
++  }
++});
+diff --git a/src/types/schema.ts b/src/types/schema.ts
+index 6164a41..9244df3 100644
+--- a/src/types/schema.ts
++++ b/src/types/schema.ts
+@@ -4,11 +4,6 @@
+  * SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-SEL
+  */
+ 
+-// SPDX-SnippetBegin
+-// SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+-// SPDX-License-Identifier: LicenseRef-SEL
+-import type { Dashboard } from '@/features/dashboard/types/schema';
+-// SPDX-SnippetEnd
+ 
+ export interface Schema {
+   objects: Record<string, ObjectType>;
+@@ -17,11 +12,8 @@ export interface Schema {
+   forms: Record<string, Form>;
+   lists: Record<string, List>;
+   enums: Record<string, EnumVariant[]>;
+-  // SPDX-SnippetBegin
+-  // SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+-  // SPDX-License-Identifier: LicenseRef-SEL
+-  dashboards: Dashboard[];
+-  // SPDX-SnippetEnd
++  // SuzuMail Admin: SEL `dashboards` member excluded with the SEL pages.
++  dashboards?: unknown[];
+   layouts: Layout[];
+ }
+ 
+@@ -392,18 +384,3 @@ export interface LayoutSubItemLink {
+   viewName: string;
+ }
+ 
+-// SPDX-SnippetBegin
+-// SPDX-FileCopyrightText: 2020 Stalwart Labs LLC <hello@stalw.art>
+-// SPDX-License-Identifier: LicenseRef-SEL
+-export type {
+-  Dashboard,
+-  Card,
+-  Chart,
+-  Series,
+-  Aggregate,
+-  MetricScope,
+-  ChartKind,
+-  CardSource,
+-  MetricFormat,
+-} from '@/features/dashboard/types/schema';
+-// SPDX-SnippetEnd

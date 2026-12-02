@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="referrer" content="no-referrer">
     <meta name="color-scheme" content="light dark">
-    <title>Sign in</title>
+    <title data-i18n="login.title">登录</title>
     <link rel="stylesheet" href="/ui-HASH.css">
     <script src="/ui-HASH.js"></script>
     <style>
@@ -129,6 +129,17 @@
             overflow-wrap: anywhere;
         }
 
+        .locale-row {
+            display: flex;
+            align-items: center;
+            gap: 0.625rem;
+            justify-content: center;
+        }
+
+        .locale-row .input {
+            width: auto;
+        }
+
         .actions {
             display: grid;
             grid-template-columns: 1fr 1fr;
@@ -138,7 +149,7 @@
 </head>
 
 <body data-page="login">
-    <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch theme">
+    <button type="button" class="theme-toggle" id="theme-toggle" aria-label="切换主题" data-i18n-aria="theme.switch">
         <svg class="moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
@@ -156,9 +167,9 @@
         <div class="head">
             <div class="app-header">
                 <div class="app-tile" id="app-tile" hidden></div>
-                <h1 class="page-title" id="title">Sign in</h1>
+                <h1 class="page-title" id="title" data-i18n="login.title">登录</h1>
             </div>
-            <p class="lead" id="subtitle">Enter your credentials to continue</p>
+            <p class="lead" id="subtitle" data-i18n="login.subtitle">请输入您的凭据以继续</p>
         </div>
 
         <div class="alert" id="alert" role="alert" hidden>
@@ -173,26 +184,26 @@
 
         <form class="fields" id="login-form" novalidate>
             <div id="field-username">
-                <label class="label" for="username">Username</label>
+                <label class="label" for="username" data-i18n="login.username">用户名</label>
                 <input class="input" id="username" name="username" type="text" placeholder="you@example.com"
                     autocomplete="username webauthn" autocapitalize="none" autocorrect="off" spellcheck="false" required>
             </div>
             <div id="field-password">
-                <label class="label" for="password">Password</label>
+                <label class="label" for="password" data-i18n="login.password">密码</label>
                 <input class="input" id="password" name="password" type="password" placeholder="••••••••"
                     autocomplete="current-password" required>
             </div>
             <div id="field-device-code" hidden>
-                <label class="label" for="device-code">Device code</label>
+                <label class="label" for="device-code" data-i18n="login.deviceCode">设备代码</label>
                 <input class="input" id="device-code" name="device-code" type="text" placeholder="XXXX-XXXX"
                     autocomplete="off" autocapitalize="characters" spellcheck="false">
             </div>
             <div id="field-otp" hidden>
-                <label class="label" for="otp">One-time code</label>
+                <label class="label" for="otp" data-i18n="login.otp">一次性验证码</label>
                 <input class="input" id="otp" name="otp" type="text" placeholder="000000" maxlength="6"
                     inputmode="numeric" pattern="\d{6}" autocomplete="one-time-code">
             </div>
-            <button type="submit" class="btn" id="submit-btn">Sign in</button>
+            <button type="submit" class="btn" id="submit-btn" data-i18n="login.signIn">登录</button>
             <button type="button" class="btn outline" id="passkey-btn" hidden>
                 <svg id="passkey-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
                     stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -207,7 +218,7 @@
                     <path d="M9 6.8a6 6 0 0 1 9 5.2v2" />
                 </svg>
                 <span class="spinner" id="passkey-spinner" aria-hidden="true" hidden></span>
-                <span id="passkey-label">Sign in with a passkey</span>
+                <span id="passkey-label" data-i18n="login.passkey">使用通行密钥登录</span>
             </button>
         </form>
 
@@ -217,18 +228,26 @@
                 <div class="client-info">
                     <div class="client-name" id="client-name"></div>
                     <div class="client-host" id="client-host" hidden></div>
-                    <span class="chip" id="client-unverified" hidden>Unverified application</span>
+                    <span class="chip" id="client-unverified" hidden data-i18n="consent.unverified">未验证的应用</span>
                 </div>
             </div>
             <div>
-                <p class="section-title">If you allow it, this application will be able to</p>
+                <p class="section-title" data-i18n="consent.lead">如果您允许，此应用将能够</p>
                 <ul class="scopes" id="client-scopes"></ul>
             </div>
             <p class="redirect-note" id="client-redirect" hidden></p>
             <div class="actions">
-                <button type="button" class="btn secondary" id="deny-btn">Deny</button>
-                <button type="button" class="btn" id="allow-btn">Allow</button>
+                <button type="button" class="btn secondary" id="deny-btn" data-i18n="consent.deny">拒绝</button>
+                <button type="button" class="btn" id="allow-btn" data-i18n="consent.allow">允许</button>
             </div>
+        </div>
+        <div class="locale-row">
+            <label class="label" for="locale-select">Language / 语言 / 言語</label>
+            <select class="input" id="locale-select">
+                <option value="zh-CN">中文</option>
+                <option value="ja">日本語</option>
+                <option value="en">English</option>
+            </select>
         </div>
     </main>
 

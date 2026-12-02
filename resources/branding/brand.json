@@ -1,0 +1,21 @@
+{
+  "name": "SuzuMail",
+  "adminName": "SuzuMail Admin",
+  "primaryColor": "#F39800",
+  "primaryColorRgb": [
+    243,
+    152,
+    0
+  ],
+  "defaultLocale": "zh-CN",
+  "locales": [
+    "zh-CN",
+    "ja",
+    "en"
+  ],
+  "logo": "logo.svg",
+  "logoDark": "logo-dark.svg",
+  "favicon": "favicon.svg",
+  "version": null,
+  "versionNote": "Set to the SuzuMail release version at candidate build time (see deploy/candidate/CANDIDATE.md)."
+}

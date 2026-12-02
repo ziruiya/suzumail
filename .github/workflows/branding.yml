@@ -1,0 +1,40 @@
+name: "Branding gates (BRAND-01)"
+
+# Hard gates for the SuzuMail login-SPA branding chain. Any failure
+# blocks merge: dictionaries must be complete and consistent, the
+# committed .min.gz products must reproduce byte-for-byte from the
+# sources, and no upstream brand string may remain in user-visible
+# assets (legal notices excluded by the scanner's path rules).
+
+on:
+  push:
+    paths:
+      - "resources/html-templates/**"
+      - "resources/branding/**"
+      - "tools/branding/**"
+      - ".github/workflows/branding.yml"
+  pull_request:
+    paths:
+      - "resources/html-templates/**"
+      - "resources/branding/**"
+      - "tools/branding/**"
+      - ".github/workflows/branding.yml"
+  workflow_dispatch:
+
+jobs:
+  branding:
+    name: Login SPA branding gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: JS syntax check
+        run: node --check resources/html-templates/ui.js
+      - name: i18n completeness and interpolation consistency
+        run: python3 tools/branding/verify-i18n.py
+      - name: Brand string scan (user-visible assets)
+        run: python3 tools/branding/scan-branding.py
+      - name: Reproducible asset rebuild (byte-for-byte)
+        run: bash tools/branding/verify-login-assets.sh

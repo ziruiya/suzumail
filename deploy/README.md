@@ -33,7 +33,7 @@ is where the tools operate.
 | `config/settings-manifest.json` + `config/apply-settings.py` | Every frozen `x:*` value （限额表， MtaStageData 41,943,044, authBan 10/1h + 1200s, throttles 200/h, milter timeouts) as an idempotent manifest; dry-run by default. In dual-host the AV milter object points at the link address (matched by port) |
 | `clamav/clamav-milter.conf` | The proven milter config (`OnInfected Reject` / `OnFail Defer` — the image defaults do neither) |
 | `milter-attachment-limit/` | Attachment-total (≤25MiB) DATA-stage milter, fail-closed (P1) |
-| `bulwark-i18n-overlay/` | Bulwark 1.22.1 overlay image: patches the four untranslated `settings.language_region.time_zone.*` keys (zh/ja) into the built locale chunks at image build; idempotent, self-checking, retires once upstream translates them (P3) |
+| `bulwark-custom-overlay/` | Bulwark 1.22.1 overlay image (BRAND-02): Suzu branding (runtime config + asset replacement + targeted patches), zh default locale, and the four untranslated `settings.language_region.time_zone.*` keys (zh/ja); idempotent, fail-loud, self-checking |
 | `storage-scanner/` | Storage-entry periodic scanner: 300s cycle, quarantine + keywords + notifications, deferred rescan while AV signatures are stale (P2) |
 | `clamav-watchdog/` | Signature-freshness watchdog + dead-man switch (scan-host systemd): stale DB ⇒ milter made unavailable ⇒ SMTP tempfails 451 (P2). Respects the gate hold (see below) |
 | `lib/gate.sh` + `lib/probe_smtp.py` | The write gate: tempfail on/off via the AV milter, always probe-verified. Production transport is SSH to the scan host's `gate-ctl.sh`; `local` is for the single-host test stack |

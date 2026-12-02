@@ -1,0 +1,177 @@
+# Bulwark custom overlay（SuzuMail 品牌化＋中文默认＋zh/ja 时区补译）
+
+BRAND-02 产物。本目录是 Bulwark Webmail 的**唯一**覆盖层，合并并取代
+旧 `deploy/bulwark-i18n-overlay/`（已删除）：品牌、默认语言、补译一处维护。
+施工路线＝品牌契约 SUZUMAIL-BRAND-V1.0 的 C/D 节四级路线，本包停在
+第 1～3 级（原生运行时配置＋资源覆盖＋定点补丁），未启用第 4 级源码构建。
+
+## 四级路线在本包的落地
+
+### 第 1 级：原生运行时配置（deploy/host-mail/docker-compose.yml 的 env）
+
+Bulwark 1.22.1 的管理配置存储（`.next/server/chunks/8588.js` 的 schema）
+为每个品牌键都登记了运行时 env，且 `/api/config`、页面 title、
+`manifest.webmanifest` 路由都读它。2026-12-02 在测试容器实测：
+
+| env | 生效点（实测） |
+|---|---|
+| `NEXT_PUBLIC_APP_NAME=SuzuMail` | `/api/config` 的 appName（管理配置未设时的回退）、title、manifest name |
+| `APP_NAME=SuzuMail` | 同上（schema envVar，优先级在管理存储内） |
+| `APP_SHORT_NAME=SuzuMail` | manifest short_name |
+| `APP_DESCRIPTION=...` | manifest description、`/api/config` 不输出但 og/meta 使用 |
+
+同族 env 还存在（本包未用）：`FAVICON_URL`、`PWA_ICON_URL`、
+`APP_LOGO_LIGHT_URL/DARK`、`LOGIN_LOGO_LIGHT_URL/DARK`、`PWA_THEME_COLOR`、
+`PWA_BACKGROUND_COLOR`、`DOMAIN_BRANDING`（JSON，按域名覆盖以上键，
+`/api/config` 与 manifest 路由都先读它）、`SOURCE_CODE_URL`、`HELP_URL` 等。
+注意优先级：域名品牌 ＞ 管理后台存储值 ＞ env ＞ 内置默认。管理后台
+（/admin 的 branding 设置）若被写入 appName，会盖掉 env——部署后不要在
+后台改品牌键，或改后以本表为准复核。
+
+不存在的原生项（实测确认）：`NEXT_PUBLIC_APP_DESCRIPTION`、
+`NEXT_PUBLIC_DEFAULT_LOCALE` 的运行时形态——DEFAULT_LOCALE 是上游
+**构建时**变量（编译产物里是 `"".trim()` 空串＋回退 `"en"`），运行时
+设 env 无效，只能补丁（第 3 级 R3～R5）。
+
+### 第 2 级：品牌资源覆盖（Dockerfile COPY，路径不变、内容换 Suzu）
+
+上游默认配置把 favicon/登录 Logo/og-image 字标都指向
+`/app/public/branding/Bulwark_*` 路径。覆盖层不改路径、只换文件内容，
+所有默认引用自动闭合：
+
+- `Bulwark_Favicon.svg`、`Bulwark_Logo_Color.svg/.png` ← Suzu 铃铛
+  （正本 `~/workspace/your_files/logo/v2/`，橙 #F39800；SVG 为按品牌
+  定版造型重绘的矢量版，PNG 为正本 bell-mark-transparent.png）
+- `Bulwark_Logo_White.svg` ← 白色铃铛（深色背景登录页）
+- `Bulwark_Logo_with_Lettering_*` ← 铃铛＋SuzuMail 字标（明/暗两版）
+- 同批资产另以 SuzuMail_* 名字各存一份，供显式 env 配置使用
+- PWA 图标 `icon-192/512`、maskable（明/暗）、`apple-touch-icon`、
+  通知角标 `notification-badge-96x96`（白色铃铛剪影）全部换 Suzu
+
+### 第 3 级：定点补丁（patch-bulwark-custom.mjs，fail-loud＋--check）
+
+| 规则 | 内容 |
+|---|---|
+| R1 | zh/ja 时区四键补译（旧覆盖层逻辑原样保留，translations.json） |
+| R2 | en/zh/ja 语言包（按各自 language_region.title 正向识别，含 .next 静态与服务端两份）内显示串 `Bulwark`→`SuzuMail`；程序标识（BulwarkMetadata、bulwark-* 存储键、bulwarkmail.org 链接）不匹配、不动 |
+| R3 | next-intl 配置表达式默认回退 `"en"`→`"zh"`（服务端＋静态＋middleware 全部副本） |
+| R4 | middleware 的 Accept-Language 协商步替换为默认语言：无 NEXT_LOCALE cookie 的全新请求一律 zh；cookie（用户手动选择）检查在此步之前、不受影响 |
+| R5 | 服务端 getRequestConfig 的 Accept-Language 回退同样收敛到默认语言 |
+| R6 | manifest 路由内置回退：name `Bulwark Webmail`→`SuzuMail`、description 默认文案、theme_color 默认 `#ffffff`→`#F39800`（env 已设时不触发，属双保险） |
+| R7 | 显示名回退助手 `"Webmail"!==t?t:"Bulwark"`→`"SuzuMail"` |
+| R8 | 对外生成标识：MDN 回执 reporting-UA 后缀 `; Bulwark Webmail`→`; SuzuMail`；WebAuthn `rp.name`→`SuzuMail`（RP ID＝主机名，不动） |
+| R9 | sw.js 推送通知回退标题/正文 `Bulwark`→`SuzuMail`（缓存名是程序标识，不动） |
+| R10 | 语言包外的硬编码显示串：默认主题作者 `author:"Bulwark"`、Logo `alt:"Bulwark Mail"`、OAuth 动态注册 `client_name:"Bulwark Webmail"`（同意屏显示名）、侧栏关于按钮 alt 回退、管理台加服务器页帮助文案（`bulwark-mobile` client id 等程序标识不动） |
+| R11 | 客户端 locale 解析器（module 669241 及服务端副本）原本会在首访按 navigator.languages 协商、把 ja 浏览器在注水后翻成日语（SSR 是 zh 也不行）——短路为直接返回调用方给的回退（服务器/文档语言）；手动选择走设置存储与 NEXT_LOCALE cookie、不经此函数 |
+
+每条规则都声明最小命中数：命中不足、或源与已补丁目标都找不到，
+构建以退出码 2 失败，不许静默跳过。`--check` 模式在构建内二次自检。
+
+### 中文默认的完整语义（D 节验收口径）
+
+优先级＝用户手动选择 ＞ 默认中文；浏览器语言不参与首次默认：
+
+- 首次请求：middleware 按 路径语言 ＞ NEXT_LOCALE cookie ＞ 默认值
+  决定 SSR 语言；R3 把默认值定为 zh，R4 摘掉 Accept-Language 协商，
+  R11 再摘掉客户端注水阶段的 navigator.languages 协商（否则 ja 浏览器
+  会在 SSR 后被翻成日语），故 en/ja/zh 浏览器首访均为 zh 且不翻转
+  （测试栈 curl＋真实 Chromium 双法实测）。
+- 手动切换后：语言选择写入 NEXT_LOCALE cookie（SSR 载体）＋
+  localStorage `locale-storage`/`settings-storage`（客户端设置存储），
+  刷新/重访保持；cookie 存在时 R4 不介入。
+- 语言包全数保留（29+2 种），只改默认与优先级，不删包。
+
+## 遥测（契约 F 顺带核查，2026-12-02 实测）
+
+- 端点 `https://telemetry.bulwarkmail.org/v1/heartbeat`，状态存
+  `/app/data/telemetry/state.json`；**默认 consent="off"**（测试栈
+  现存状态文件实测），即默认不发；用户在设置里同意后才发。
+- 关法（env，任一）：`BULWARK_TELEMETRY=off`（或 false/0/no）；
+  或 `BULWARK_TELEMETRY_DISABLED=1`。本包未改生产口径，compose 未加
+  此 env（保持上游默认 off-by-consent 行为）；如需硬关，部署时加
+  `BULWARK_TELEMETRY=off` 即可。
+- 更新检查另有 `BULWARK_UPDATE_CHECK` / `BULWARK_UPDATE_CHECK_URL`
+  env（状态存 /app/data/version-check/），本包未动。
+
+## 残留 Bulwark 字符串（分类，验收口径内）
+
+- **显示文本（已知残留，留 BRAND-04 联合验收处置）**：其余 26 种
+  语言包内的 Bulwark 显示串（本包只处理契约 D-04 的中日英三语）；
+  manifest screenshots（上游界面截图，须部署后用真实 SuzuMail 界面
+  重拍）；插件目录内置条目描述等边缘串。
+- **程序标识（按契约不改）**：`BulwarkMetadata`（JMAP 扩展）、
+  `bulwark-*` localStorage/缓存/CSS 标识、请求头 `X-Bulwark-*`、
+  插件信息 `product:"Bulwark Mail"`、内部域名校验 `bulwark.invalid`、
+  package.json 的 name/description/author（非界面元数据）。
+- **法律与元数据（合规例外）**：bulwarkmail.org 文档链接（语言包内
+  的帮助链接 URL）、AGPL 署名与许可证文本。
+
+另注意：补丁不改 .next 的 BUILD_ID 与 chunk 文件名，已部署过的
+浏览器可能从旧 Service Worker 缓存读到旧 chunk；全新部署无此问题，
+存量换版时列入 BRAND-04 的 SW 缓存淘汰核查。
+
+## 构建与使用
+
+```sh
+docker build -t suzumail/bulwark:1.22.1-suzu.2 deploy/bulwark-custom-overlay/
+```
+
+镜像标签规则：`suzumail/bulwark:<上游版本>-suzu.<n>`。部署侧
+（deploy/host-mail 的 Bulwark 服务）引用此标签＋第 1 级 env。
+`deploy/install.sh` 会在拉取镜像前自动构建本覆盖层。
+
+## BRAND-04b：PWA 图标定版替换（2026-12-02）
+
+按 GPT 定版规格 `~/workspace/suzumail-deploy/research/pwa-icon-design-20261202.md`
+（`SUZUMAIL_PWA_ICON_DESIGN: APPROVED`）机械生产，替换 BRAND-02 的临时图标：
+
+- 母版 5 件＋产物 8 件＋notification-badge，存档与全量 SHA256：
+  `~/workspace/suzumail-deploy/research/brand04b-pwa-icons/`（含生成脚本
+  produce.py／trace_svg.py，Pillow 10.2.0，Lanczos、每档从母版直出）。
+- 构图：any 铃铛 63.9%／68.6%（玻璃砖正本直缩）；maskable 独立母版
+  （玻璃纹理满幅不透明＋铃铛宽 51.0%），安全圆逐像素自验：1024/512/192
+  三档铃铛层越界像素均为 0，bbox 最远角点半径 37.31%＜40%；
+  apple-touch 铃铛高 62.0%、满幅不透明；favicon 为光学校正版
+  （32px 实测横缝 3px／圆孔 6px／竖缝 2px，16px 横缝 1px／圆孔 2px）。
+- maskable 明/暗两名同内容＝规格的深色模式单变体口径。
+- compose 新增 `PWA_BACKGROUND_COLOR=#C9D6E4`（manifest background_color）
+  与 `PWA_THEME_COLOR=#F39800`（实测同时驱动 manifest 与 HTML
+  `<meta name="theme-color">`，缺之 meta 停在上游 #ffffff）。
+- **权限教训**：本仓在本 VM 为组共享 0660，Docker COPY 保留源权限，
+  0660 的 public 资产在镜像内对 nextjs 用户不可读，PWA 图标路由
+  `EACCES open /app/public/apple-touch-icon.png` 全线 500。Dockerfile
+  已加显式 `chmod 644` 归一化（不依赖上下文权限），资产源文件亦已 644。
+- 独立容器复验（brand04btest，已清理）：manifest 全文读回
+  name/short_name=SuzuMail、theme #F39800、background #C9D6E4、图标
+  purpose 标注正确；13 个图标/favicon URL 全 200 且 sha256 与源资产
+  逐一一致；`/api/pwa-icon/180` 出图与 apple-touch-icon.png 逐字节
+  相同；登录页 title=SuzuMail、meta theme-color=#F39800。
+
+## 产物身份
+
+- **基础镜像**：`ghcr.io/bulwarkmail/webmail:1.22.1`，digest 钉版
+  `sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307`。
+- **覆盖层产物**：`suzumail/bulwark:1.22.1-suzu.2`。现行 UMIDORI 实建镜像
+  ID `sha256:4ad43e1e1b34d7bd4823cafd02563b99ac92e1db730b555b338a9137a64b5f31`
+  （BRAND-04b，2026-12-02 22:2x，构建内 patch＋--check 均 failures=0；
+  取代 BRAND-02 的 4b0034ec… 与同日中间构建 393dc8ca…（0660 权限版，
+  已弃））。重建后 ID 应与此一致，不一致时先查基础 digest 与补丁
+  脚本是否被改动。
+- **BRAND-04b 图标资产 SHA256**（branding/ 内，节选全量见存档）：
+  icon-192 `5b29bc8c2824472b…`、icon-512 `1cb590b0404231ba…`、
+  maskable-192 `d461ab6dc4e5b1de…`、maskable-512 `830d570e958cccf1…`、
+  apple-touch-icon `0add7cef541fd86c…`、favicon.svg `1d6db01747fd51d6…`、
+  favicon.ico `e7f4697d7fbcda22…`、favicon-32 `55da67fb4c67fedd…`、
+  notification-badge `c03a97fcc4af8a90…`。
+
+## 升级维护（每次 Bulwark 升版必走）
+
+1. 更新 Dockerfile 的 FROM 为新版标签＋新 digest（`docker pull` 后以
+   RepoDigests 读回，不许只写标签）。
+2. 重跑构建：任一规则命中不足会直接失败——按失败规则人工核对新版
+   chunk 结构后更新补丁脚本/translations.json，不许放宽最小命中数
+   蒙混过关。
+3. 若上游已把 zh/ja 时区四键译好，R1 会因找不到源块失败，届时删
+   translations.json 的对应块并在本文件记一笔；若上游原生支持
+   运行时默认语言且语义满足「手动＞默认 zh＞浏览器」，可退役
+   R3～R5 并记一笔。

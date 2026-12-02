@@ -1,0 +1,16 @@
+# SuzuMail Admin (BRAND-03) upstream lock — generated 2026-12-02
+repo: https://github.com/stalwartlabs/webui
+tag: v2
+commit: 51f47f0f81484d49942a82525b5ba99bb7cce867
+package_version: 2.1.2
+bundle_manifest: {"id":"webui","version":"2.1.2","minServerVersion":"1.0.0"}
+upstream_bundle_file: webui.zip (release asset of tag v2)
+upstream_bundle_sha256: 67747ac37788cde992db0ba8ee1b33ce3e56d956524ab124d37638d52566be70
+upstream_bundle_bytes: 1016681
+upstream_bundle_files: 78
+server_compat: Stalwart 1.2.0 (server Semver::current; manifest major must be 2, minServerVersion 1.0.0)
+application_seed: description="Stalwart Web Interface", resource_url=https://github.com/stalwartlabs/webui/releases/download/v2/webui.zip, url_prefix={/admin, /account}
+production_verified: Sakura 133.125.53.50 loopback :8080 /admin/ assets index-DPsPXyYQ.js sha256 c85db63c08ce94ed7c36aa0d106d23a7ac14efca4b039a8fffff624cb7bf3ed6 and index-w3MSj_nv.css sha256 98a1e13da1ff9a96dfda9d69d436a59a08d13743c5d0896724ce1c006fceb7be byte-identical to the locked zip entries (2026-12-02)
+node_toolchain: node v24.11.1, npm 11.6.2 (UMIDORI build host)
+license: AGPL-3.0-only (dual-licensed tree; AGPL branch taken). LICENSES/AGPL-3.0-only.txt retained.
+sel_excluded: src/features/dashboard/ (18 files), src/features/tracing/ (13 files), src/extensions/pages.sel.ts (1 file) — all SPDX LicenseRef-SEL only; plus SEL snippets in src/types/schema.ts, src/extensions/pages.ts, src/pages/AdminPanel.tsx, src/components/layout/navTree.ts (see patches/brand03.patch)

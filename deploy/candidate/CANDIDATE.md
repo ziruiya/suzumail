@@ -7,14 +7,48 @@ identical, JMAP capability set identical — p0-build-fix.md).
 Production must therefore run an image built from THIS tree, not
 the upstream-published image (GPT P2 review P2-06-R1).
 
-## Current candidate (as of the P2 rework)
+## Current candidate (BRAND-04c, PENDING_TECHNICAL_REVIEW)
+
+BRAND-04c (2026-12-03) is an incremental rebuild of the BRAND-04a
+candidate with the second round of contract SUZUMAIL-BRAND-V1.0
+table-F server-side brand strings fixed in source — the protocol
+greeting family that BRAND-04a's isolated-instance verification
+found still carrying the upstream name (IMAP greeting + ID
+response name/vendor with the upstream support-url removed, IMAP
+BYE, POP3 greeting + farewells, ManageSieve greeting +
+IMPLEMENTATION + farewell, JMAP sieve capability implementation
+`SuzuMail v1.0.0`, OIDC user-agent literal — 10 files, display
+strings only, no logic change; the `Capability::Stalwart` enum
+and `urn:stalwart:jmap` protocol identifiers are unchanged).
+Source identity for this batch =
+`logs/brand04c-source-manifest.sha256` on the build host (10-file
+sha256 manifest, also copied to `/root/suzumail-candidate/`),
+on top of the BRAND-01 + BRAND-04a manifests.
 
 | Field | Value |
 |---|---|
-| Source tree | ziruiya/suzumail, community build of the fixed tree (build evidence: research/p0-build-fix.md) |
-| Binary | `stalwart-ours-fixed-community`, sha256 `714ec3256c78b53dc374749cdd66428393ef108b45b59d08e71dd99f2201c842` |
-| Image | `suzumail/stalwart:1.2.0-suzu.1`, id sha256 `58f4a5a066970c319fd48fc193429218003aeb6e6652ef9e509ce3e3b2c56c83` |
+| Source tree | ziruiya/suzumail @ `433b84c5` + BRAND-01 branding diff + BRAND-04a table-F diff + BRAND-04c greeting-family diff (all uncommitted — parent records the final commit after push; temporary source identity = changed-file sha256 manifests kept with the build evidence on the build host, `logs/brand01-source-manifest.sha256` + `logs/brand04a-source-manifest.sha256` + `logs/brand04c-source-manifest.sha256`) |
+| Binary | `stalwart-brand04c-community`, sha256 `91e7abb4682074cb96f1d2411072782df7285b6f4316a88b9c90382c227def70` |
+| Image | `suzumail/stalwart:1.2.0-suzu.2`, id sha256 `0d78c3eea50a84a99d0d7fc51491afefdd067fc0d9ac9bd705c9fed5e5e4177d` (local-only, `CANDIDATE_DEPLOYABLE=false` — no registry push) |
 | Layout base | upstream image `stalwartlabs/stalwart@sha256:79ea09d2…` with `/usr/local/bin/stalwart` replaced by the tree-built binary |
+| Status | PENDING_TECHNICAL_REVIEW — not deployed anywhere; isolated-instance verification passed 2026-12-03 (fresh bootstrap at `/root/suzumail-brand04c-verify`, data retained, instance removed): SMTP greeting `SuzuMail ESMTP`, IMAP greeting `SuzuMail IMAP4rev2 at your service.` + ID response name/vendor `SuzuMail` with no upstream URL, POP3 greeting `SuzuMail POP3 at your service.`, ManageSieve greeting + `IMPLEMENTATION "SuzuMail ManageSieve"`, JMAP sieve capability implementation `SuzuMail v1.0.0`, inbound Received header `(SuzuMail SMTP)`, login page 200 / `lang="zh-CN"` / SuzuMail bundle. Test-stack data stores created by the upstream (SEL) edition cannot be opened by this community binary (verified 2026-12-02), so any future swap needs an edition-migration plan |
+
+Previous candidate (BRAND-04a): binary `stalwart-brand04a-community`
+sha256 `bbf3b44386a7be4c3e077cd98cff866ce2c8f7987f477d1591fbc0139974f18e`,
+image `suzumail/stalwart:1.2.0-suzu.2` id sha256
+`66a1bdeb288439ca8a4c2b5a257651fe571d93c4a9446036be449c8bf61c2789`
+(replaced by the BRAND-04c image above under the same tag).
+
+Previous candidate (BRAND-01): binary `stalwart-brand01-community`
+sha256 `1ad94369b9be6ffb76d5820ca1c820bc76923ddd8dac1f6fd9d5072828923ab2`,
+image `suzumail/stalwart:1.2.0-suzu.2` id sha256
+`898be0837ab2aca21b515e7ebaa6f5e665a1fb5383a04ea848b3b7967b55ba57`
+(replaced by the BRAND-04a image above under the same tag).
+
+Previous candidate (P2 rework): binary `stalwart-ours-fixed-community`
+sha256 `714ec3256c78b53dc374749cdd66428393ef108b45b59d08e71dd99f2201c842`,
+image `suzumail/stalwart:1.2.0-suzu.1` id sha256
+`58f4a5a066970c319fd48fc193429218003aeb6e6652ef9e509ce3e3b2c56c83`.
 
 `build-candidate.sh` reproduces the image from a tree-built
 binary and rewrites `candidate-image.env`; the mail-host `.env`

@@ -5,9 +5,12 @@
     var root = document.documentElement;
     var media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
-    var LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="95 84 500 90" role="img" aria-label="Stalwart">'
-        + '<path class="wordmark" d="M227.8 143.6c.3 4.2 2.1 7.6 5.1 10.1 3.1 2.5 7.1 3.8 12.1 3.8 4.3 0 7.9-.9 10.5-2.8 2.7-1.9 4-4.5 4-7.8 0-2.4-.7-4.3-2.2-5.7-1.5-1.4-3.4-2.5-6-3.2-2.5-.7-6-1.5-10.6-2.3-4.6-.8-8.6-1.9-11.9-3.2-3.3-1.3-6-3.3-8.1-6.1-2.1-2.7-3.1-6.3-3.1-10.7 0-4.1 1.1-7.7 3.2-10.9s5.1-5.7 9-7.4c3.8-1.8 8.2-2.6 13.2-2.6 5.1 0 9.6 1 13.7 2.9 4 1.9 7.2 4.5 9.5 7.8s3.6 7.1 3.8 11.4h-11.5c-.4-3.7-2-6.6-4.8-8.9-2.8-2.2-6.3-3.4-10.6-3.4-4.1 0-7.5.9-9.9 2.7-2.5 1.8-3.7 4.3-3.7 7.6 0 2.3.7 4.1 2.2 5.5 1.5 1.4 3.4 2.4 5.9 3.1 2.4.7 5.9 1.4 10.5 2.2 4.6.8 8.6 1.9 11.9 3.3 3.3 1.4 6 3.4 8.2 6 2.1 2.6 3.2 6.1 3.2 10.5 0 4.2-1.1 8-3.4 11.3-2.2 3.3-5.4 5.9-9.4 7.8-4 1.9-8.6 2.8-13.7 2.8-5.6 0-10.6-1-14.9-3.1-4.3-2-7.6-4.9-10-8.5-2.4-3.6-3.7-7.8-3.7-12.5l11.5.3zM278.5 102.1l11-2.1v14.6h12.6v9.7h-12.6v27.2c0 2 .4 3.5 1.2 4.3.8.9 2.2 1.3 4.2 1.3h8.4v9.7h-10.6c-5 0-8.6-1.2-10.8-3.5-2.2-2.3-3.4-5.9-3.4-10.7v-50.5zM356.8 114.6v52.2h-9.7l-1.2-7.9c-1.8 2.6-4.2 4.7-7 6.2-2.9 1.6-6.2 2.3-10 2.3-4.8 0-9-1.1-12.7-3.2-3.7-2.1-6.7-5.2-8.8-9.3-2.1-4-3.2-8.8-3.2-14.2 0-5.3 1.1-10 3.2-14s5.1-7.2 8.8-9.4c3.7-2.2 7.9-3.3 12.6-3.3 3.9 0 7.2.7 10.1 2.2 2.9 1.5 5.2 3.5 6.9 6.1l1.3-7.6h9.7zm-15.1 38.7c2.8-3.2 4.2-7.3 4.2-12.4 0-5.2-1.4-9.4-4.2-12.6-2.8-3.3-6.5-4.9-11-4.9-4.6 0-8.2 1.6-11 4.8-2.8 3.2-4.2 7.4-4.2 12.5 0 5.2 1.4 9.4 4.2 12.6 2.8 3.2 6.5 4.8 11 4.8s8.2-1.6 11-4.8zM365.5 97.5l11-2.1v71.3h-11V97.5zM380.3 114.6h11.6l11.9 39.9 11.9-39.9h10.1l11.4 39.9 12.3-39.9h11.2l-17.3 52.2h-11.8l-11-35.5-11.4 35.5-11.9.1-17-52.3zM513.7 114.6v52.2H504l-1.2-7.9c-1.8 2.6-4.2 4.7-7 6.2-2.9 1.6-6.2 2.3-10 2.3-4.8 0-9-1.1-12.7-3.2-3.7-2.1-6.7-5.2-8.8-9.3-2.1-4-3.2-8.8-3.2-14.2 0-5.3 1.1-10 3.2-14s5.1-7.2 8.8-9.4c3.7-2.2 7.9-3.3 12.6-3.3 3.9 0 7.2.7 10.1 2.2 2.9 1.5 5.2 3.5 6.9 6.1l1.3-7.6h9.7zm-15.1 38.7c2.8-3.2 4.2-7.3 4.2-12.4 0-5.2-1.4-9.4-4.2-12.6-2.8-3.3-6.5-4.9-11-4.9-4.6 0-8.2 1.6-11 4.8-2.8 3.2-4.2 7.4-4.2 12.5 0 5.2 1.4 9.4 4.2 12.6 2.8 3.2 6.5 4.8 11 4.8 4.6 0 8.2-1.6 11-4.8zM551.3 114.6v10.3h-4.9c-4.6 0-7.8 1.5-9.9 4.4-2 3-3.1 6.7-3.1 11.3v26.2h-11v-52.2h9.8l1.2 7.8c1.5-2.4 3.4-4.4 5.8-5.8 2.4-1.4 5.6-2.1 9.6-2.1h2.5zM556.3 102.1l11-2.1v14.6h12.6v9.7h-12.6v27.2c0 2 .4 3.5 1.2 4.3.8.9 2.2 1.3 4.2 1.3h8.4v9.7h-10.6c-5 0-8.6-1.2-10.8-3.5s-3.4-5.9-3.4-10.7v-50.5z"/>'
-        + '<path class="symbol" d="M149.1 84.7h-4.8l-44.8 25.9v8.3l44.8 25.9h4.8l44.8-25.9v-8.3l-44.8-25.9zm32.9 30h-35.3V94.4l35.3 20.3zm-35.3 20.4-35.3-20.4 27-15.6v20.2l6.3 3.6h22.9l-20.9 12.2zM99.5 129.9v11l44.8 25.9h4.8l44.8-25.9v-11l-47.2 27.3zM187.3 166.8l6.6-3.8v-11l-25.7 14.8zM99.5 163l6.6 3.8h19.1L99.5 152z"/>'
+    var LOGO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 232 64" role="img" aria-label="SuzuMail">'
+        + '<path d="M22 10c3-3.4 6.4-5 10-5s7 1.6 10 5" fill="none" stroke="#F39800" stroke-width="3.4" stroke-linecap="round"/>'
+        + '<path d="M25.5 15.5c2-2 4.2-3 6.5-3s4.5 1 6.5 3" fill="none" stroke="#F39800" stroke-width="3" stroke-linecap="round"/>'
+        + '<path style="fill:#F39800" d="M32 17c7.2 0 12 5.6 12 13.2 0 4.9 1.3 7.7 3 10.5.6 1-.2 2.3-1.4 2.3H18.4c-1.2 0-2-1.3-1.4-2.3 1.7-2.8 3-5.6 3-10.5C20 22.6 24.8 17 32 17z"/>'
+        + '<circle cx="32" cy="49.5" r="4.6" style="fill:#F39800"/>'
+        + '<text x="58" y="42" font-family="sans-serif" font-size="30" font-weight="700" class="wordmark">SuzuMail</text>'
         + '</svg>';
 
     function readStore() {
@@ -49,10 +52,59 @@
     }
 
     function labelToggle(button) {
-        button.setAttribute('aria-label', currentTheme() === 'dark' ? 'Switch to light mode' : 'Switch to dark mode');
+        button.setAttribute('aria-label', currentTheme() === 'dark' ? t('theme.toLight') : t('theme.toDark'));
     }
 
     applyTheme(storedTheme());
+
+    // SuzuMail i18n: dictionaries are injected at build time by
+    // tools/branding/build-login-assets.sh (marker below). Locale
+    // preference is stored under the same localStorage record as the
+    // theme; default is zh-CN, missing keys fall back to English.
+    var I18N = /*__SUZUMAIL_I18N__*/null;
+    var LOCALES = ['zh-CN', 'ja', 'en'];
+
+    function storedLocale() {
+        var stored = readStore();
+        var loc = stored && stored.state && stored.state.locale;
+        return LOCALES.indexOf(loc) !== -1 ? loc : 'zh-CN';
+    }
+
+    function setLocale(loc) {
+        if (LOCALES.indexOf(loc) === -1) loc = 'zh-CN';
+        var stored = readStore() || { state: {}, version: 0 };
+        if (!stored.state || typeof stored.state !== 'object') stored.state = {};
+        stored.state.locale = loc;
+        try { window.localStorage.setItem(KEY, JSON.stringify(stored)); } catch (e) { }
+        root.lang = loc;
+        applyI18n();
+    }
+
+    function t(key, params) {
+        var loc = storedLocale();
+        var dict = (I18N && I18N[loc]) || {};
+        var fallback = (I18N && I18N.en) || {};
+        var value = dict[key] != null ? dict[key] : (fallback[key] != null ? fallback[key] : key);
+        if (params) {
+            Object.keys(params).forEach(function (name) {
+                value = value.split('{' + name + '}').join(String(params[name]));
+            });
+        }
+        return value;
+    }
+
+    function applyI18n() {
+        var nodes = document.querySelectorAll('[data-i18n]');
+        for (var i = 0; i < nodes.length; i++) {
+            nodes[i].textContent = t(nodes[i].getAttribute('data-i18n'));
+        }
+        var title = document.querySelector('title[data-i18n]');
+        if (title) document.title = t(title.getAttribute('data-i18n'));
+        var toggle = document.getElementById('theme-toggle');
+        if (toggle && document.body.getAttribute('data-page') === 'login') labelToggle(toggle);
+        var sel = document.getElementById('locale-select');
+        if (sel) sel.value = storedLocale();
+    }
 
     var $ = function (id) { return document.getElementById(id); };
 
@@ -82,7 +134,7 @@
     }
 
     function loginPage() {
-            var FAILURE = 'Temporary server failure. If the problem persists, contact your administrator.';
+            var FAILURE = t('error.serverFailure');
 
             function showError(msg) {
                 var a = $('alert');
@@ -139,7 +191,7 @@
                 if (typeof location !== 'string' || !location) {
                     showFatal(FAILURE);
                 } else if (!isSafeLocation(location)) {
-                    showFatal('The application redirect address is not allowed.');
+                    showFatal(t('error.redirectNotAllowed'));
                 } else {
                     leaving = true;
                     cancelAutofill();
@@ -153,7 +205,7 @@
                 hide($('login-form'));
                 hide($('consent'));
                 hide($('app-tile'));
-                setText($('title'), 'Unable to continue');
+                setText($('title'), t('error.unableContinue'));
                 setText($('subtitle'), '');
                 showError(msg);
             }
@@ -191,7 +243,7 @@
             }
 
             function renderConsent(info, onAllow, onDeny) {
-                var name = typeof info.name === 'string' && info.name ? info.name : 'Unnamed application';
+                var name = typeof info.name === 'string' && info.name ? info.name : t('consent.unnamed');
                 setText($('client-name'), name);
                 if (info.verified) hide($('client-unverified')); else show($('client-unverified'));
                 if (typeof info.clientHost === 'string' && info.clientHost) {
@@ -206,7 +258,7 @@
                 var list = $('client-scopes');
                 clear(list);
                 var scopes = Array.isArray(info.scopes) ? info.scopes : [];
-                if (!scopes.length) scopes = ['Confirm that you have an account on this server'];
+                if (!scopes.length) scopes = [t('consent.defaultScope')];
                 scopes.forEach(function (label) {
                     var li = document.createElement('li');
                     setText(li, label);
@@ -214,7 +266,7 @@
                 });
 
                 if (typeof info.redirectHost === 'string' && info.redirectHost) {
-                    setText($('client-redirect'), 'You will be sent back to ' + info.redirectHost + ' after you sign in.');
+                    setText($('client-redirect'), t('consent.redirectBack', { host: info.redirectHost }));
                     show($('client-redirect'));
                 } else {
                     hide($('client-redirect'));
@@ -223,10 +275,10 @@
                 cancelAutofill();
                 hide($('login-form'));
                 hide($('app-tile'));
-                setText($('title'), isDevice ? 'Authorize device' : 'Authorize access');
+                setText($('title'), isDevice ? t('authorize.deviceTitle') : t('authorize.title'));
                 setText($('subtitle'), isDevice
-                    ? 'A device is requesting access to your account.'
-                    : 'An application is requesting access to your account.');
+                    ? t('authorize.deviceSubtitle')
+                    : t('authorize.appSubtitle'));
                 allowHandler = onAllow;
                 denyHandler = onDeny;
                 stage = 'consent';
@@ -241,20 +293,20 @@
                 show($('field-password'));
                 hide($('field-device-code'));
                 hide($('field-otp'));
-                setText($('submit-btn'), 'Sign in');
+                setText($('submit-btn'), t('login.signIn'));
                 var name = clientInfo && typeof clientInfo.name === 'string' ? clientInfo.name : '';
                 if (clientInfo && !clientInfo.consentRequired && name) {
-                    setText($('title'), 'Sign in to ' + name);
+                    setText($('title'), t('login.titleTo', { name: name }));
                     if (isSafeLogo(clientInfo.logo)) {
                         renderTile($('app-tile'), name, clientInfo.logo, name);
                         show($('app-tile'));
                     }
-                    setText($('subtitle'), 'Enter your credentials to continue');
+                    setText($('subtitle'), t('login.subtitle'));
                 } else {
-                    setText($('title'), 'Sign in');
+                    setText($('title'), t('login.title'));
                     setText($('subtitle'), name
-                        ? 'Enter your credentials to continue to ' + name
-                        : 'Enter your credentials to continue');
+                        ? t('login.subtitleTo', { name: name })
+                        : t('login.subtitle'));
                 }
                 show($('login-form'));
                 if (passkeySupported) {
@@ -279,8 +331,8 @@
                 hide($('field-password'));
                 hide($('passkey-btn'));
                 show($('field-otp'));
-                setText($('title'), 'Two-factor authentication');
-                setText($('subtitle'), 'Enter the 6-digit code from your authenticator app.');
+                setText($('title'), t('mfa.title'));
+                setText($('subtitle'), t('mfa.subtitle'));
                 clearAlert();
                 setTimeout(function () { $('otp').focus(); }, 0);
             }
@@ -362,24 +414,24 @@
                     case 'invalid':
                         showFatal(typeof resp.description === 'string' && resp.description
                             ? resp.description
-                            : 'The sign-in request is invalid.');
+                            : t('error.invalidRequest'));
                         return;
                     case 'verified':
                         stage = 'done';
                         cancelAutofill();
                         hide($('login-form'));
                         hide($('consent'));
-                        setText($('title'), 'Device authorized');
-                        setText($('subtitle'), 'You have successfully authorized this device. You may now close this window.');
-                        showSuccess('Device verified.');
+                        setText($('title'), t('device.authorizedTitle'));
+                        setText($('subtitle'), t('device.authorizedSubtitle'));
+                        showSuccess(t('device.verified'));
                         return;
                     case 'denied':
                         stage = 'done';
                         cancelAutofill();
                         hide($('login-form'));
                         hide($('consent'));
-                        setText($('title'), 'Access denied');
-                        setText($('subtitle'), 'The device was not authorized. You may now close this window.');
+                        setText($('title'), t('denied.title'));
+                        setText($('subtitle'), t('denied.subtitle'));
                         clearAlert();
                         return;
                     case 'mfaRequired':
@@ -390,23 +442,23 @@
                         return;
                     case 'expired':
                         if (inMfa) leaveMfaMode();
-                        showError('Your password has expired. Change it in the account portal, then sign in again.');
+                        showError(t('error.passwordExpired'));
                         return;
                     case 'passkeyUnknown':
                         signalUnknownPasskey();
-                        showError('This passkey is not registered with any account. It may have been removed; sign in with your password instead.');
+                        showError(t('error.passkeyUnknown'));
                         return;
                     case 'failure':
                         if (inMfa) leaveMfaMode();
                         if (lastPasskey) {
                             showError(isDevice
-                                ? 'Passkey sign-in failed, or the device code has expired. Please try again.'
-                                : 'Passkey sign-in failed. Please try again.');
+                                ? t('error.passkeyFailedDevice')
+                                : t('error.passkeyFailed'));
                             return;
                         }
                         showError(isDevice
-                            ? 'Invalid username or password, or the device code has expired. Please try again.'
-                            : 'Invalid username or password. Please try again.');
+                            ? t('error.invalidCredsDevice')
+                            : t('error.invalidCreds'));
                         return;
                     default:
                         console.log('Unknown login response type:', resp);
@@ -472,7 +524,7 @@
             function lookupDevice() {
                 var code = normalizeCode($('device-code').value);
                 if (!code) {
-                    showError('Please enter the device code.');
+                    showError(t('error.enterDeviceCode'));
                     return;
                 }
                 $('device-code').value = code;
@@ -480,7 +532,7 @@
                 btn.disabled = true;
                 getJson('/api/auth/client?user_code=' + encodeURIComponent(code)).then(function (info) {
                     if (!info || typeof info !== 'object' || typeof info.error === 'string') {
-                        showError('The device code is invalid or has expired.');
+                        showError(t('error.deviceCodeInvalid'));
                         return;
                     }
                     deviceCode = code;
@@ -631,11 +683,11 @@
                 if (busy) {
                     hide($('passkey-icon'));
                     show($('passkey-spinner'));
-                    setText($('passkey-label'), 'Waiting for your passkey');
+                    setText($('passkey-label'), t('login.passkeyWaiting'));
                 } else {
                     show($('passkey-icon'));
                     hide($('passkey-spinner'));
-                    setText($('passkey-label'), 'Sign in with a passkey');
+                    setText($('passkey-label'), t('login.passkey'));
                 }
             }
 
@@ -651,7 +703,7 @@
                 }).catch(function (err) {
                     if (isPasskeyCancel(err)) return;
                     console.log('Passkey sign-in failed:', err);
-                    showError('Passkey sign-in failed. Please try again or sign in with your password.');
+                    showError(t('error.passkeyFailedGeneric'));
                 }).then(function () {
                     if (leaving) return;
                     setPasskeyBusy(false);
@@ -665,9 +717,9 @@
                 hide($('field-username'));
                 hide($('field-password'));
                 show($('field-device-code'));
-                setText($('submit-btn'), 'Continue');
-                setText($('title'), 'Authorize device');
-                setText($('subtitle'), 'Enter the code shown on your device.');
+                setText($('submit-btn'), t('login.continue'));
+                setText($('title'), t('authorize.deviceTitle'));
+                setText($('subtitle'), t('device.enterCodeSubtitle'));
                 var prefillCode = params.get('code');
                 if (prefillCode) {
                     $('device-code').value = normalizeCode(prefillCode);
@@ -680,12 +732,12 @@
             function startAuthorization() {
                 hide($('login-form'));
                 if (!query) {
-                    setText($('title'), 'Sign in with an app');
-                    setText($('subtitle'), 'This page is opened automatically by your mail, calendar or contacts app to authorize access to your account.');
-                    showError('This sign-in page cannot be used directly. Please start the sign-in from your app instead.');
+                    setText($('title'), t('appSignIn.title'));
+                    setText($('subtitle'), t('appSignIn.subtitle'));
+                    showError(t('error.invalidRequest'));
                     return;
                 }
-                setText($('subtitle'), 'Loading...');
+                setText($('subtitle'), t('status.loading'));
                 getJson('/api/auth/client?' + query).then(function (info) {
                     if (!info || typeof info !== 'object') throw new Error('malformed response');
                     if (typeof info.error === 'string') {
@@ -694,7 +746,7 @@
                         } else {
                             showFatal(typeof info.description === 'string' && info.description
                                 ? info.description
-                                : 'The sign-in request is invalid.');
+                                : t('error.invalidRequest'));
                         }
                         return;
                     }
@@ -719,10 +771,10 @@
 
                 if (inMfa) {
                     var otp = ($('otp').value || '').trim();
-                    if (!otp) { showError('Please enter your one-time code.'); return; }
+                    if (!otp) { showError(t('error.enterOtp')); return; }
                     if (!lastCreds) {
                         leaveMfaMode();
-                        showError('Session expired. Please sign in again.');
+                        showError(t('error.sessionExpired'));
                         return;
                     }
                     postLogin(buildRequest(lastCreds, otp));
@@ -732,7 +784,7 @@
                 var username = ($('username').value || '').trim();
                 var password = $('password').value || '';
                 if (!username || !password) {
-                    showError('Please enter your username and password.');
+                    showError(t('error.enterCreds'));
                     return;
                 }
                 cancelAutofill();
@@ -799,6 +851,17 @@
             }
 
             var labels = FALLBACK;
+            // SuzuMail i18n: prefer the built-in dictionary (rsvp.* keys)
+            // for the page locale; server-provided labels override in renderEvent.
+            (function localizeFallback() {
+                if (typeof I18N === 'undefined' || !I18N) return;
+                var loc = storedLocale();
+                var dict = I18N[loc] || I18N.en || {};
+                Object.keys(FALLBACK).forEach(function (k) {
+                    var v = dict['rsvp.' + k];
+                    if (typeof v === 'string') FALLBACK[k] = v.replace('{name}', '$name');
+                });
+            })();
             function applyDirection(resp) {
                 if (!resp || !resp.language) return;
                 var root = document.documentElement;
@@ -1128,6 +1191,13 @@
             if (media && media.addEventListener) {
                 media.addEventListener('change', function () { labelToggle(button); });
             }
+        }
+        root.lang = storedLocale();
+        applyI18n();
+        var localeSel = $('locale-select');
+        if (localeSel) {
+            localeSel.value = storedLocale();
+            localeSel.addEventListener('change', function () { setLocale(localeSel.value); });
         }
         var page = document.body.getAttribute('data-page');
         if (page === 'login') loginPage();

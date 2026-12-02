@@ -74,12 +74,12 @@ docker network inspect suzumail-link >/dev/null 2>&1 \
 
 echo "== build sidecars & local images =="
 docker compose build attachlimit storage-scanner
-# Bulwark runs the SuzuMail i18n overlay image (P3). It exists only
-# as a local build — the compose file references the local tag and
+# Bulwark runs the SuzuMail custom overlay image (BRAND-02). It exists
+# only as a local build — the compose file references the local tag and
 # no registry serves it, so it MUST be built here, before start
 # (GPT P3-04: this wiring was missing; a bare `docker compose pull`
 # both failed to provide the image and aborted on it).
-docker build -t suzumail/bulwark:1.22.1-suzu.1 bulwark-i18n-overlay/
+docker build -t suzumail/bulwark:1.22.1-suzu.2 bulwark-custom-overlay/
 # Only the proxy image comes from a registry. The stalwart service
 # uses the locally built candidate image (CANDIDATE_IMAGE in .env,
 # see candidate/) and bulwark the overlay above — neither is

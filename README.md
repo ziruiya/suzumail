@@ -15,7 +15,7 @@ maintainability and recoverability; then resource/cost optimisation.
 | Layer | What | Where |
 |---|---|---|
 | Mail core | Stalwart v1.2.0 community (SMTP / IMAP / JMAP / POP3-off by default, CalDAV/CardDAV) | this repo (vendored, unmodified) |
-| Webmail | Bulwark 1.22.1 + zh/ja time-zone i18n overlay image `suzumail/bulwark:1.22.1-suzu.1` | `deploy/bulwark-i18n-overlay/` |
+| Webmail | Bulwark 1.22.1 + SuzuMail custom overlay image `suzumail/bulwark:1.22.1-suzu.2` (branding, zh default, zh/ja time-zone i18n) | `deploy/bulwark-custom-overlay/` |
 | Deployment | Dual-host layout: `host-mail` (Stalwart + Bulwark + Caddy) and `host-scan` (ClamAV), WireGuard link, nft isolation gates | `deploy/host-mail/`, `deploy/host-scan/`, `deploy/link/`, `deploy/proxy/` |
 | Attachment guard | Milter enforcing the aggregate attachment limit, fail-closed | `deploy/milter-attachment-limit/` |
 | Storage AV | Periodic store scanner (accepted-gap design: 5-minute cycle) + signature watchdog / dead-man switch | `deploy/storage-scanner/`, `deploy/clamav-watchdog/` |

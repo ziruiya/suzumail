@@ -1,0 +1,403 @@
+#!/usr/bin/env node
+/**
+ * Bulwark custom overlay patcher (SuzuMail) — BRAND-02.
+ *
+ * One fail-loud patcher for everything the SuzuMail overlay changes in
+ * the compiled Bulwark 1.22.1 webmail app (base image pinned by digest
+ * in the Dockerfile):
+ *
+ *   R1  zh/ja time-zone i18n blocks (carried over from the retired
+ *       bulwark-i18n-overlay; translations.json, same semantics).
+ *   R2  en/zh/ja locale bundles: display strings "Bulwark" -> "SuzuMail".
+ *       Only files positively identified as that locale's bundle via
+ *       its own language_region.title are touched. Program identifiers
+ *       (BulwarkMetadata, bulwark-* keys, bulwarkmail.org URLs) are not
+ *       display strings and are never matched by the pattern
+ *       (capital "Bulwark" not followed by a lowercase letter).
+ *   R3  Default locale: the next-intl config expression
+ *       `x="".trim(),y=x&&list.includes(x)?x:"en"` (the "" is the unset
+ *       NEXT_PUBLIC_DEFAULT_LOCALE inlined at upstream build time)
+ *       becomes `...:"zh"` everywhere it occurs (.next server, static,
+ *       middleware). NEXT_PUBLIC_DEFAULT_LOCALE is build-time upstream,
+ *       so this is the only way to move the default; its semantics are
+ *       only "fallback", which is why R4/R5 also exist.
+ *   R4  Middleware: next-intl's Accept-Language negotiation step
+ *       `(e=X(b,a.locales,a.defaultLocale))` is replaced by the default
+ *       locale, so a fresh request with no NEXT_LOCALE cookie always
+ *       lands on zh regardless of browser language. The cookie check
+ *       (user's manual choice) runs BEFORE this step and is untouched.
+ *   R5  Server getRequestConfig: the same Accept-Language fallback
+ *       `(0,*.**)(a,*.DT.locales)??*.DT.defaultLocale` collapses to the
+ *       default locale.
+ *   R6  Manifest route fallbacks (used when no runtime env is set):
+ *       appName "Bulwark Webmail" -> "SuzuMail", description default ->
+ *       SuzuMail text, theme-color default #ffffff -> Suzu orange.
+ *   R7  Display-name fallback helper: `"Webmail"!==t?t:"Bulwark"` ->
+ *       `...:"SuzuMail"` (shown when appName is the upstream default).
+ *   R8  Outbound/display identifiers in client code: MDN reporting-UA
+ *       suffix "; Bulwark Webmail" -> "; SuzuMail"; WebAuthn rp.name
+ *       "Bulwark Webmail" -> "SuzuMail" (RP ID is the hostname and is
+ *       NOT touched).
+ *   R9  Service worker (public/sw.js): push-notification fallback
+ *       title/body "Bulwark" -> "SuzuMail". Cache names are program
+ *       identifiers and stay.
+ *
+ * Usage:
+ *   node patch-bulwark-custom.mjs [--check] [--app /app]
+ *                                 [--translations <path>]
+ *
+ * --check  Write nothing; exit 1 if any rule is not fully applied.
+ * Every rule declares a minimum hit count; falling short (or finding
+ * neither source nor target) aborts with exit 2 instead of silently
+ * shipping an unpatched image. Idempotent: re-running on a patched
+ * tree is a no-op that still verifies.
+ */
+import { readFileSync, writeFileSync, readdirSync, statSync, existsSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const args = process.argv.slice(2);
+const check = args.includes("--check");
+const appIdx = args.indexOf("--app");
+const app = appIdx >= 0 ? args[appIdx + 1] : "/app";
+const trIdx = args.indexOf("--translations");
+const trPath =
+  trIdx >= 0
+    ? args[trIdx + 1]
+    : join(dirname(fileURLToPath(import.meta.url)), "translations.json");
+
+const nextDir = join(app, ".next");
+const tr = JSON.parse(readFileSync(trPath, "utf8"));
+
+function* walk(dir, suffix = ".js") {
+  if (!existsSync(dir)) return;
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    const st = statSync(p);
+    if (st.isDirectory()) yield* walk(p, suffix);
+    else if (name.endsWith(suffix)) yield p;
+  }
+}
+
+const report = [];
+let failures = 0;
+function note(rule, detail) {
+  report.push({ rule, ...detail });
+  console.log(`[${rule}] ${JSON.stringify(detail)}`);
+}
+function fail(rule, msg) {
+  failures++;
+  console.error(`[${rule}] FAIL: ${msg}`);
+}
+
+/** Apply a regex/string rule over a set of files. Returns hit count. */
+function applyRule(rule, files, transform, { minHits, targetProbe }) {
+  let hits = 0;
+  let targets = 0;
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    const out = transform(text);
+    if (out !== text) {
+      hits += out.hits;
+      if (!check) writeFileSync(file, out.text);
+    }
+    if (targetProbe && targetProbe(readFileSync(file, "utf8"))) targets++;
+  }
+  if (check) {
+    // In check mode "hits" counts files still carrying the source.
+    if (hits > 0) fail(rule, `${hits} unpatched occurrence(s) remain`);
+  } else if (hits === 0 && targets === 0) {
+    fail(rule, "neither source nor already-patched target found — upstream layout changed, re-check by hand");
+  } else if (hits > 0 && hits < minHits) {
+    fail(rule, `only ${hits} hit(s), expected at least ${minHits} — partial patch, re-check by hand`);
+  }
+  note(rule, { hits, filesAlreadyPatched: targets, check });
+  return hits;
+}
+
+const allJs = [...walk(nextDir)];
+const middlewarePath = join(nextDir, "server", "middleware.js");
+const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "route.js");
+
+/* ---------------- R1: zh/ja time-zone blocks (legacy overlay) -------- */
+{
+  const SOURCE = tr.source_block;
+  const LOCALES = Object.entries(tr.locales);
+  let patched = 0, already = 0, untranslated = 0, sawSource = false;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    if (!text.includes(SOURCE) && !LOCALES.some(([, l]) => text.includes(l.block))) continue;
+    const m = text.match(/"language_region":\{"title":"([^"]*)"/);
+    const hit = LOCALES.find(([, l]) => l.language_region_title === (m ? m[1] : null));
+    if (text.includes(SOURCE)) {
+      sawSource = true;
+      if (!hit) continue;
+      if (check) { untranslated++; continue; }
+      writeFileSync(file, text.split(SOURCE).join(hit[1].block));
+      patched++;
+    } else if (hit && text.includes(hit[1].block)) already++;
+  }
+  if (check && untranslated > 0) fail("R1-tz", `${untranslated} zh/ja file(s) still carry the untranslated time-zone block`);
+  if (!sawSource && patched === 0 && already === 0)
+    fail("R1-tz", "source block not found anywhere — upstream bundle layout changed");
+  note("R1-tz", { patched, already, untranslated });
+}
+
+/* ---------------- R2: en/zh/ja locale-bundle branding ---------------- */
+{
+  const TITLES = {
+    en: "Language, region & time",
+    zh: "语言、地区与时间",
+    ja: "言語、地域、時刻",
+  };
+  const perLocale = {};
+  let filesPatched = 0;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    const m = text.match(/"language_region":\{"title":"([^"]*)"/);
+    if (!m) continue;
+    const lng = Object.keys(TITLES).find((k) => TITLES[k] === m[1]);
+    if (!lng) continue;
+    const n = (text.match(/Bulwark(?![a-z])/g) || []).length;
+    if (n === 0) {
+      if (!text.includes("SuzuMail")) fail("R2-locale", `${file}: identified ${lng} bundle has neither Bulwark nor SuzuMail strings`);
+      continue;
+    }
+    perLocale[lng] = (perLocale[lng] || 0) + n;
+    if (check) fail("R2-locale", `${file}: ${lng} bundle still has ${n} Bulwark display string(s)`);
+    else { writeFileSync(file, text.replace(/Bulwark(?![a-z])/g, "SuzuMail")); filesPatched++; }
+  }
+  for (const lng of Object.keys(TITLES)) {
+    if (!check && (perLocale[lng] || 0) < 50)
+      fail("R2-locale", `${lng}: only ${perLocale[lng] || 0} replacement(s), expected >= 50 per locale across .next`);
+  }
+  note("R2-locale", { perLocale, filesPatched });
+}
+
+/* ---------------- R3: default locale en -> zh ------------------------ */
+{
+  const SRC = /([A-Za-z_$][\w$]*)=""\.trim\(\),([A-Za-z_$][\w$]*)=\1&&([A-Za-z_$][\w$]*)\.includes\(\1\)\?\1:"en"/g;
+  const DST = /([A-Za-z_$][\w$]*)=""\.trim\(\),([A-Za-z_$][\w$]*)=\1&&([A-Za-z_$][\w$]*)\.includes\(\1\)\?\1:"zh"/;
+  let hits = 0, mwHits = 0;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    const n = (text.match(SRC) || []).length;
+    if (n === 0) continue;
+    hits += n;
+    if (file === middlewarePath) mwHits += n;
+    if (check) fail("R3-default-locale", `${file}: ${n} config(s) still default to en`);
+    else writeFileSync(file, text.replace(SRC, (s) => s.replace(/:"en"$/, ':"zh"')));
+  }
+  if (!check || hits === 0) {
+    // verify the patched form exists (also the only signal in check mode when clean)
+    let zhHits = 0;
+    for (const file of allJs) if (DST.test(readFileSync(file, "utf8"))) zhHits++;
+    if (zhHits === 0) fail("R3-default-locale", "no zh-default config found after patching");
+    if (!check && hits < 6) fail("R3-default-locale", `only ${hits} config occurrence(s) patched, expected >= 6`);
+    if (!check && mwHits < 1) fail("R3-default-locale", "middleware.js config not patched");
+    note("R3-default-locale", { hits, mwHits, filesWithZhDefault: zhHits });
+  }
+}
+
+/* ---------------- R4: middleware Accept-Language step ---------------- */
+{
+  const SRC = "a.localeDetection&&(e=X(b,a.locales,a.defaultLocale))";
+  const DST = "a.localeDetection&&(e=a.defaultLocale)";
+  const text = readFileSync(middlewarePath, "utf8");
+  const n = text.split(SRC).length - 1;
+  if (n > 0) {
+    if (check) fail("R4-middleware", "Accept-Language negotiation still active in middleware");
+    else if (n !== 1) fail("R4-middleware", `expected exactly 1 negotiation step, found ${n}`);
+    else writeFileSync(middlewarePath, text.replace(SRC, DST));
+  } else if (!text.includes(DST)) {
+    fail("R4-middleware", "neither negotiation source nor patched form found in middleware.js");
+  }
+  note("R4-middleware", { hits: n });
+}
+
+/* ---------------- R5: getRequestConfig Accept-Language fallback ------ */
+{
+  const SRC = /\(0,([\w$]+)\.([\w$]+)\)\(([\w$]+),([\w$]+)\.DT\.locales\)\?\?\4\.DT\.defaultLocale/g;
+  let hits = 0;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    const n = (text.match(SRC) || []).length;
+    if (n === 0) continue;
+    hits += n;
+    if (check) fail("R5-request-config", `${file}: Accept-Language fallback still present`);
+    else writeFileSync(file, text.replace(SRC, (s, g1, g2, g3, g4) => `${g4}.DT.defaultLocale`));
+  }
+  if (!check && hits === 0) {
+    // already patched? the collapsed form must exist in the request-config chunk
+    const ok = allJs.some((f) => readFileSync(f, "utf8").includes("DT.defaultLocale"));
+    if (!ok) fail("R5-request-config", "no DT.defaultLocale reference found at all");
+  }
+  if (!check && hits > 0 && hits < 1) fail("R5-request-config", "no occurrence patched");
+  note("R5-request-config", { hits });
+}
+
+/* ---------------- R6: manifest route fallbacks ----------------------- */
+{
+  const pairs = [
+    ['||"Bulwark Webmail"', '||"SuzuMail"'],
+    [
+      '||"Self-hosted webmail for mail, calendar, contacts and files, built on JMAP"',
+      '||"SuzuMail webmail: mail, calendar, contacts and files"',
+    ],
+    ['("pwaThemeColor","")||"#ffffff"', '("pwaThemeColor","")||"#F39800"'],
+  ];
+  const text = readFileSync(manifestRoute, "utf8");
+  let out = text, hits = 0;
+  for (const [src, dst] of pairs) {
+    if (out.includes(src)) { out = out.split(src).join(dst); hits++; }
+    else if (!out.includes(dst)) fail("R6-manifest", `manifest fallback not found: ${src}`);
+  }
+  if (hits > 0) {
+    if (check) fail("R6-manifest", `${hits} manifest fallback(s) unpatched`);
+    else writeFileSync(manifestRoute, out);
+  }
+  note("R6-manifest", { hits });
+}
+
+/* ---------------- R7: display-name fallback -------------------------- */
+{
+  const SRC = /"Webmail"!==([A-Za-z_$][\w$]*)\?\1:"Bulwark"/g;
+  let hits = 0;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    const n = (text.match(SRC) || []).length;
+    if (n === 0) continue;
+    hits += n;
+    if (check) fail("R7-name-fallback", `${file}: ${n} Bulwark name fallback(s) remain`);
+    else writeFileSync(file, text.replace(SRC, (s, g) => `"Webmail"!==${g}?${g}:"SuzuMail"`));
+  }
+  if (!check && hits > 0 && hits < 3) fail("R7-name-fallback", `only ${hits} hit(s), expected >= 3`);
+  if (!check && hits === 0 && !allJs.some((f) => readFileSync(f, "utf8").includes(':"SuzuMail"')))
+    fail("R7-name-fallback", "neither source nor patched fallback found");
+  note("R7-name-fallback", { hits });
+}
+
+/* ---------------- R8: MDN UA + WebAuthn RP name ---------------------- */
+{
+  const pairs = [
+    ["; Bulwark Webmail", "; SuzuMail"],
+    ['rp:{name:"Bulwark Webmail"', 'rp:{name:"SuzuMail"'],
+  ];
+  for (const [src, dst] of pairs) {
+    let hits = 0;
+    for (const file of allJs) {
+      const text = readFileSync(file, "utf8");
+      const n = text.split(src).length - 1;
+      if (n === 0) continue;
+      hits += n;
+      if (check) fail("R8-outbound-id", `${file}: still contains ${JSON.stringify(src)}`);
+      else writeFileSync(file, text.split(src).join(dst));
+    }
+    if (!check && hits === 0) fail("R8-outbound-id", `source not found anywhere: ${JSON.stringify(src)}`);
+    note("R8-outbound-id", { src, hits });
+  }
+}
+
+/* ---------------- R10: hardcoded display strings outside bundles ---- */
+{
+  // Exact-literal display strings in client/server code (not locale
+  // bundles): theme author credit, logo alt text, the OAuth dynamic
+  // client registration name shown on consent screens, the sidebar
+  // about-button alt fallback, and the admin add-server help text.
+  // Program identifiers in the same files (bulwark-mobile client id,
+  // X-Bulwark-* headers, BulwarkMetadata) are deliberately not matched.
+  const pairs = [
+    ['author:"Bulwark"', 'author:"SuzuMail"'],
+    ['alt:"Bulwark Mail"', 'alt:"SuzuMail"'],
+    ['client_name:"Bulwark Webmail"', 'client_name:"SuzuMail"'],
+    ["for Bulwark's server only", "for SuzuMail's server only"],
+    ["Where Bulwark's server reaches this server", "Where SuzuMail's server reaches this server"],
+    ["registers a client for Bulwark Mobile:", "registers a client for SuzuMail Mobile:"],
+    // iCalendar PRODID written into generated .ics data (contract F:
+    // locally generated product identifiers are rebranded).
+    ["PRODID:-//Bulwark Mail//Bulwark Webmail//EN", "PRODID:-//SuzuMail//SuzuMail Webmail//EN"],
+    // Middleware shared-store holding pages (boot/error states).
+    ["Bulwark is starting and connecting to its shared store.", "SuzuMail is starting and connecting to its shared store."],
+    ["Bulwark lost its shared store data", "SuzuMail lost its shared store data"],
+    ["This Bulwark instance has local data", "This SuzuMail instance has local data"],
+    ["Bulwark does not use its shared store because", "SuzuMail does not use its shared store because"],
+    // Connector / add-server flow labels (en copies; other languages
+    // of this mini-dictionary stay as other-language residuals).
+    ["Address of the Bulwark server", "Address of the SuzuMail server"],
+    ["Allow a Bulwark server on plain http", "Allow a SuzuMail server on plain http"],
+    ['"Bulwark server"', '"SuzuMail server"'],
+  ];
+  for (const [src, dst] of pairs) {
+    let hits = 0;
+    for (const file of allJs) {
+      const text = readFileSync(file, "utf8");
+      const n = text.split(src).length - 1;
+      if (n === 0) continue;
+      hits += n;
+      if (check) fail("R10-hardcoded", `${file}: still contains ${JSON.stringify(src)}`);
+      else writeFileSync(file, text.split(src).join(dst));
+    }
+    if (!check && hits === 0) fail("R10-hardcoded", `source not found anywhere: ${JSON.stringify(src)}`);
+    note("R10-hardcoded", { src, hits });
+  }
+  // Sidebar about-button alt fallback: `?s:"Bulwark"` -> `?s:"SuzuMail"`.
+  const SRC = /\?([A-Za-z_$][\w$]*):"Bulwark"/g;
+  let hits = 0;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    const n = (text.match(SRC) || []).length;
+    if (n === 0) continue;
+    hits += n;
+    if (check) fail("R10-hardcoded", `${file}: ${n} alt fallback(s) remain`);
+    else writeFileSync(file, text.replace(SRC, (s, g) => `?${g}:"SuzuMail"`));
+  }
+  if (!check && hits === 0) fail("R10-hardcoded", "no ?x:\"Bulwark\" alt fallback found");
+  note("R10-hardcoded", { altFallback: hits });
+}
+
+/* ---------------- R11: client-side browser-language negotiation ----- */
+{
+  // The client locale resolver (module 669241 and its server copy)
+  // negotiates navigator.languages on first visit and would flip a ja
+  // browser to Japanese AFTER the (zh) SSR render. Contract D forbids
+  // the browser language from deciding the first default, so the
+  // resolver returns its caller-provided fallback (server/document
+  // locale) unchanged. A manual choice lives in the settings store /
+  // NEXT_LOCALE cookie and never passes through this function.
+  const SRC = /if\("u"<typeof navigator\)return ([\w$]+);(for\(let [\w$]+ of navigator\.languages)/g;
+  let hits = 0;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    const n = (text.match(SRC) || []).length;
+    if (n === 0) continue;
+    hits += n;
+    if (check) fail("R11-client-locale", `${file}: browser-language negotiation still active`);
+    else writeFileSync(file, text.replace(SRC, (s, g, tail) => `return ${g};${tail}`));
+  }
+  if (!check && hits > 0 && hits < 2) fail("R11-client-locale", `only ${hits} resolver copie(s) patched, expected >= 2 (static + server)`);
+  if (!check && hits === 0) fail("R11-client-locale", "resolver source not found — upstream layout changed");
+  note("R11-client-locale", { hits });
+}
+
+/* ---------------- R9: service worker notification fallback ----------- */
+{
+  const swPath = join(app, "public", "sw.js");
+  const pairs = [
+    ['focusNotificationTitle || "Bulwark"', 'focusNotificationTitle || "SuzuMail"'],
+    ["opened in Bulwark.", "opened in SuzuMail."],
+  ];
+  const text = readFileSync(swPath, "utf8");
+  let out = text, hits = 0;
+  for (const [src, dst] of pairs) {
+    if (out.includes(src)) { out = out.split(src).join(dst); hits++; }
+    else if (!out.includes(dst)) fail("R9-sw", `sw.js string not found: ${src}`);
+  }
+  if (hits > 0) {
+    if (check) fail("R9-sw", `${hits} sw.js fallback(s) unpatched`);
+    else writeFileSync(swPath, out);
+  }
+  note("R9-sw", { hits });
+}
+
+console.log(JSON.stringify({ mode: check ? "check" : "patch", failures }));
+if (failures > 0) process.exit(check ? 1 : 2);

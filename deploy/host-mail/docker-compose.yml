@@ -56,18 +56,35 @@ services:
       - attachlimit
 
   bulwark:
-    # SuzuMail overlay image (P3): stock Bulwark 1.22.1 (digest
-    # sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307)
-    # + zh/ja time-zone i18n overlay. deploy/install.sh builds it
-    # automatically before first start; manual equivalent:
-    #   docker build -t suzumail/bulwark:1.22.1-suzu.1 ../bulwark-i18n-overlay/
-    # See deploy/bulwark-i18n-overlay/README.md (retire the overlay
-    # once upstream ships the four keys translated).
-    image: suzumail/bulwark:1.22.1-suzu.1
+    # SuzuMail custom overlay image (BRAND-02): stock Bulwark 1.22.1
+    # (digest sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307)
+    # + Suzu branding, zh default locale and zh/ja time-zone i18n.
+    # deploy/install.sh builds it automatically before first start;
+    # manual equivalent:
+    #   docker build -t suzumail/bulwark:1.22.1-suzu.2 ../bulwark-custom-overlay/
+    # See deploy/bulwark-custom-overlay/README.md.
+    image: suzumail/bulwark:1.22.1-suzu.2
     container_name: suzumail-bulwark
     restart: unless-stopped
     environment:
       JMAP_SERVER_URL: "https://stalwart:443"
+      # Level-1 native branding config (verified at runtime on
+      # 1.22.1): /api/config, page title and the PWA manifest all
+      # take the app name from these. APP_SHORT_NAME / APP_DESCRIPTION
+      # feed the manifest short_name / description.
+      NEXT_PUBLIC_APP_NAME: "SuzuMail"
+      APP_NAME: "SuzuMail"
+      APP_SHORT_NAME: "SuzuMail"
+      APP_DESCRIPTION: "SuzuMail webmail: mail, calendar, contacts and files"
+      # PWA splash background (GPT spec pwa-icon-design-20261202 §5):
+      # glass-tile composite colour.
+      PWA_BACKGROUND_COLOR: "#C9D6E4"
+      # Spec §5 also requires theme_color in <meta name="theme-color">;
+      # BRAND-04b container test proved this env drives BOTH the
+      # manifest theme_color and the HTML meta (without it the meta
+      # stays upstream #ffffff). Manifest side was already #F39800
+      # via the overlay's R6 fallback patch; this makes it explicit.
+      PWA_THEME_COLOR: "#F39800"
       # Trust the mail server's certificate properly: mount the CA
       # (or use a public CA cert on Stalwart). NEVER ship
       # NODE_TLS_REJECT_UNAUTHORIZED=0 outside the P0 test stack.
