@@ -7,7 +7,7 @@
 use crate::{inbound::auth::SaslToken, queue::QueueId};
 use common::{
     Inner, Server,
-    auth::AccountInfo,
+    auth::{AccessToken, AccountInfo},
     config::smtp::auth::VerifyStrategy,
     expr::{Bump, Variable, if_block::IfBlock},
     network::{ServerInstance, SessionStream, asn::AsnGeoLookupResult, memory::MemoryReservation},
@@ -91,6 +91,11 @@ pub struct SessionData {
     pub message_memory: Option<MemoryReservation>,
 
     pub authenticated_as: Option<AccountInfo>,
+    /// SuzuMail SALES-05 M-07：认证时保留的访问令牌，MAIL FROM 时
+    /// 以 is_access_token_current 复核凭据仍有效（改密/凭据撤销后
+    /// 已建 SMTP 会话不得继续提交），与 IMAP 的
+    /// assert_session_access 同语义。
+        pub access_token: Option<AccessToken>,
     pub auth_errors: usize,
 
     pub priority: i16,
@@ -168,6 +173,7 @@ impl SessionData {
             mail_from: None,
             rcpt_to: Vec::new(),
             authenticated_as: None,
+            access_token: None,
             priority: 0,
             valid_until: Instant::now(),
             rcpt_errors: 0,
@@ -311,6 +317,7 @@ impl SessionData {
             message_size: 0,
             message_memory: None,
             authenticated_as: Some(authenticated_as),
+            access_token: None,
             auth_errors: 0,
             priority: 0,
             delivery_by: 0,

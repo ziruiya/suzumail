@@ -468,14 +468,19 @@ def record_executor_termination(
     kind: str,
     detail: str,
     recorded_by: str,
+    expected_executor: str,
     now: datetime,
 ) -> str:
-    """登记一条执行者终止/隔离记录（SALES-05 运营纪律）。
+    """登记一条执行者终止/隔离记录（SALES-05 运营纪律；R2/M-06
+    绑定预期执行者）。
 
-    人工解除改密执行锁的唯一有效证据：记录必须绑定账户与账户当前
-    的执行者（令牌 id），kind ∈ {TERMINATED, ISOLATED}，登记人非空。
-    返回记录 id；账户无在途执行者或参数不合法时抛 ValueError——
-    没有真实终止/隔离处置就不存在可登记的记录。
+    人工解除改密执行锁的唯一有效证据：记录必须绑定账户与运营
+    实际核实的执行者——调用方必须传入 expected_executor，登记
+    事务内重新核对账户当前执行者与之一致才落记录；执行者已
+    更替时拒绝登记（防把针对旧执行者的终止证明错绑到新执行
+    者）。kind ∈ {TERMINATED, ISOLATED}，登记人非空。返回记录
+    id；账户无在途执行者、执行者不符或参数不合法时抛
+    ValueError——没有真实终止/隔离处置就不存在可登记的记录。
     """
     if kind not in ("TERMINATED", "ISOLATED"):
         raise ValueError("kind must be TERMINATED or ISOLATED")
@@ -483,17 +488,24 @@ def record_executor_termination(
         raise ValueError("detail is required")
     if not recorded_by or not recorded_by.strip():
         raise ValueError("recorded_by is required")
-    row = conn.execute(
-        "SELECT password_reset_state, password_reset_executor "
-        "FROM mail_accounts WHERE id=?",
-        (account_id,),
-    ).fetchone()
-    if row is None:
-        raise ValueError("account not found")
-    if row["password_reset_state"] == "IDLE" or not row["password_reset_executor"]:
-        raise ValueError("account has no active password-reset executor")
+    if not expected_executor:
+        raise ValueError("expected_executor is required")
     record_id = uuid.uuid4().hex
     with immediate(conn):
+        row = conn.execute(
+            "SELECT password_reset_state, password_reset_executor "
+            "FROM mail_accounts WHERE id=?",
+            (account_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("account not found")
+        if row["password_reset_state"] == "IDLE" \
+                or not row["password_reset_executor"]:
+            raise ValueError("account has no active password-reset executor")
+        if row["password_reset_executor"] != expected_executor:
+            raise ValueError(
+                "current executor does not match the verified executor"
+            )
         conn.execute(
             "INSERT INTO executor_termination_records (id, account_id, "
             "executor, kind, detail, recorded_by, created_at) "
@@ -501,7 +513,7 @@ def record_executor_termination(
             (
                 record_id,
                 account_id,
-                row["password_reset_executor"],
+                expected_executor,
                 kind,
                 detail.strip(),
                 recorded_by.strip(),
@@ -585,6 +597,75 @@ def release_password_reset_lock(
         )
     return True
 
+
+
+def register_revocation_obligation(
+    conn: sqlite3.Connection,
+    *,
+    account_id: str,
+    token_id: str,
+    ownership_epoch: int,
+    credential_generation: int,
+    now: datetime,
+) -> str:
+    """登记改密后的持久化撤销责任（SALES-05 R2 / M-01）。
+
+    必须与改密成功收敛在同一事务内调用（本函数只做插入，事务
+    由调用方持有）：进程在改密落定后、撤销执行前崩溃时，责任
+    已经持久化，重启后可被发现并安全重跑；重跑只执行二级凭据
+    删除与读回核验，不依赖用户明文密码。"""
+    obligation_id = uuid.uuid4().hex
+    conn.execute(
+        "INSERT INTO password_reset_revocations (id, account_id, "
+        "token_id, ownership_epoch, credential_generation, status, "
+        "created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'PENDING', ?, ?)",
+        (
+            obligation_id,
+            account_id,
+            token_id,
+            int(ownership_epoch),
+            int(credential_generation),
+            utc_iso(now),
+            utc_iso(now),
+        ),
+    )
+    return obligation_id
+
+
+def settle_revocation_obligation(
+    conn: sqlite3.Connection,
+    obligation_id: str,
+    *,
+    done: bool,
+    detail: dict,
+    now: datetime,
+) -> None:
+    """结算撤销责任：done=True 仅当二级凭据删除已读回核验；
+    否则记 FAILED（可被重跑再次尝试）。"""
+    with immediate(conn):
+        conn.execute(
+            "UPDATE password_reset_revocations SET status=?, "
+            "detail_json=?, attempts=attempts+1, updated_at=? WHERE id=?",
+            (
+                "DONE" if done else "FAILED",
+                json.dumps(detail),
+                utc_iso(now),
+                obligation_id,
+            ),
+        )
+
+
+def pending_revocations(
+    conn: sqlite3.Connection, limit: int = 100
+) -> list[dict]:
+    """未完成撤销责任清单（PENDING/FAILED，按登记时间）——进程
+    重启后的发现入口。"""
+    rows = conn.execute(
+        "SELECT * FROM password_reset_revocations WHERE status IN "
+        "('PENDING', 'FAILED') ORDER BY created_at LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [dict(r) for r in rows]
 
 
 def account_for_address(

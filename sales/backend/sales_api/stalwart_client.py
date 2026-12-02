@@ -411,14 +411,20 @@ class StalwartClient:
         self._account_patch(principal_id, patch)
         return len(patch)
 
-    def verify_user_login(self, address: str, password: str) -> bool:
-        """以用户身份做一次 Basic 认证取 JMAP 会话：新密码可登录的
-        直接证据，同时触发服务器侧令牌缓存按新凭据重建。带 TOTP
-        的账户 Basic 认证无法提供 MFA 令牌会返回 False——那是协议
-        设计而非密码错误，调用方按「不可用此法验证」记录，不得
-        据此判定改密失败。"""
+    # 登录核验分类（SALES-05 R2 / M-05）：活体定版的状态码语义
+    LOGIN_SUCCESS = "SUCCESS"
+    LOGIN_MFA_REQUIRED = "MFA_REQUIRED"
+    LOGIN_AUTH_FAILED = "AUTH_FAILED"
+    LOGIN_SERVICE_ERROR = "SERVICE_ERROR"
+
+    def classify_user_login(self, address: str, password: str) -> str:
+        """以用户身份做一次 Basic 认证取 JMAP 会话并分类结果：
+        200＝SUCCESS；402＝MFA_REQUIRED（密码正确、账户带 TOTP，
+        Basic 无法提供第二因子——p0 活体定版）；401＝AUTH_FAILED
+        （密码不被接受）；其余状态/传输异常＝SERVICE_ERROR。
+        四类必须分开记录，不得合并成布尔（M-05）。"""
         if not self.base_url:
-            raise StalwartMethodError("SALES_STALWART_API_URL 未配置")
+            return self.LOGIN_SERVICE_ERROR
         try:
             with httpx.Client(
                 timeout=self.timeout, transport=self._transport
@@ -427,9 +433,20 @@ class StalwartClient:
                     f"{self.base_url}/jmap/session",
                     auth=httpx.BasicAuth(address, password),
                 )
-        except httpx.HTTPError as exc:
-            raise StalwartUnavailable(f"传输失败：{type(exc).__name__}") from exc
-        return resp.status_code == 200
+        except httpx.HTTPError:
+            return self.LOGIN_SERVICE_ERROR
+        if resp.status_code == 200:
+            return self.LOGIN_SUCCESS
+        if resp.status_code == 402:
+            return self.LOGIN_MFA_REQUIRED
+        if resp.status_code == 401:
+            return self.LOGIN_AUTH_FAILED
+        return self.LOGIN_SERVICE_ERROR
+
+    def verify_user_login(self, address: str, password: str) -> bool:
+        """兼容旧签名：仅 SUCCESS 视为通过。撤销步已改用
+        classify_user_login 分开记录（M-05）。"""
+        return self.classify_user_login(address, password) == self.LOGIN_SUCCESS
 
     def disk_quota_of(self, account: dict) -> int | None:
         quotas = account.get("quotas") or {}

@@ -1,10 +1,22 @@
-"""无（可用）恢复邮箱时的人工核验找回案件（SALES-05，契约 §G）。
+"""无（可用）恢复邮箱时的人工核验找回案件（SALES-05，契约 §G；
+R2 按 GPT 裁决 M-02/M-03/M-04 返工）。
 
 正常找回以已验证恢复邮箱为锚；账户没有可用恢复邮箱时不开任何
-后门，改走运营人工核验登记：开案（联系邮箱 + 证据类型）→ 核验
-（结论必须 VERIFIED 才可批准）→ 执行（把运营核验过的联系邮箱
-登记为账户的恢复身份并签发普通 PASSWORD_RESET 令牌，走既有
-confirm 确认链）→ 确认成功后回填会话撤销结果并关案。全程审计。
+后门，改走运营人工核验登记：
+
+- 开案：联系邮箱（不得为本域 @nopei.com，与既有恢复邮箱限制
+  一致）+ 证据类型必填。
+- 核验：运营核验的是「账户所有者身份」——批准必须关联可追溯的
+  核验证据引用（evidence_ref），只有 VERIFIED 结论可推进。
+- 执行（单一写事务原子提交，M-02）：事务内重新核验案件状态/
+  所有权代次/账户；联系邮箱只登记为**未验证**恢复身份并绑定
+  （邮箱控制权是另一个安全事实，不得由人工核验直接替代，
+  M-03）；签发普通 PASSWORD_RESET 令牌走既有确认链；令牌 id
+  由本次签发原文的摘要确定，不以「账户最新令牌」推断。
+- 控制权证明：令牌只投递到联系邮箱，持有人完成确认即证明
+  邮箱控制权——确认成功时该身份才被标记已验证（M-03 接受的
+  路线）。案件回填精确绑定 token_id（M-04）：撤销未完成时
+  案件停 AWAITING_REVOCATION，撤销真正完成才 COMPLETED。
 """
 
 from __future__ import annotations
@@ -16,6 +28,8 @@ from datetime import datetime
 
 from . import account_access as access_mod
 from .db import immediate, utc_iso
+
+LOCAL_DOMAIN = "nopei.com"  # 恢复邮箱不得为本域地址（§G 既有限制）
 
 
 def _audit(conn, actor: str, event_type: str, subject_ref: str,
@@ -39,6 +53,8 @@ def _normalize_email(email: str) -> str:
     if not value or "@" not in value or value.startswith("@") \
             or value.endswith("@") or " " in value:
         raise ValueError("contact_email is not a usable email address")
+    if value.endswith(f"@{LOCAL_DOMAIN}"):
+        raise ValueError("contact_email must be an external address")
     return value
 
 
@@ -51,7 +67,8 @@ def open_case(
     operator_id: str,
     now: datetime,
 ) -> str:
-    """开案登记。证据类型清单与操作者必填，联系邮箱做基本规范化。"""
+    """开案登记。证据类型清单与操作者必填，联系邮箱做基本规范化
+    并排除本域地址。"""
     if not operator_id or not operator_id.strip():
         raise ValueError("operator_id is required")
     cleaned = [str(t).strip() for t in (evidence_types or []) if str(t).strip()]
@@ -94,14 +111,18 @@ def approve_case(
     case_id: str,
     *,
     verification_result: str,
+    evidence_ref: str,
     operator_id: str,
     now: datetime,
 ) -> bool:
-    """核验结论落盘：VERIFIED → APPROVED（可执行）；REJECTED →
-    REJECTED（终局）。未核验/其他结论不得推进案件。"""
+    """核验结论落盘（M-03）：批准必须关联可追溯的核验证据引用
+    （evidence_ref 非空），不能只凭 VERIFIED 枚举。VERIFIED →
+    APPROVED（可执行）；REJECTED → REJECTED（终局）。"""
     if verification_result not in ("VERIFIED", "REJECTED"):
         return False
     if not operator_id or not operator_id.strip():
+        return False
+    if not evidence_ref or not evidence_ref.strip():
         return False
     with immediate(conn):
         case = conn.execute(
@@ -112,10 +133,11 @@ def approve_case(
         new_status = "APPROVED" if verification_result == "VERIFIED" else "REJECTED"
         conn.execute(
             "UPDATE recovery_cases SET verification_result=?, "
-            "operator_id=?, approved_at=?, status=?, updated_at=? "
-            "WHERE case_id=?",
+            "verification_evidence_ref=?, operator_id=?, approved_at=?, "
+            "status=?, updated_at=? WHERE case_id=?",
             (
                 verification_result,
+                evidence_ref.strip(),
                 operator_id,
                 utc_iso(now) if verification_result == "VERIFIED" else None,
                 new_status,
@@ -125,7 +147,8 @@ def approve_case(
         )
         _audit(
             conn, operator_id, "RECOVERY_CASE_VERIFIED", case_id,
-            {"verification_result": verification_result},
+            {"verification_result": verification_result,
+             "evidence_ref": evidence_ref.strip()},
             now,
         )
     return True
@@ -139,30 +162,35 @@ def execute_case(
     address: str,
     now: datetime,
 ) -> str:
-    """执行已批准案件：把核验过的联系邮箱登记为账户恢复身份
-    （运营核验替代邮箱验证，落盘可查），签发普通 PASSWORD_RESET
-    令牌（走既有确认链，无特殊后门）。返回令牌行 id（原文只进
-    Outbox 邮件）。"""
+    """执行已批准案件（M-02 原子版）：单一写事务内重新核验案件
+    状态/所有权代次/账户，登记未验证恢复身份并绑定、签发普通
+    PASSWORD_RESET 令牌、回填案件执行状态与审计——原子提交，
+    并发执行最多一次有效。联系邮箱在确认完成前保持未验证
+    （M-03：控制权由令牌确认本身证明）。返回本次签发的令牌行
+    id（由签发原文摘要确定）。"""
     if not operator_id or not operator_id.strip():
         raise ValueError("operator_id is required")
-    case = conn.execute(
-        "SELECT * FROM recovery_cases WHERE case_id=?", (case_id,)
-    ).fetchone()
-    if case is None:
-        raise ValueError("case not found")
-    if case["status"] != "APPROVED" or case["verification_result"] != "VERIFIED":
-        raise ValueError("case is not approved")
-    account = conn.execute(
-        "SELECT * FROM mail_accounts WHERE id=?", (case["account_id"],)
-    ).fetchone()
-    if account is None:
-        raise ValueError("account not found")
-    if int(account["ownership_epoch"]) != int(case["ownership_epoch"]):
-        raise ValueError("ownership epoch changed since the case was opened")
-    email = case["contact_email"]
     with immediate(conn):
+        case = conn.execute(
+            "SELECT * FROM recovery_cases WHERE case_id=?", (case_id,)
+        ).fetchone()
+        if case is None:
+            raise ValueError("case not found")
+        if case["status"] != "APPROVED" \
+                or case["verification_result"] != "VERIFIED":
+            raise ValueError("case is not approved")
+        account = conn.execute(
+            "SELECT * FROM mail_accounts WHERE id=?", (case["account_id"],)
+        ).fetchone()
+        if account is None:
+            raise ValueError("account not found")
+        if int(account["ownership_epoch"]) != int(case["ownership_epoch"]):
+            raise ValueError(
+                "ownership epoch changed since the case was opened"
+            )
+        email = case["contact_email"]
         identity = conn.execute(
-            "SELECT id, verified_at FROM recovery_identities "
+            "SELECT id FROM recovery_identities "
             "WHERE customer_id=? AND email=?",
             (account["customer_id"], email),
         ).fetchone()
@@ -171,68 +199,103 @@ def execute_case(
             conn.execute(
                 "INSERT INTO recovery_identities (id, customer_id, email, "
                 "verified_at, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (identity_id, account["customer_id"], email, utc_iso(now),
+                "VALUES (?, ?, ?, NULL, ?, ?)",
+                (identity_id, account["customer_id"], email,
                  utc_iso(now), utc_iso(now)),
             )
         else:
             identity_id = identity["id"]
-            if identity["verified_at"] is None:
-                conn.execute(
-                    "UPDATE recovery_identities SET verified_at=? WHERE id=?",
-                    (utc_iso(now), identity_id),
-                )
         if account["recovery_identity_id"] != identity_id:
             conn.execute(
                 "UPDATE mail_accounts SET recovery_identity_id=?, "
                 "updated_at=? WHERE id=?",
                 (identity_id, utc_iso(now), account["id"]),
             )
-    access_mod.issue_token(
-        conn,
-        account_id=account["id"],
-        recovery_identity_id=identity_id,
-        ownership_epoch=int(account["ownership_epoch"]),
-        purpose=access_mod.PURPOSE_PASSWORD_RESET,
-        recipient_email=email,
-        address=address,
-        now=now,
-    )
-    token_row = conn.execute(
-        "SELECT id FROM account_access_tokens WHERE account_id=? "
-        "AND purpose=? ORDER BY created_at DESC LIMIT 1",
-        (account["id"], access_mod.PURPOSE_PASSWORD_RESET),
-    ).fetchone()
-    with immediate(conn):
+        plaintext = access_mod.issue_token(
+            conn,
+            account_id=account["id"],
+            recovery_identity_id=identity_id,
+            ownership_epoch=int(account["ownership_epoch"]),
+            purpose=access_mod.PURPOSE_PASSWORD_RESET,
+            recipient_email=email,
+            address=address,
+            now=now,
+        )
+        token_row = conn.execute(
+            "SELECT id FROM account_access_tokens WHERE token_hash=?",
+            (access_mod._token_hash(plaintext),),
+        ).fetchone()
+        token_id = token_row["id"] if token_row else ""
         conn.execute(
             "UPDATE recovery_cases SET status='EXECUTED', executed_at=?, "
             "token_id=?, updated_at=? WHERE case_id=?",
-            (utc_iso(now), token_row["id"] if token_row else None,
-             utc_iso(now), case_id),
+            (utc_iso(now), token_id, utc_iso(now), case_id),
         )
         _audit(
             conn, operator_id, "RECOVERY_CASE_EXECUTED", case_id,
             {"account_id": account["id"], "contact_email": email,
-             "recovery_identity_id": identity_id},
+             "recovery_identity_id": identity_id, "token_id": token_id},
             now,
         )
-    return token_row["id"] if token_row else ""
+    return token_id
 
 
-def complete_case_for_account(
+def complete_case_for_token(
     conn: sqlite3.Connection,
     *,
+    token_id: str,
     account_id: str,
+    revocation_done: bool,
     revocation_result: dict,
     now: datetime,
 ) -> bool:
-    """确认改密成功后回填：找到该账户最近一个 EXECUTED 案件，写入
-    会话撤销结果并关案（COMPLETED）。无在途案件返回 False。"""
+    """确认改密后的案件回填（M-04 精确绑定）：只处理 token_id
+    与本次确认令牌精确匹配的案件——普通找回令牌不得误关人工
+    案件。撤销已完成 → COMPLETED；撤销未完成 → 停
+    AWAITING_REVOCATION（结果照实记录），待撤销重跑完成后再
+    由 settle_case_after_revocation 关案。"""
     with immediate(conn):
         case = conn.execute(
-            "SELECT case_id FROM recovery_cases WHERE account_id=? "
-            "AND status='EXECUTED' ORDER BY created_at DESC LIMIT 1",
-            (account_id,),
+            "SELECT case_id, status FROM recovery_cases WHERE "
+            "token_id=? AND account_id=? AND status IN "
+            "('EXECUTED', 'AWAITING_REVOCATION')",
+            (token_id, account_id),
+        ).fetchone()
+        if case is None:
+            return False
+        new_status = "COMPLETED" if revocation_done else "AWAITING_REVOCATION"
+        conn.execute(
+            "UPDATE recovery_cases SET session_revocation_result=?, "
+            "status=?, updated_at=? WHERE case_id=?",
+            (json.dumps(revocation_result), new_status, utc_iso(now),
+             case["case_id"]),
+        )
+        _audit(
+            conn, "system",
+            "RECOVERY_CASE_COMPLETED" if revocation_done
+            else "RECOVERY_CASE_AWAITING_REVOCATION",
+            case["case_id"],
+            {"account_id": account_id, "token_id": token_id,
+             "session_revocation_result": revocation_result},
+            now,
+        )
+    return True
+
+
+def settle_case_after_revocation(
+    conn: sqlite3.Connection,
+    *,
+    token_id: str,
+    revocation_result: dict,
+    now: datetime,
+) -> bool:
+    """撤销重跑完成后关案：AWAITING_REVOCATION 且 token_id 匹配
+    的案件 → COMPLETED。"""
+    with immediate(conn):
+        case = conn.execute(
+            "SELECT case_id FROM recovery_cases WHERE token_id=? "
+            "AND status='AWAITING_REVOCATION'",
+            (token_id,),
         ).fetchone()
         if case is None:
             return False
@@ -243,7 +306,7 @@ def complete_case_for_account(
         )
         _audit(
             conn, "system", "RECOVERY_CASE_COMPLETED", case["case_id"],
-            {"account_id": account_id,
+            {"token_id": token_id,
              "session_revocation_result": revocation_result},
             now,
         )

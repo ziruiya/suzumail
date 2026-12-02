@@ -973,15 +973,20 @@ def confirm_password_reset(
     执行权；远端改密结果未知时令牌已消费、不得无保护重演，用户须
     重新申请链接。
 
-    revoker(account, new_password)（SALES-05）：改密落定后的会话
-    撤销步——删除二级凭据（应用密码/API 密钥）并以新密码做一次
-    用户认证触发服务器侧令牌缓存重建；原生即时失效面（OAuth
-    访问/刷新令牌、主密码既有会话）由 p0 活体实证背书（见
-    research/sales-05-live-evidence）。撤销步失败不回滚已落定的
-    改密（密码已变是事实），写 PASSWORD_RESET_REVOCATION_FAILED
-    审计待运营重跑，绝不静默。成功后向已验证恢复邮箱发
-    PASSWORD_CHANGED 安全通知（无令牌、无秘密），并回填在途的
-    人工核验案件（recovery case）的撤销结果。
+    revoker(account, new_password)（SALES-05；R2 按 GPT 裁决
+    M-01/M-05 重构）：改密落定后的会话撤销步——删除二级凭据
+    （应用密码/API 密钥）并读回核验删除结果，以新密码做一次
+    用户认证触发服务器侧令牌缓存重建（登录核验四分类
+    SUCCESS/MFA_REQUIRED/AUTH_FAILED/SERVICE_ERROR 分开记录）；
+    原生即时失效面（OAuth 访问/刷新令牌、主密码既有会话）由
+    p0 活体实证背书（见 research/sales-05-live-evidence）。
+    撤销责任与改密收敛、PASSWORD_CHANGED 通知同事务落盘
+    （password_reset_revocations），撤销步失败不回滚已落定的
+    改密（密码已变是事实）；责任行保持 PENDING/FAILED，
+    run_pending_revocations 在进程重启后可重跑（不依赖明文
+    密码），DONE 的唯一标准＝二级凭据删除已读回核验。案件
+    回填按 token_id 精确绑定：撤销未完成停 AWAITING_REVOCATION，
+    完成后才 COMPLETED。
     """
     row = access_mod.find_token(conn, token, access_mod.PURPOSE_PASSWORD_RESET)
     state = access_mod.token_state(row, now)
@@ -1030,37 +1035,47 @@ def confirm_password_reset(
     # 保护与成功审计（M-02-R1-R1-R1-R1）——执行期间签发的令牌在
     # 解除保护的同一事务内同步失效；执行身份已不匹配的迟到收敛
     # 不得冒报成功
-    if not access_mod.finalize_password_reset_success(
-        conn, account["id"], row["id"], exec_now
-    ):
-        raise StorefrontError(ERR_STATE)
+    # ---- SALES-05 R2 / M-01：改密收敛、持久化撤销责任、安全通知
+    # 与邮箱控制权证明在同一事务内落盘——进程在收敛后、撤销执行
+    # 前崩溃，责任与通知都已持久化可恢复，不会永久漏发/漏撤 ----
     address = f"{account['normalized_address']}@{DOMAIN}"
-    # ---- SALES-05：改密后会话撤销步（失败不回滚改密、必落审计） ----
-    revocation: dict = {"status": "NOT_CONFIGURED"}
-    if revoker is not None:
-        try:
-            revocation = dict(revoker(account, password))
-            revocation.setdefault("status", "DONE")
-            _write_audit(
-                conn, "system", "PASSWORD_RESET_SESSIONS_REVOKED",
-                account["id"], {"revocation": revocation}, exec_now,
-            )
-        except Exception as exc:  # noqa: BLE001 — 撤销失败必须可见可重跑
-            revocation = {
-                "status": "FAILED",
-                "error": type(exc).__name__,
-            }
-            _write_audit(
-                conn, "system", "PASSWORD_RESET_REVOCATION_FAILED",
-                account["id"], {"error": type(exc).__name__}, exec_now,
-            )
-    # ---- 安全通知：向已验证恢复邮箱发 PASSWORD_CHANGED（无秘密） ----
-    identity = conn.execute(
-        "SELECT email, verified_at FROM recovery_identities WHERE id=?",
-        (account["recovery_identity_id"],),
-    ).fetchone()
-    if identity is not None and identity["verified_at"] is not None:
-        with immediate(conn):
+    obligation_id: str | None = None
+    with immediate(conn):
+        if not access_mod.finalize_password_reset_success(
+            conn, account["id"], row["id"], exec_now
+        ):
+            raise StorefrontError(ERR_STATE)
+        current = conn.execute(
+            "SELECT credential_generation FROM mail_accounts WHERE id=?",
+            (account["id"],),
+        ).fetchone()
+        obligation_id = access_mod.register_revocation_obligation(
+            conn,
+            account_id=account["id"],
+            token_id=row["id"],
+            ownership_epoch=int(row["ownership_epoch"]),
+            credential_generation=int(current["credential_generation"]),
+            now=exec_now,
+        )
+        identity = conn.execute(
+            "SELECT email, verified_at FROM recovery_identities "
+            "WHERE id=?",
+            (account["recovery_identity_id"],),
+        ).fetchone()
+        identity_verified = False
+        if identity is not None:
+            identity_verified = identity["verified_at"] is not None
+            if not identity_verified:
+                # M-03 控制权证明：重置令牌只投递到该邮箱，持有人
+                # 完成本次确认即证明邮箱控制权——此时才标记已验证
+                conn.execute(
+                    "UPDATE recovery_identities SET verified_at=?, "
+                    "updated_at=? WHERE id=?",
+                    (utc_iso(exec_now), utc_iso(exec_now),
+                     account["recovery_identity_id"]),
+                )
+                identity_verified = True
+        if identity is not None and identity_verified:
             conn.execute(
                 "INSERT INTO notification_outbox (id, kind, recipient, "
                 "payload_json, status, created_at, token_id) VALUES "
@@ -1072,14 +1087,105 @@ def confirm_password_reset(
                     utc_iso(exec_now),
                 ),
             )
-    # ---- 人工核验案件回填（无在途案件时为空操作） ----
+    # ---- 撤销执行（事务外，远端调用）：结果按 M-05 分开记录 ----
+    revocation = _attempt_revocation(
+        conn, obligation_id, account, revoker, password, exec_now
+    )
+    # ---- 人工核验案件精确回填（M-04：按 token_id 绑定） ----
     from . import recovery as recovery_mod
 
-    recovery_mod.complete_case_for_account(
-        conn, account_id=account["id"], revocation_result=revocation,
+    recovery_mod.complete_case_for_token(
+        conn,
+        token_id=row["id"],
+        account_id=account["id"],
+        revocation_done=revocation["status"] == "DONE",
+        revocation_result=revocation,
         now=exec_now,
     )
     return {"address": address}
+
+
+def _attempt_revocation(
+    conn: sqlite3.Connection,
+    obligation_id: str | None,
+    account: dict,
+    revoker,
+    new_password: str | None,
+    now: datetime,
+) -> dict:
+    """执行一次撤销尝试并结算持久化责任（M-01/M-05）。
+
+    revoker(account, new_password|None) 返回分开记录的三项：
+    secondary_credentials_revoked（删除数）、
+    secondary_deletion_verified（读回核验无二级凭据残留）、
+    login_check（SUCCESS/MFA_REQUIRED/AUTH_FAILED/SERVICE_ERROR/
+    NOT_RUN）。DONE 的唯一标准＝删除已读回核验；AUTH_FAILED
+    表示新密码不被服务器接受（凭据状态与预期不符）记 FAILED；
+    revoker 未注入时责任保持 PENDING 待重跑，不冒报完成。
+    """
+    if obligation_id is None:
+        return {"status": "PENDING"}
+    if revoker is None:
+        return {"status": "PENDING", "obligation_id": obligation_id}
+    try:
+        result = dict(revoker(account, new_password))
+    except Exception as exc:  # noqa: BLE001 — 失败必须落盘可重跑
+        detail = {"error": type(exc).__name__}
+        access_mod.settle_revocation_obligation(
+            conn, obligation_id, done=False, detail=detail, now=now
+        )
+        _write_audit(
+            conn, "system", "PASSWORD_RESET_REVOCATION_FAILED",
+            account["id"], detail, now,
+        )
+        return {"status": "FAILED", "obligation_id": obligation_id, **detail}
+    done = bool(result.get("secondary_deletion_verified")) \
+        and result.get("login_check") != "AUTH_FAILED"
+    access_mod.settle_revocation_obligation(
+        conn, obligation_id, done=done, detail=result, now=now
+    )
+    _write_audit(
+        conn, "system",
+        "PASSWORD_RESET_SESSIONS_REVOKED" if done
+        else "PASSWORD_RESET_REVOCATION_FAILED",
+        account["id"], {"revocation": result}, now,
+    )
+    return {
+        "status": "DONE" if done else "FAILED",
+        "obligation_id": obligation_id,
+        **result,
+    }
+
+
+def run_pending_revocations(
+    conn: sqlite3.Connection, revoker, now: datetime, limit: int = 100
+) -> list[dict]:
+    """撤销责任重跑入口（M-01）：进程重启后发现未完成责任并安全
+    继续——重跑只做二级凭据删除与读回核验（login_check=NOT_RUN），
+    不依赖用户明文密码。撤销补齐后同步关掉等待中的人工案件。
+    返回每次尝试的结果列表。"""
+    from . import recovery as recovery_mod
+
+    results: list[dict] = []
+    for obligation in access_mod.pending_revocations(conn, limit):
+        account = conn.execute(
+            "SELECT * FROM mail_accounts WHERE id=?",
+            (obligation["account_id"],),
+        ).fetchone()
+        if account is None:
+            continue
+        result = _attempt_revocation(
+            conn, obligation["id"], dict(account), revoker, None, now
+        )
+        if result["status"] == "DONE":
+            recovery_mod.settle_case_after_revocation(
+                conn,
+                token_id=obligation["token_id"],
+                revocation_result=result,
+                now=now,
+            )
+        results.append(result)
+    return results
 
 
 def session_view(

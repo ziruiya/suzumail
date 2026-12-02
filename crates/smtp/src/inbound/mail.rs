@@ -54,6 +54,21 @@ impl<T: SessionStream> Session<T> {
             return self
                 .write(b"503 5.5.1 You must authenticate first.\r\n")
                 .await;
+        } else if self.data.access_token.as_ref().is_some_and(|token| {
+            !self.server.is_access_token_current(token)
+        }) {
+            // SuzuMail SALES-05 M-07：已认证会话的凭据已变更或被
+            // 撤销（改密/二级凭据删除）——与 IMAP 的
+            // assert_session_access 同语义，本连接后续提交一律
+            // 拒绝并清除认证状态，须重新认证。
+            self.data.authenticated_as = None;
+            self.data.access_token = None;
+
+            return self
+                .write(
+                    b"530 5.7.0 Authentication credentials have changed or been revoked, please re-authenticate.\r\n",
+                )
+                .await;
         } else if self.data.iprev.is_none() && self.params.iprev.verify() {
             let time = Instant::now();
             let iprev = self

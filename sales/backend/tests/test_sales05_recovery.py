@@ -76,13 +76,25 @@ def stack05(tmp_path):
             account["stalwart_principal_id"]
         )
         obj = emulator.accounts[account["stalwart_principal_id"]]
-        secret = next(
-            c["secret"] for c in obj["credentials"].values()
-            if c.get("@type") == "Password"
+        creds = obj["credentials"]
+        deletion_verified = all(
+            c.get("@type") not in ("AppPassword", "ApiKey")
+            for c in creds.values()
         )
+        login_check = "NOT_RUN"
+        if new_password is not None:
+            secret = next(
+                c["secret"] for c in creds.values()
+                if c.get("@type") == "Password"
+            )
+            login_check = (
+                "SUCCESS" if _argon2_verify(secret, new_password)
+                else "AUTH_FAILED"
+            )
         return {
             "secondary_credentials_revoked": revoked,
-            "new_password_login_verified": _argon2_verify(secret, new_password),
+            "secondary_deletion_verified": deletion_verified,
+            "login_check": login_check,
         }
 
     config = PaymentConfig(pid=PID, key=KEY, api_base="https://pay.invalid/")
@@ -184,7 +196,8 @@ def test_confirm_reset_revokes_notifies_and_audits(stack05):
         assert audit is not None
         detail = json.loads(audit["detail_json"])["revocation"]
         assert detail["secondary_credentials_revoked"] == 1
-        assert detail["new_password_login_verified"] is True
+        assert detail["secondary_deletion_verified"] is True
+        assert detail["login_check"] == "SUCCESS"
         note = conn.execute(
             "SELECT recipient, payload_json, token_id FROM "
             "notification_outbox WHERE kind='PASSWORD_CHANGED'"
@@ -291,7 +304,7 @@ def test_release_requires_real_termination_record(stack05):
         record_id = access_mod.record_executor_termination(
             conn, account["id"], kind="TERMINATED",
             detail="executor process killed, verified in log",
-            recorded_by="ops", now=_now(),
+            recorded_by="ops", expected_executor=executor, now=_now(),
         )
         assert access_mod.release_password_reset_lock(
             conn, account["id"], actor="ops", evidence=record_id,
@@ -311,11 +324,13 @@ def test_termination_record_binding_and_single_use(stack05):
     try:
         stale = access_mod.record_executor_termination(
             conn, account["id"], kind="ISOLATED",
-            detail="isolated executor A", recorded_by="ops", now=_now(),
+            detail="isolated executor A", recorded_by="ops",
+            expected_executor=executor_a, now=_now(),
         )
         used = access_mod.record_executor_termination(
             conn, account["id"], kind="TERMINATED",
-            detail="killed executor A", recorded_by="ops", now=_now(),
+            detail="killed executor A", recorded_by="ops",
+            expected_executor=executor_a, now=_now(),
         )
         assert access_mod.release_password_reset_lock(
             conn, account["id"], actor="ops", evidence=used,
@@ -360,12 +375,14 @@ def test_record_termination_requires_active_executor(stack05):
         with pytest.raises(ValueError):
             access_mod.record_executor_termination(
                 conn, account["id"], kind="TERMINATED",
-                detail="nothing running", recorded_by="ops", now=_now(),
+                detail="nothing running", recorded_by="ops",
+                expected_executor="any", now=_now(),
             )
         with pytest.raises(ValueError):
             access_mod.record_executor_termination(
                 conn, account["id"], kind="LOST",
-                detail="bad kind", recorded_by="ops", now=_now(),
+                detail="bad kind", recorded_by="ops",
+                expected_executor="any", now=_now(),
             )
     finally:
         conn.close()
@@ -405,11 +422,15 @@ def test_recovery_case_full_chain(stack05):
             )
         assert not recovery_mod.approve_case(
             conn, case_id, verification_result="MAYBE",
-            operator_id="ops-1", now=_now(),
+            evidence_ref="ops-file-1", operator_id="ops-1", now=_now(),
+        )
+        assert not recovery_mod.approve_case(
+            conn, case_id, verification_result="VERIFIED",
+            evidence_ref="  ", operator_id="ops-1", now=_now(),
         )
         assert recovery_mod.approve_case(
             conn, case_id, verification_result="VERIFIED",
-            operator_id="ops-1", now=_now(),
+            evidence_ref="ops-file-1", operator_id="ops-1", now=_now(),
         )
         token_id = recovery_mod.execute_case(
             conn, case_id, operator_id="ops-1",
@@ -434,7 +455,8 @@ def test_recovery_case_full_chain(stack05):
             "WHERE id=?", (bound,),
         ).fetchone()
         assert identity["email"] == "family@example.net"
-        assert identity["verified_at"] is not None
+        # M-03：执行只登记未验证身份——控制权由令牌确认本身证明
+        assert identity["verified_at"] is None
     finally:
         conn.close()
     # 走既有确认链完成改密 → 案件回填 COMPLETED
@@ -451,6 +473,13 @@ def test_recovery_case_full_chain(stack05):
         assert case["status"] == "COMPLETED"
         result = json.loads(case["session_revocation_result"])
         assert result["secondary_credentials_revoked"] == 0
+        # 确认完成控制权证明：身份此时才被标记已验证
+        verified_at = conn.execute(
+            "SELECT verified_at FROM recovery_identities ri "
+            "JOIN mail_accounts ma ON ma.recovery_identity_id = ri.id "
+            "WHERE ma.id=?", (account["id"],),
+        ).fetchone()["verified_at"]
+        assert verified_at is not None
     finally:
         conn.close()
 
@@ -466,7 +495,7 @@ def test_recovery_case_rejected_is_terminal(stack05):
         )
         assert recovery_mod.approve_case(
             conn, case_id, verification_result="REJECTED",
-            operator_id="ops-1", now=_now(),
+            evidence_ref="ops-file-2", operator_id="ops-1", now=_now(),
         )
         with pytest.raises(ValueError):
             recovery_mod.execute_case(

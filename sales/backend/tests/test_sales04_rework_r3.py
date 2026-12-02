@@ -465,7 +465,8 @@ def test_m02r5_executing_blocks_second_executor(stack):
         record_id = access_mod.record_executor_termination(
             conn, account["id"], kind="TERMINATED",
             detail="A aborted before remote call, verified by log",
-            recorded_by="ops-admin", now=_now(),
+            recorded_by="ops-admin", expected_executor=executor,
+            now=_now(),
         )
         assert access_mod.release_password_reset_lock(
             conn, account["id"], actor="ops-admin",
@@ -524,7 +525,8 @@ def test_m02r5_unknown_state_persists_until_manual_release(stack):
         record_id = access_mod.record_executor_termination(
             conn, account["id"], kind="ISOLATED",
             detail="remote state verified manually via admin API",
-            recorded_by="ops-admin", now=_now(),
+            recorded_by="ops-admin", expected_executor=executor,
+            now=_now(),
         )
         assert access_mod.release_password_reset_lock(
             conn, account["id"], actor="ops-admin",
@@ -644,7 +646,7 @@ def test_m02r6_late_finalize_does_not_touch_new_executor(stack):
         record_id = access_mod.record_executor_termination(
             conn, account["id"], kind="TERMINATED",
             detail="A wedged, killed",
-            recorded_by="ops", now=_now(),
+            recorded_by="ops", expected_executor=row_a["id"], now=_now(),
         )
         assert access_mod.release_password_reset_lock(
             conn, account["id"], actor="ops", evidence=record_id,

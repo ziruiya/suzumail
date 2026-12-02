@@ -250,12 +250,18 @@ impl<T: SessionStream> Session<T> {
         };
 
         let result = match result {
-            Ok(access_token) => self.server.account_info(access_token.account_id()).await,
+            Ok(access_token) => self
+                .server
+                .account_info(access_token.account_id())
+                .await
+                .map(|account_info| (access_token, account_info)),
             Err(err) => Err(err),
         };
 
         match result {
-            Ok(account_info) => {
+            Ok((access_token, account_info)) => {
+                // SuzuMail SALES-05 M-07：保留令牌供 MAIL FROM 复核
+                self.data.access_token = Some(access_token);
                 self.data.authenticated_as = account_info.into();
                 self.eval_post_auth_params().await;
                 self.write(b"235 2.7.0 Authentication succeeded.\r\n")

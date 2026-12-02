@@ -109,23 +109,33 @@ def _default_password_changer():
 
 
 def _default_session_revoker():
-    """SALES-05 改密后会话撤销步（默认实现，走 StalwartClient）：
-    删除账户全部二级凭据（应用密码/API 密钥）+ 以新密码做一次
-    用户认证（新密码可登录的证据，并触发服务器侧令牌缓存重建）。
-    TOTP 账户的 Basic 认证无法提供 MFA 令牌，verified=False 记为
-    「该面不可用此法验证」，不算撤销失败。"""
+    """SALES-05 改密后会话撤销步（默认实现，走 StalwartClient；
+    R2/M-05 协议）：删除账户全部二级凭据（应用密码/API 密钥）
+    后读回核验无残留；新密码登录核验用 classify_user_login
+    四分类分开记录（SUCCESS/MFA_REQUIRED/AUTH_FAILED/
+    SERVICE_ERROR）。重跑时 new_password=None → login_check
+    记 NOT_RUN，不依赖明文密码（M-01）。"""
     from .stalwart_client import StalwartClient
 
     client = StalwartClient()
 
-    def revoker(account: dict, new_password: str) -> dict:
+    def revoker(account: dict, new_password: str | None) -> dict:
         principal_id = account["stalwart_principal_id"]
         revoked = client.revoke_secondary_credentials(principal_id)
-        address = f"{account['normalized_address']}@nopei.com"
-        verified = client.verify_user_login(address, new_password)
+        creds = client.get_account_credentials(principal_id)
+        deletion_verified = all(
+            not isinstance(c, dict)
+            or c.get("@type") not in ("AppPassword", "ApiKey")
+            for c in creds.values()
+        )
+        login_check = "NOT_RUN"
+        if new_password is not None:
+            address = f"{account['normalized_address']}@nopei.com"
+            login_check = client.classify_user_login(address, new_password)
         return {
             "secondary_credentials_revoked": revoked,
-            "new_password_login_verified": verified,
+            "secondary_deletion_verified": deletion_verified,
+            "login_check": login_check,
         }
 
     return revoker

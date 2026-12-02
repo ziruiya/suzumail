@@ -429,3 +429,24 @@ CONSTRUCTION: AUTHORIZED**（cilipay 订单/支付验签/通知/查单
 - 无恢复邮箱走 recovery_cases 人工核验案件：VERIFIED 才可
   执行，执行签发普通找回令牌走既有确认链，确认后回填撤销
   结果关案。
+
+## SALES-05 R2 返工（GPT R1 裁决 M-01～M-07，2026-12-03）
+
+- M-01：改密收敛与撤销责任同事务落盘（password_reset_revocations）；
+  run_pending_revocations 为重启恢复入口，重跑不依赖明文密码；
+  PASSWORD_CHANGED 通知同事务进 Outbox 不漏发。
+- M-05：登录核验四分类（SUCCESS/MFA_REQUIRED=402/AUTH_FAILED/
+  SERVICE_ERROR，classify_user_login）；撤销 DONE 的唯一标准＝
+  二级凭据删除已读回核验，登录核验结果分开记录。
+- M-02/M-03/M-04：案件执行单事务原子化（令牌 id 由签发原文摘要
+  确定）；批准必须带 evidence_ref；联系邮箱先以未验证身份绑定，
+  令牌确认本身构成控制权证明后才标记已验证；回填按 token_id
+  精确绑定，撤销未完成停 AWAITING_REVOCATION。
+- M-06：终止记录登记必须传入运营核实的 expected_executor，
+  事务内复核不符不落记录。
+- M-07：SMTP 已建会话撤销由自有 Stalwart 构建补齐——SMTP 会话
+  保留 AccessToken，MAIL FROM 时 is_access_token_current 复核
+  （crates/smtp），与 IMAP 同语义；活体断言见证据文档 R2 段。
+- DEPLOY 硬门追加（GPT R1 第五节）：正式 sender 必须按 Outbox
+  kind 路由模板（dispatch_outbox 当前不向 sender 传 kind，
+  接线时补齐），PASSWORD_CHANGED 不得误用其他模板。
