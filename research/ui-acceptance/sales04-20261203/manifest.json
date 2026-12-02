@@ -1,7 +1,7 @@
 {
   "batch": "SALES-04",
-  "evidence_round": "R2-clarification (final candidate after M-08 POST-state fix)",
-  "candidate_commit": "f1d7656efcb242343b6e340bd67b7ade690af67d",
+  "evidence_round": "R3 (residual items rework)",
+  "candidate_commit": "3074c5629e16bb2e09f0737240b06d2d3aa6d2b5",
   "rework_commit": "b55107719ec8650d2cca40882d24cad8743872f3",
   "r1_candidate_commit": "68c96b0f82fc81f782ad7801af78653c00517ff7",
   "baseline_commit": "d39b67b9ffdc55c0fa889f043b6d86ff05f0b32b",
@@ -67,5 +67,6 @@
   ],
   "flow": "real browser end-to-end: search -> featured preclaim -> recovery verification -> order -> mock cashier pay -> provisioning active -> forgot/reset -> renewal quote; plus UI-01 minimum-term scenario (vip, minimum 3 months)",
   "sha256sums_file": "SHA256SUMS.txt",
-  "run_log": "run.log"
+  "run_log": "run.log",
+  "previous_candidate_commit": "f1d7656efcb242343b6e340bd67b7ade690af67d"
 }
