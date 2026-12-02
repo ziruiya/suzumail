@@ -313,3 +313,87 @@ def test_m07r1_any_unresolved_attempt_means_confirming(stack):
         assert view["state"] == "confirming"
     finally:
         conn.close()
+
+
+# ------------------------------------------------------- R4 封顶残余
+
+
+def test_m02r1r1_claim_advances_generation_atomically(stack):
+    order = _purchase(stack, name="ume")
+    _pay_and_provision(stack, order["order_no"])
+    client = stack["client"]
+    client.post("/api/v1/sales/renewal-access", json={"address": "ume@nopei.com"})
+    renewal_token = _outbox_token(stack, "RENEWAL_ACCESS")
+    client.post("/api/v1/sales/password-resets", json={"address": "ume@nopei.com"})
+    reset_token = _outbox_token(stack, "PASSWORD_RESET")
+    # 领取改密执行权的瞬间，旧续租令牌即失效（不等待远端改密完成）
+    resp = client.post(
+        "/api/v1/sales/password-resets/confirm",
+        json={"token": reset_token, "password": "brand-new-pass-88",
+              "password_confirm": "brand-new-pass-88"},
+    )
+    assert resp.status_code == 200, resp.text
+    resp = client.post(
+        "/api/v1/sales/renewal-access/bind", json={"token": renewal_token}
+    )
+    assert resp.status_code == 409
+    conn = _conn(stack)
+    try:
+        gen = conn.execute(
+            "SELECT credential_generation FROM mail_accounts "
+            "WHERE normalized_address='ume'"
+        ).fetchone()["credential_generation"]
+        assert gen >= 2  # 领取推进 + 完成再推进
+    finally:
+        conn.close()
+
+
+def test_m03r1r1_reservation_binding_verified(stack):
+    order = _purchase(stack, name="sakura")
+    other = _purchase(stack, name="momo")
+    conn = _conn(stack)
+    try:
+        session_row = conn.execute(
+            "SELECT id FROM web_sessions ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+        session = sf.get_session(conn, session_row["id"], _now())
+        # 把本单的预留引用换成另一订单的有效预留：不得满足付款硬门
+        other_res = conn.execute(
+            "SELECT id FROM capacity_reservations WHERE order_id=?",
+            (other["order_no"],),
+        ).fetchone()
+        conn.execute(
+            "UPDATE orders SET capacity_reservation_id=? WHERE order_no=?",
+            (other_res["id"], order["order_no"]),
+        )
+        conn.commit()
+        with pytest.raises(sf.StorefrontError) as exc:
+            sf.start_payment_attempt(
+                conn, session, order["order_no"], "alipay",
+                "127.0.0.1", None, _now(),
+            )
+        assert exc.value.code == sf.ERR_STATE
+    finally:
+        conn.close()
+
+
+def test_m05r1r1_preclaim_does_not_override_reserved_or_projection(stack):
+    client = stack["client"]
+    resp = client.post("/api/v1/sales/preclaims", json={"name": "sakura"})
+    assert resp.status_code == 200, resp.text
+    r = client.get("/api/v1/sales/availability", params={"name": "sakura"})
+    assert r.json()["status"] == "available"
+    conn = _conn(stack)
+    try:
+        # 预锁后该地址被登记为保留名：本人预锁不得覆盖
+        conn.execute(
+            "INSERT OR REPLACE INTO premium_inventory (normalized_address, "
+            "inventory_policy, minimum_term_months, display_enabled, "
+            "updated_at) VALUES ('sakura', 'RESERVED', 1, 0, ?)",
+            (utc_iso(_now()),),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    r = client.get("/api/v1/sales/availability", params={"name": "sakura"})
+    assert r.json()["status"] == "occupied"

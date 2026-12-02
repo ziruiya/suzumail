@@ -130,23 +130,11 @@ def availability_view(
     name = normalize_and_validate(raw_name)
     if name is None:
         return {"status": "invalid", "name": None}
-    status = availability_mod.check_availability(conn, name, now)
-    if status == availability_mod.OCCUPIED and own_session_id:
-        claim = claims_mod.get_claim(conn, name)
-        if (
-            claim is not None
-            and claim.get("checkout_session_id") == own_session_id
-            and claim.get("claim_type") == "CHECKOUT"
-            and claim.get("claim_phase") == "PRE_CHECKOUT"
-            and claim["claim_status"] == "ACTIVE"
-            and not claim.get("funds_unresolved")
-            and claim["expires_at"] is not None
-            and parse_iso(claim["expires_at"]) > now
-            # 本人预锁只豁免该锁自身造成的占用：库存投影已过期等
-            # 其他硬门不被覆盖（M-05-R1）——投影不新鲜时不放行
-            and inventory_mod.is_fresh(conn, now)
-        ):
-            status = availability_mod.AVAILABLE
+    # 本人预锁仅在可用性引擎内豁免其自身占用来源，其余硬门（保留名、
+    # 精品政策、权威库存占用、新鲜度）照常判定（M-05-R1-R1）
+    status = availability_mod.check_availability(
+        conn, name, now, ignore_session_claim=own_session_id
+    )
     if status == availability_mod.INVALID:
         return {"status": "invalid", "name": name}
     if status == availability_mod.OCCUPIED:
@@ -355,7 +343,9 @@ def create_purchase_order(
             # 幂等重提：归属与请求一致，返回原单（须在可用性检查
             # 之前——首单的锁会让重提误判已被占用）
             return order_view(conn, prior["order_no"], now, session=session)
-        status = availability_mod.check_availability(conn, name, now)
+        status = availability_mod.check_availability(
+            conn, name, now, ignore_session_claim=session["_id"]
+        )
         held = session.get("preclaim")
         claim = claims_mod.get_claim(conn, name)
         own_preclaim = bool(
@@ -370,7 +360,9 @@ def create_purchase_order(
         )
         if status == availability_mod.UNKNOWN_STALE:
             raise StorefrontError(ERR_STALE)
-        if status == availability_mod.OCCUPIED and not own_preclaim:
+        if status == availability_mod.OCCUPIED:
+            # 引擎已豁免本人预锁自身占用：此处的 OCCUPIED 必来自其他
+            # 硬门（保留名/精品政策/他人占用），转正不得绕过（M-05-R1-R1）
             raise StorefrontError(ERR_OCCUPIED)
 
         order_no = orders_mod.create_order(
@@ -590,13 +582,16 @@ def start_payment_attempt(
     if order is None or not _session_owns_order(session, order, now):
         raise StorefrontError(ERR_NOT_FOUND)
     if order["order_type"] == "PURCHASE":
-        # 核真实行状态而非引用字段（M-03-R1）：预留行须真实存在且
-        # RESERVED、凭据预置须仍 STORED 未销毁、锁名须 ACTIVE 且在
-        # 有效期内并绑定本单
+        # 核真实行状态与完整归属绑定（M-03-R1／M-03-R1-R1）：预留行须
+        # 真实存在、RESERVED，且 order_id/地址/配额与本单逐项一致；
+        # 凭据预置须仍 STORED；锁名须为正式 CHECKOUT 支付锁
+        # （type=CHECKOUT、phase=CHECKOUT）、ACTIVE、绑定本单且在
+        # 有效期内——不得以其他订单的有效预留满足本单付款硬门
         reservation = None
         if order.get("capacity_reservation_id"):
             reservation = conn.execute(
-                "SELECT status FROM capacity_reservations WHERE id=?",
+                "SELECT status, order_id, normalized_address, quota_bytes "
+                "FROM capacity_reservations WHERE id=?",
                 (order["capacity_reservation_id"],),
             ).fetchone()
         preset = conn.execute(
@@ -607,10 +602,16 @@ def start_payment_attempt(
         complete = bool(
             reservation is not None
             and reservation["status"] == "RESERVED"
+            and reservation["order_id"] == order_no
+            and reservation["normalized_address"]
+            == order["normalized_address"]
+            and int(reservation["quota_bytes"]) == int(order["quota_bytes"])
             and preset is not None
             and preset["state"] == "STORED"
             and claim is not None
             and claim.get("order_id") == order_no
+            and claim.get("claim_type") == "CHECKOUT"
+            and claim.get("claim_phase") == "CHECKOUT"
             and claim["claim_status"] == "ACTIVE"
             and (
                 claim["expires_at"] is None
@@ -969,16 +970,23 @@ def confirm_password_reset(
         access_mod.register_failed_attempt(conn, row["id"], now)
         raise StorefrontError(ERR_PASSWORD_POLICY)
     phc = credentials_mod.hash_password(password)
-    # 原子领取一次性执行权：领取事务内重新核验令牌状态与账户当前
-    # 绑定（epoch/恢复身份/凭据代次），哈希期间发生的绑定变化不会
-    # 被旧读取放行（M-02-R1）
-    if not access_mod.claim_for_execution(conn, row["id"], now):
+    # 原子领取一次性执行权：以领取时实际时间核验（不用请求入口的
+    # 固定 now，M-02-R1-R1）；领取事务内重新核验令牌状态与账户当前
+    # 绑定，并原子推进凭据代次建立账户级执行保护——哈希期间或领取
+    # 前签发的其他令牌在领取瞬间全部失效（M-02-R1／M-02-R1-R1）
+    exec_now = max(now, datetime.now(timezone.utc))
+    if not access_mod.claim_for_execution(
+        conn, row["id"], exec_now, advance_generation=True
+    ):
         raise StorefrontError(ERR_STATE)
     try:
         changer(account["stalwart_principal_id"], phc)
     except Exception as exc:
-        # 远端结果未知：单独审计留痕（PASSWORD_RESET_EXECUTION_UNKNOWN），
-        # 与普通无效链接严格区分责任（M-02-R1）；令牌已消费不重演
+        # 远端结果未知：再次递增代次保持保护状态（执行窗口内签发的
+        # 令牌一并失效），并单独审计留痕
+        # （PASSWORD_RESET_EXECUTION_UNKNOWN），与普通无效链接严格
+        # 区分责任（M-02-R1／M-02-R1-R1）；令牌已消费不重演
+        access_mod.bump_credential_generation(conn, account["id"], exec_now)
         with immediate(conn):
             conn.execute(
                 "INSERT INTO audit_events (id, actor, event_type, "
@@ -991,12 +999,13 @@ def confirm_password_reset(
                         {"address": account["normalized_address"],
                          "error": type(exc).__name__}
                     ),
-                    utc_iso(now),
+                    utc_iso(exec_now),
                 ),
             )
         raise StorefrontError(ERR_STATE) from exc
-    # 改密成功：递增凭据代次，使此前签发的全部访问令牌失效（M-02-R1）
-    access_mod.bump_credential_generation(conn, account["id"], now)
+    # 改密成功：再次递增凭据代次，使执行窗口内新签发的令牌也失效
+    # （领取时已先行递增使旧令牌失效，M-02-R1-R1）
+    access_mod.bump_credential_generation(conn, account["id"], exec_now)
     with immediate(conn):
         conn.execute(
             "INSERT INTO audit_events (id, actor, event_type, subject_ref, "

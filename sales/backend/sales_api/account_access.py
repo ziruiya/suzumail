@@ -309,13 +309,23 @@ def consume_token(conn: sqlite3.Connection, token_id: str, now: datetime) -> boo
 
 
 def claim_for_execution(
-    conn: sqlite3.Connection, token_id: str, now: datetime
+    conn: sqlite3.Connection,
+    token_id: str,
+    now: datetime,
+    *,
+    advance_generation: bool = False,
 ) -> bool:
     """一次性执行权的原子领取（SALES-04 R3 / M-02-R1）：在同一个
     immediate 事务内重新核验令牌状态（未消费/未过期/失败未超限）与
     账户当前绑定（ownership_epoch、当前恢复身份、凭据代次），全过
     才消费并取得执行权。调用方此前的读取不构成依据——绑定在领取
-    瞬间以库内当前值为准。"""
+    瞬间以库内当前值为准。
+
+    advance_generation（密码重置专用，M-02-R1-R1）：领取同一事务内
+    先把账户凭据代次 +1、并让本令牌行跟随新代次再消费——领取瞬间
+    即建立账户级改密执行保护：此前签发的全部令牌立即失效；远端
+    执行期间新签发的令牌携带新代次，由执行结束时的再次递增统一
+    失效，执行窗口内不存在第二个可执行者。"""
     with immediate(conn):
         token = conn.execute(
             "SELECT * FROM account_access_tokens WHERE id=?", (token_id,)
@@ -339,6 +349,18 @@ def claim_for_execution(
             token["credential_generation"]
         ):
             return False
+        if advance_generation:
+            new_generation = int(account["credential_generation"]) + 1
+            conn.execute(
+                "UPDATE mail_accounts SET credential_generation=?, "
+                "updated_at=? WHERE id=?",
+                (new_generation, utc_iso(now), token["account_id"]),
+            )
+            conn.execute(
+                "UPDATE account_access_tokens SET "
+                "credential_generation=? WHERE id=?",
+                (new_generation, token_id),
+            )
         _consume_locked(conn, token_id, now)
     return True
 

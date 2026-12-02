@@ -25,7 +25,10 @@ UNKNOWN_STALE = "UNKNOWN_STALE"
 
 
 def check_availability(
-    conn: sqlite3.Connection, raw_name: str, now: datetime
+    conn: sqlite3.Connection,
+    raw_name: str,
+    now: datetime,
+    ignore_session_claim: str | None = None,
 ) -> str:
     name = normalize_and_validate(raw_name)
     if name is None:
@@ -46,7 +49,19 @@ def check_availability(
             or claim["expires_at"] is None
             or parse_iso(claim["expires_at"]) > now
         ):
-            return OCCUPIED
+            # 仅豁免「本人有效预锁本身」这一项占用来源（M-05-R1-R1）：
+            # 保留名/精品政策/权威库存/新鲜度等其余硬门照常执行
+            own_preclaim = (
+                ignore_session_claim is not None
+                and claim.get("checkout_session_id") == ignore_session_claim
+                and claim.get("claim_type") == "CHECKOUT"
+                and claim.get("claim_phase") == "PRE_CHECKOUT"
+                and not claim.get("funds_unresolved")
+                and claim["expires_at"] is not None
+                and parse_iso(claim["expires_at"]) > now
+            )
+            if not own_preclaim:
+                return OCCUPIED
     if inventory_mod.lookup(conn, name) is not None:
         return OCCUPIED
     if inventory_mod.is_fresh(conn, now):
