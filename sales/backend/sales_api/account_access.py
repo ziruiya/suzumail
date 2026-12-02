@@ -336,7 +336,8 @@ def claim_for_execution(
             return False
         account = conn.execute(
             "SELECT ownership_epoch, recovery_identity_id, "
-            "credential_generation FROM mail_accounts WHERE id=?",
+            "credential_generation, password_reset_state "
+            "FROM mail_accounts WHERE id=?",
             (token["account_id"],),
         ).fetchone()
         if account is None:
@@ -350,11 +351,18 @@ def claim_for_execution(
         ):
             return False
         if advance_generation:
+            # 账户级执行互斥（M-02-R1-R1-R1）：非 IDLE（EXECUTING /
+            # UNKNOWN）时任何新令牌不得取得改密执行权——代次匹配也
+            # 不行；领取同一事务内登记执行身份并转入 EXECUTING
+            if account["password_reset_state"] != "IDLE":
+                return False
             new_generation = int(account["credential_generation"]) + 1
             conn.execute(
                 "UPDATE mail_accounts SET credential_generation=?, "
-                "updated_at=? WHERE id=?",
-                (new_generation, utc_iso(now), token["account_id"]),
+                "password_reset_state='EXECUTING', "
+                "password_reset_executor=?, updated_at=? WHERE id=?",
+                (new_generation, token_id, utc_iso(now),
+                 token["account_id"]),
             )
             conn.execute(
                 "UPDATE account_access_tokens SET "
@@ -362,6 +370,103 @@ def claim_for_execution(
                 (new_generation, token_id),
             )
         _consume_locked(conn, token_id, now)
+    return True
+
+
+def complete_password_reset_execution(
+    conn: sqlite3.Connection, account_id: str, executor_token_id: str,
+    now: datetime,
+) -> bool:
+    """远端改密确认成功后按执行身份收敛（M-02-R1-R1-R1）：仅当账户
+    仍处于 EXECUTING 且执行者正是本令牌时才解除保护回 IDLE。"""
+    with immediate(conn):
+        row = conn.execute(
+            "SELECT password_reset_state, password_reset_executor "
+            "FROM mail_accounts WHERE id=?",
+            (account_id,),
+        ).fetchone()
+        if (
+            row is None
+            or row["password_reset_state"] != "EXECUTING"
+            or row["password_reset_executor"] != executor_token_id
+        ):
+            return False
+        conn.execute(
+            "UPDATE mail_accounts SET password_reset_state='IDLE', "
+            "password_reset_executor=NULL, updated_at=? WHERE id=?",
+            (utc_iso(now), account_id),
+        )
+    return True
+
+
+def mark_password_reset_unknown(
+    conn: sqlite3.Connection, account_id: str, executor_token_id: str,
+    now: datetime,
+) -> bool:
+    """远端结果未知：转入 UNKNOWN 并保持保护（M-02-R1-R1-R1）——不
+    自动开放重试，仅受控人工核实可解除。"""
+    with immediate(conn):
+        row = conn.execute(
+            "SELECT password_reset_state, password_reset_executor "
+            "FROM mail_accounts WHERE id=?",
+            (account_id,),
+        ).fetchone()
+        if (
+            row is None
+            or row["password_reset_state"] != "EXECUTING"
+            or row["password_reset_executor"] != executor_token_id
+        ):
+            return False
+        conn.execute(
+            "UPDATE mail_accounts SET password_reset_state='UNKNOWN', "
+            "updated_at=? WHERE id=?",
+            (utc_iso(now), account_id),
+        )
+    return True
+
+
+def release_password_reset_lock(
+    conn: sqlite3.Connection,
+    account_id: str,
+    *,
+    actor: str,
+    evidence: str,
+    now: datetime,
+) -> bool:
+    """受控人工解除（M-02-R1-R1-R1）：仅 EXECUTING/UNKNOWN 可解除，
+    须记录操作者与核实证据（证明旧执行者不会再发起改密）到审计；
+    无自动超时解除路径。"""
+    with immediate(conn):
+        row = conn.execute(
+            "SELECT password_reset_state, password_reset_executor "
+            "FROM mail_accounts WHERE id=?",
+            (account_id,),
+        ).fetchone()
+        if row is None or row["password_reset_state"] == "IDLE":
+            return False
+        conn.execute(
+            "UPDATE mail_accounts SET password_reset_state='IDLE', "
+            "password_reset_executor=NULL, updated_at=? WHERE id=?",
+            (utc_iso(now), account_id),
+        )
+        conn.execute(
+            "INSERT INTO audit_events (id, actor, event_type, "
+            "subject_ref, detail_json, created_at) VALUES (?, ?, "
+            "'PASSWORD_RESET_LOCK_RELEASED', ?, ?, ?)",
+            (
+                uuid.uuid4().hex,
+                actor,
+                account_id,
+                json.dumps(
+                    {
+                        "from_state": row["password_reset_state"],
+                        "executor": row["password_reset_executor"],
+                        "evidence": evidence,
+                    }
+                ),
+                utc_iso(now),
+            ),
+        )
     return True
 
 

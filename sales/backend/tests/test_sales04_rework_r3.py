@@ -397,3 +397,125 @@ def test_m05r1r1_preclaim_does_not_override_reserved_or_projection(stack):
         conn.close()
     r = client.get("/api/v1/sales/availability", params={"name": "sakura"})
     assert r.json()["status"] == "occupied"
+
+
+# ------------------------------------------------------- R5 封顶残余
+
+
+def _issue_reset_token_direct(stack, conn):
+    """函数级签发一枚新的找回令牌（携带账户当前代次），返回明文。"""
+    account = conn.execute(
+        "SELECT * FROM mail_accounts WHERE normalized_address='ume'"
+    ).fetchone()
+    plaintext = access_mod.issue_token(
+        conn,
+        account_id=account["id"],
+        recovery_identity_id=account["recovery_identity_id"],
+        ownership_epoch=int(account["ownership_epoch"]),
+        purpose=access_mod.PURPOSE_PASSWORD_RESET,
+        recipient_email="buyer@example.com",
+        address="ume@nopei.com",
+        now=_now(),
+    )
+    conn.commit()
+    return plaintext
+
+
+def test_m02r5_executing_blocks_second_executor(stack):
+    order = _purchase(stack, name="ume")
+    _pay_and_provision(stack, order["order_no"])
+    client = stack["client"]
+    client.post("/api/v1/sales/password-resets", json={"address": "ume@nopei.com"})
+    token_a = _outbox_token(stack, "PASSWORD_RESET")
+    conn = _conn(stack)
+    try:
+        row_a = access_mod.find_token(
+            conn, token_a, access_mod.PURPOSE_PASSWORD_RESET
+        )
+        # A 领取执行权（模拟 A 的 changer 正在阻塞）：进入 EXECUTING
+        assert access_mod.claim_for_execution(
+            conn, row_a["id"], _now(), advance_generation=True
+        )
+        state = conn.execute(
+            "SELECT password_reset_state FROM mail_accounts "
+            "WHERE normalized_address='ume'"
+        ).fetchone()["password_reset_state"]
+        assert state == "EXECUTING"
+        # B 取得新签发、代次匹配的令牌：仍不得取得执行权
+        token_b = _issue_reset_token_direct(stack, conn)
+        calls = []
+
+        def recording_changer(pid, phc):
+            calls.append(pid)
+
+        with pytest.raises(sf.StorefrontError):
+            sf.confirm_password_reset(
+                conn, token_b, "another-pass-123", "another-pass-123",
+                recording_changer, _now(),
+            )
+        assert calls == []  # B 的 changer 从未被调用
+        # 受控人工解除后 B 的令牌（未被消费）可以正常执行
+        account = conn.execute(
+            "SELECT id FROM mail_accounts WHERE normalized_address='ume'"
+        ).fetchone()
+        assert access_mod.release_password_reset_lock(
+            conn, account["id"], actor="ops-admin",
+            evidence="A aborted before remote call, verified by log",
+            now=_now(),
+        )
+        result = sf.confirm_password_reset(
+            conn, token_b, "another-pass-123", "another-pass-123",
+            recording_changer, _now(),
+        )
+        assert result["address"] == "ume@nopei.com"
+        assert len(calls) == 1
+    finally:
+        conn.close()
+
+
+def test_m02r5_unknown_state_persists_until_manual_release(stack):
+    order = _purchase(stack, name="ume")
+    _pay_and_provision(stack, order["order_no"])
+    client = stack["client"]
+    client.post("/api/v1/sales/password-resets", json={"address": "ume@nopei.com"})
+    token_a = _outbox_token(stack, "PASSWORD_RESET")
+    conn = _conn(stack)
+    try:
+        def boom(pid, phc):
+            raise RuntimeError("connection lost after request sent")
+
+        with pytest.raises(sf.StorefrontError):
+            sf.confirm_password_reset(
+                conn, token_a, "brand-new-pass-99", "brand-new-pass-99",
+                boom, _now(),
+            )
+        state = conn.execute(
+            "SELECT password_reset_state FROM mail_accounts "
+            "WHERE normalized_address='ume'"
+        ).fetchone()["password_reset_state"]
+        assert state == "UNKNOWN"
+        # UNKNOWN 期间新令牌不得绕过保护
+        token_b = _issue_reset_token_direct(stack, conn)
+        calls = []
+        with pytest.raises(sf.StorefrontError):
+            sf.confirm_password_reset(
+                conn, token_b, "another-pass-123", "another-pass-123",
+                lambda pid, phc: calls.append(pid), _now(),
+            )
+        assert calls == []
+        # 人工解除留审计证据
+        account = conn.execute(
+            "SELECT id FROM mail_accounts WHERE normalized_address='ume'"
+        ).fetchone()
+        assert access_mod.release_password_reset_lock(
+            conn, account["id"], actor="ops-admin",
+            evidence="remote state verified manually via admin API",
+            now=_now(),
+        )
+        audit = conn.execute(
+            "SELECT COUNT(*) AS n FROM audit_events WHERE "
+            "event_type='PASSWORD_RESET_LOCK_RELEASED'"
+        ).fetchone()
+        assert audit["n"] == 1
+    finally:
+        conn.close()

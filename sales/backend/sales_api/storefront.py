@@ -982,10 +982,14 @@ def confirm_password_reset(
     try:
         changer(account["stalwart_principal_id"], phc)
     except Exception as exc:
-        # 远端结果未知：再次递增代次保持保护状态（执行窗口内签发的
-        # 令牌一并失效），并单独审计留痕
-        # （PASSWORD_RESET_EXECUTION_UNKNOWN），与普通无效链接严格
-        # 区分责任（M-02-R1／M-02-R1-R1）；令牌已消费不重演
+        # 远端结果未知：账户转入 UNKNOWN 持久保护（不自动开放重试，
+        # 仅受控人工核实解除），再次递增代次使执行窗口内签发的令牌
+        # 失效，并单独审计留痕（PASSWORD_RESET_EXECUTION_UNKNOWN），
+        # 与普通无效链接严格区分责任（M-02-R1／M-02-R1-R1-R1）；
+        # 令牌已消费不重演
+        access_mod.mark_password_reset_unknown(
+            conn, account["id"], row["id"], exec_now
+        )
         access_mod.bump_credential_generation(conn, account["id"], exec_now)
         with immediate(conn):
             conn.execute(
@@ -1003,8 +1007,12 @@ def confirm_password_reset(
                 ),
             )
         raise StorefrontError(ERR_STATE) from exc
-    # 改密成功：再次递增凭据代次，使执行窗口内新签发的令牌也失效
-    # （领取时已先行递增使旧令牌失效，M-02-R1-R1）
+    # 改密成功：按执行身份收敛解除互斥保护，并再次递增凭据代次，
+    # 使执行窗口内新签发的令牌也失效（领取时已先行递增使旧令牌
+    # 失效，M-02-R1-R1／M-02-R1-R1-R1）
+    access_mod.complete_password_reset_execution(
+        conn, account["id"], row["id"], exec_now
+    )
     access_mod.bump_credential_generation(conn, account["id"], exec_now)
     with immediate(conn):
         conn.execute(
