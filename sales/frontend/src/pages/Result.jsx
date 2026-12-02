@@ -6,6 +6,7 @@ import "./pages.css";
 
 const TERMINAL = new Set([
   "active", "provision_failed", "refunded", "expired", "cancelled",
+  "partially_refunded",
 ]);
 
 export default function Result() {
@@ -18,37 +19,58 @@ export default function Result() {
   const [longWait, setLongWait] = useState(false);
   const startedRef = useRef(Date.now());
 
+  // 单链轮询（UI-03/UI-23）：同一时刻只有一条执行链；页面隐藏或
+  // 离线时暂停（不排新计时器），恢复可见/上线后由事件续跑；节奏
+  // 60 秒内 3 秒、其后 10 秒、超 5 分钟停并提示手动刷新；终态即停。
   useEffect(() => {
     if (!orderNo) return undefined;
     let stopped = false;
     let timer = null;
-    const poll = async () => {
+    let inFlight = false;
+    const tick = async () => {
+      if (stopped || inFlight) return;
+      if (document.hidden || !navigator.onLine) return;
+      inFlight = true;
       try {
         const o = await api.order(orderNo);
         if (stopped) return;
         setOrder(o);
-        if (TERMINAL.has(o.state)) return; // 终态即停
+        if (TERMINAL.has(o.state)) {
+          stopped = true;
+          return;
+        }
       } catch {
         if (!stopped) setError(t("common.loadFailed"));
-        return;
+      } finally {
+        inFlight = false;
       }
+      if (stopped) return;
       const elapsed = Date.now() - startedRef.current;
       if (elapsed > 5 * 60 * 1000) {
-        setLongWait(true); // 超 5 分钟停自动轮询，给手动刷新（UI-23）
+        setLongWait(true);
         return;
       }
-      if (document.hidden) return; // 页面隐藏暂停，恢复可见时由 visibilitychange 触发
-      timer = setTimeout(poll, elapsed < 60 * 1000 ? 3000 : 10000);
+      timer = setTimeout(tick, elapsed < 60 * 1000 ? 3000 : 10000);
     };
-    poll();
+    const resume = () => {
+      if (stopped) return;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      tick();
+    };
     const onVisible = () => {
-      if (!document.hidden) poll();
+      if (!document.hidden) resume();
     };
     document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", resume);
+    tick();
     return () => {
       stopped = true;
       if (timer) clearTimeout(timer);
       document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", resume);
     };
   }, [orderNo, t]);
 
@@ -74,7 +96,17 @@ export default function Result() {
               ? "result.title.refundPending"
               : state === "refunded"
                 ? "result.title.refunded"
-                : "result.title.expired";
+                : state === "confirming"
+                  ? "result.title.confirming"
+                  : state === "refund_failed"
+                    ? "result.title.refundFailed"
+                    : state === "partially_refunded"
+                      ? "result.title.partiallyRefunded"
+                      : state === "late_payment_review"
+                        ? "result.title.latePayment"
+                        : state === "renewal_pending"
+                          ? "result.title.renewalPending"
+                          : "result.title.expired";
   const descKey = titleKey.replace("title", "desc");
 
   return (
@@ -89,9 +121,9 @@ export default function Result() {
             <div className="result-icon" aria-hidden="true">
               {state === "active" ? (
                 <span className="result-ok">✓</span>
-              ) : state === "provisioning" ? (
+              ) : state === "provisioning" || state === "confirming" ? (
                 <Spinner />
-              ) : state === "provision_failed" || state === "refund_pending" ? (
+              ) : state === "provision_failed" || state === "refund_pending" || state === "refund_failed" ? (
                 <span className="result-warn">!</span>
               ) : (
                 <span className="result-neutral">i</span>
@@ -101,7 +133,7 @@ export default function Result() {
               {t(titleKey)}
             </h1>
             <p style={{ textAlign: "center" }}>{t(descKey)}</p>
-            {longWait && state === "provisioning" ? (
+            {longWait && (state === "provisioning" || state === "confirming") ? (
               <div className="notice warning">{t("result.stillProcessing")}</div>
             ) : null}
             <div className="card result-card">

@@ -297,6 +297,10 @@
   background: var(--brand-soft);
   padding: 13px 15px;
 }
+.term-card.disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 .term-name {
   font-weight: 600;
   font-size: 16px;
@@ -410,6 +414,15 @@
 .method-card.selected {
   border: 2px solid var(--brand-primary);
   background: var(--brand-soft);
+}
+.qr-box {
+  background: var(--surface-2);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-input);
+  padding: 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
 }
 
 /* ---------- 结果页（UI-10） ---------- */

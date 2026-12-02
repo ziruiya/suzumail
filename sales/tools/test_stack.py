@@ -76,6 +76,16 @@ def main() -> None:
     conn = connect(db_path)
     try:
         capacity.set_config(conn, "sales_enabled", "true")
+        # UI-01 证据数据：vip 设为公开售卖的高级库存、最低租期 3 个月
+        conn.execute(
+            "INSERT OR REPLACE INTO premium_inventory (normalized_address, "
+            "inventory_policy, manual_monthly_minor, minimum_term_months, "
+            "display_enabled, pricing_version, approved_by, approved_at, "
+            "updated_at) VALUES ('vip', 'PUBLIC', NULL, 3, 0, NULL, "
+            "'teststack', ?, ?)",
+            (now.isoformat(), now.isoformat()),
+        )
+        conn.commit()
         for name, category, priority in (
             ("520", "吉利组合", 30),
             ("888", "顶级稀缺", 20),
@@ -132,6 +142,7 @@ def main() -> None:
         admission_provider=_admission_provider,
         password_changer=stalwart.set_password_hash,
         frontend_dir=args.frontend_dir,
+        cookie_secure=False,  # 本地 http 测试栈（M-08 的隔离测试例外）
     )
 
     thread = threading.Thread(target=worker, daemon=True)

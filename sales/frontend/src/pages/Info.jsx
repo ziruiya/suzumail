@@ -15,10 +15,7 @@ export function VerifyRecovery() {
     }
     api
       .confirmRecovery(token)
-      .then((r) => {
-        try {
-          sessionStorage.setItem("suzu-recovery-identity", r.identity_id);
-        } catch { /* ignore */ }
+      .then(() => {
         setStatus("ok");
       })
       .catch(() => setStatus("fail"));

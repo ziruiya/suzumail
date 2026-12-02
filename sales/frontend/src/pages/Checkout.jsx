@@ -65,16 +65,24 @@ export default function Checkout() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [name]);
 
-  // 验证回跳：/verify-recovery 完成后在 sessionStorage 留下 identity
+  // 已验证状态只认服务端会话视图（UI-02）：session 接口返回的
+  // recovery_verified 是唯一依据，不从 sessionStorage 推断。
   useEffect(() => {
     try {
-      const id = sessionStorage.getItem("suzu-recovery-identity");
-      if (id) {
-        setIdentityId(id);
-        setVerified(true);
-      }
+      sessionStorage.removeItem("suzu-recovery-identity");
     } catch { /* ignore */ }
   }, []);
+
+  // 最低租期（UI-01）：默认选中第一个合法租期
+  useEffect(() => {
+    if (!avail) return;
+    const min = avail.minimum_term_months || 1;
+    const legal = (avail.terms || []).filter((x) => x.months >= min);
+    if (legal.length && !legal.some((x) => x.term_code === termCode)) {
+      setTermCode(legal[0].term_code);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [avail]);
 
   const selectedTerm = useMemo(
     () => (avail?.terms || []).find((x) => x.term_code === termCode) || null,
@@ -89,6 +97,7 @@ export default function Checkout() {
   const canSubmit =
     Boolean(avail) &&
     Boolean(selectedTerm) &&
+    selectedTerm.months >= (avail?.minimum_term_months || 1) &&
     verified &&
     Boolean(identityId) &&
     password.length >= 12 &&
@@ -103,9 +112,6 @@ export default function Checkout() {
     try {
       const r = await api.startRecovery(recoveryEmail.trim());
       setIdentityId(r.identity_id);
-      try {
-        sessionStorage.setItem("suzu-recovery-identity", r.identity_id);
-      } catch { /* ignore */ }
       if (r.verified) setVerified(true);
       else setVerifySent(true);
     } catch {
@@ -214,19 +220,24 @@ export default function Checkout() {
               <div className="term-grid" role="radiogroup" aria-label={t("checkout.term")}>
                 {avail.terms.map((term) => {
                   const offPct = Math.round((10000 - term.discount_bps) / 100);
+                  const belowMin = term.months < (avail.minimum_term_months || 1);
                   return (
                     <button
                       type="button"
                       key={term.term_code}
                       role="radio"
                       aria-checked={termCode === term.term_code}
-                      className={`term-card${termCode === term.term_code ? " selected" : ""}`}
+                      disabled={belowMin}
+                      className={`term-card${termCode === term.term_code ? " selected" : ""}${belowMin ? " disabled" : ""}`}
                       onClick={() => setTermCode(term.term_code)}
                     >
                       <span className="term-name">{t(`checkout.term.${term.term_code}`)}</span>
                       <span className="term-months small muted">
                         {t("checkout.months", { n: term.months })}
                         {offPct > 0 ? ` · ${t("checkout.discount", { pct: offPct })}` : ""}
+                        {belowMin
+                          ? ` · ${t("checkout.minTerm", { n: avail.minimum_term_months })}`
+                          : ""}
                       </span>
                       <span className="term-total num">{formatMoney(term.total_minor, t)}</span>
                     </button>

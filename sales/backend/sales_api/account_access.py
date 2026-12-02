@@ -84,6 +84,43 @@ def within_limits(
     return True
 
 
+def try_acquire_limits(
+    conn: sqlite3.Connection,
+    checks: list[tuple[str, str, list[tuple[int, int]]]],
+    now: datetime,
+    *,
+    cooldown_bucket: str | None = None,
+    cooldown_subject: str | None = None,
+) -> tuple[bool, bool]:
+    """原子限流获取（SALES-04 返工 M-06）：单事务内先全量核查窗口计数
+    与重发冷却，全过才统一记账——杜绝「先查后记」并发穿透。
+
+    checks: [(bucket, subject, [(window_seconds, max_events), ...]), ...]
+    返回 (acquired, may_issue)：acquired=False 表示任一桶超限（本次不
+    记账）；may_issue=False 表示仍在重发冷却内（已记账但不重复签发）。
+    """
+    with immediate(conn):
+        for bucket, subject, limits in checks:
+            if not within_limits(conn, bucket, subject, limits, now):
+                return (False, False)
+        may_issue = True
+        if cooldown_bucket is not None and cooldown_subject is not None:
+            last = last_event_at(conn, cooldown_bucket, cooldown_subject)
+            if (
+                last is not None
+                and (now - last).total_seconds() < RESEND_COOLDOWN_SECONDS
+            ):
+                may_issue = False
+        ts = utc_iso(now)
+        for bucket, subject, _limits in checks:
+            conn.execute(
+                "INSERT INTO rate_limit_events (id, bucket, subject, "
+                "created_at) VALUES (?, ?, ?, ?)",
+                (uuid.uuid4().hex, bucket, subject, ts),
+            )
+    return (True, may_issue)
+
+
 def last_event_at(
     conn: sqlite3.Connection, bucket: str, subject: str
 ) -> datetime | None:

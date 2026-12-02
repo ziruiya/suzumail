@@ -13,6 +13,8 @@ export default function Payment() {
   const [method, setMethod] = useState("alipay");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [qr, setQr] = useState(null);
+  const [confirming, setConfirming] = useState(false);
 
   const load = () => {
     if (!orderNo) return;
@@ -20,6 +22,11 @@ export default function Payment() {
       .order(orderNo)
       .then((o) => {
         setOrder(o);
+        if (o.state === "confirming") {
+          // 资金结果未确认：不得按普通未支付/失败处理（M-07/UI-03）
+          setConfirming(true);
+          return;
+        }
         if (o.state !== "unpaid") {
           navigate(`/orders/result?order_no=${encodeURIComponent(orderNo)}`);
         }
@@ -29,14 +36,44 @@ export default function Payment() {
 
   useEffect(load, [orderNo]);
 
+  // 支付目标按 pay_kind 分流（UI-03）：跳转类先校验协议白名单
+  const goTarget = (kind, target) => {
+    if (!target) return false;
+    let url;
+    try {
+      url = new URL(target, window.location.origin);
+    } catch {
+      return false;
+    }
+    const allowed =
+      kind === "urlscheme"
+        ? ["https:", "alipays:", "alipay:", "weixin:"]
+        : ["https:", "http:"];
+    if (!allowed.includes(url.protocol)) return false;
+    window.location.href = target;
+    return true;
+  };
+
   const pay = async () => {
     setBusy(true);
     setError("");
     try {
       const attempt = await api.startAttempt(orderNo, method);
-      if (attempt.pay_target) {
-        window.location.href = attempt.pay_target; // 跳转真实收银台
+      if (attempt.status === "UNKNOWN") {
+        setConfirming(true);
+        setBusy(false);
         return;
+      }
+      if (attempt.pay_kind === "qrcode" && attempt.pay_target) {
+        setQr(attempt.pay_target); // 二维码内容在本页展示，不作跳转
+        setBusy(false);
+        return;
+      }
+      if (
+        (attempt.pay_kind === "payurl" || attempt.pay_kind === "urlscheme") &&
+        goTarget(attempt.pay_kind, attempt.pay_target)
+      ) {
+        return; // 已跳转收银台
       }
       setError(t("payment.failed"));
       setBusy(false);
@@ -106,14 +143,50 @@ export default function Payment() {
               </div>
             </div>
             {error ? <div className="notice danger">{error}</div> : null}
-            <button
-              className="btn btn-primary btn-large btn-block"
-              disabled={busy}
-              onClick={pay}
-            >
-              {busy ? <Spinner small /> : null}
-              {busy ? t("payment.redirecting") : t("payment.go")}
-            </button>
+            {confirming ? (
+              <>
+                <div className="notice warning">{t("payment.confirming")}</div>
+                <button
+                  className="btn btn-primary btn-large btn-block"
+                  onClick={() =>
+                    navigate(`/orders/result?order_no=${encodeURIComponent(orderNo)}`)
+                  }
+                >
+                  {t("payment.viewOrder")}
+                </button>
+              </>
+            ) : qr ? (
+              <>
+                <div className="notice neutral">{t("payment.qrcodeHint")}</div>
+                <div className="qr-box num">{qr}</div>
+                <a
+                  className="btn btn-secondary btn-block"
+                  href={qr}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {t("payment.qrcodeOpen")}
+                </a>
+                <button
+                  className="btn btn-primary btn-large btn-block"
+                  style={{ marginTop: 12 }}
+                  onClick={() =>
+                    navigate(`/orders/result?order_no=${encodeURIComponent(orderNo)}`)
+                  }
+                >
+                  {t("payment.checkResult")}
+                </button>
+              </>
+            ) : (
+              <button
+                className="btn btn-primary btn-large btn-block"
+                disabled={busy}
+                onClick={pay}
+              >
+                {busy ? <Spinner small /> : null}
+                {busy ? t("payment.redirecting") : t("payment.go")}
+              </button>
+            )}
             <div style={{ textAlign: "center", marginTop: 16 }}>
               <a
                 href={`/orders/result?order_no=${encodeURIComponent(orderNo)}`}

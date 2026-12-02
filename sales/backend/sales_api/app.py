@@ -21,6 +21,7 @@ SALES-04 落地店面：/api/v1/sales/* 公开业务接口（查名/展示池/
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
@@ -74,13 +75,24 @@ def payment_config_from_env() -> PaymentConfig | None:
 
 
 def _default_admission_provider(db_path: str | Path):
+    """默认容量/健康输入（SALES-04 返工 M-04：fail-closed）。
+
+    宿主机/备份/中继健康一律默认未知＝不健康；只有部署环境显式提供
+    SALES_ADMISSION_HOST_OK=1 / SALES_ADMISSION_BACKUP_OK=1 /
+    SALES_ADMISSION_RELAY_OK=1（真实探针接线，归 SALES-DEPLOY）时才
+    视为健康。未知状态绝不解释为健康，正式购买入口默认关闭。
+    """
+
     def provider(conn, now):
         from .committed import admission_inputs, committed_snapshot
 
         baseline = int(os.environ.get("SALES_BASELINE_QUOTA_BYTES", "0"))
         snapshot = committed_snapshot(conn, baseline, now)
         inputs = admission_inputs(
-            snapshot, host_ok=True, backup_ok=True, relay_ok=True
+            snapshot,
+            host_ok=os.environ.get("SALES_ADMISSION_HOST_OK") == "1",
+            backup_ok=os.environ.get("SALES_ADMISSION_BACKUP_OK") == "1",
+            relay_ok=os.environ.get("SALES_ADMISSION_RELAY_OK") == "1",
         )
         return capacity_mod.OsDiskProbe(str(Path(db_path).parent)), inputs
 
@@ -103,6 +115,7 @@ def create_app(
     password_changer=None,
     frontend_dir: str | Path | None = None,
     mock_gateway: bool = False,
+    cookie_secure: bool = True,
 ) -> FastAPI:
     conn = connect(db_path)
     try:
@@ -111,6 +124,19 @@ def create_app(
         conn.close()
 
     app = FastAPI(title="SuzuMail Sales", version="0.4.0")
+
+    @app.middleware("http")
+    async def _security_headers(request: Request, call_next):
+        """敏感面缓存/引用策略（M-08）：店面 API 一律 no-store；带令牌
+        的页面禁缓存、禁 Referrer 外带令牌。"""
+        response = await call_next(request)
+        path = request.url.path
+        if path.startswith("/api/v1/sales/"):
+            response.headers["Cache-Control"] = "no-store"
+        if path in ("/reset-password", "/verify-recovery", "/renew"):
+            response.headers["Cache-Control"] = "no-store"
+            response.headers["Referrer-Policy"] = "no-referrer"
+        return response
     admission_provider = admission_provider or _default_admission_provider(db_path)
     changer_fn = (
         password_changer if password_changer is not None
@@ -142,11 +168,11 @@ def create_app(
 
     def _session(request: Request, conn) -> tuple[dict, bool]:
         session_id = request.cookies.get(SESSION_COOKIE)
-        session = sf.get_session(conn, session_id)
+        session = sf.get_session(conn, session_id, _now())
         if session is not None:
             return session, False
         new_id = sf.new_session(conn, _now())
-        session = sf.get_session(conn, new_id)
+        session = sf.get_session(conn, new_id, _now())
         assert session is not None
         return session, True
 
@@ -156,6 +182,7 @@ def create_app(
         if new_session and session_id:
             resp.set_cookie(
                 SESSION_COOKIE, session_id, httponly=True, samesite="lax",
+                secure=cookie_secure,
                 path="/", max_age=7 * 24 * 3600,
             )
         return resp
@@ -176,7 +203,8 @@ def create_app(
                 if is_new:
                     data.set_cookie(
                         SESSION_COOKIE, session["_id"], httponly=True,
-                        samesite="lax", path="/", max_age=7 * 24 * 3600,
+                        samesite="lax", secure=cookie_secure,
+                        path="/", max_age=7 * 24 * 3600,
                     )
                 return data
             return _respond(
@@ -185,12 +213,31 @@ def create_app(
         finally:
             conn.close()
 
+    MAX_BODY_BYTES = 64 * 1024  # 店面 API 请求体上限（M-08）
+
     async def _json_body(request: Request) -> dict:
+        raw = await request.body()
+        if len(raw) > MAX_BODY_BYTES:
+            from fastapi import HTTPException
+
+            raise HTTPException(status_code=413, detail="body too large")
         try:
-            body = await request.json()
+            body = json.loads(raw) if raw else {}
         except Exception:
             return {}
         return body if isinstance(body, dict) else {}
+
+    def _s(body: dict, key: str, *, max_len: int = 512) -> str:
+        """严格字符串字段（M-08）：非字符串/超长一律 400，不做隐式
+        str() 转换，避免类型混淆（如 terms_accepted=\"false\"）。"""
+        value = body.get(key)
+        if value is None:
+            return ""
+        if not isinstance(value, str) or len(value) > max_len:
+            from fastapi import HTTPException
+
+            raise HTTPException(status_code=400, detail=f"invalid field: {key}")
+        return value
 
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
@@ -263,7 +310,7 @@ def create_app(
     @app.get("/api/v1/sales/session")
     def session_view(request: Request) -> JSONResponse:
         def fn(conn, session):
-            return sf.session_view(conn, session)
+            return sf.session_view(conn, session, _now())
 
         return _run(request, fn)
 
@@ -272,7 +319,7 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
-            return sf.start_preclaim(conn, session, str(body.get("name") or ""), _now())
+            return sf.start_preclaim(conn, session, _s(body, "name", max_len=128), _now())
 
         return _run(request, fn)
 
@@ -290,7 +337,7 @@ def create_app(
 
         def fn(conn, session):
             return sf.start_recovery_verification(
-                conn, session, str(body.get("email") or ""), _now()
+                conn, session, _s(body, "email", max_len=320), _now()
             )
 
         return _run(request, fn)
@@ -301,7 +348,7 @@ def create_app(
 
         def fn(conn, session):
             return sf.confirm_recovery_verification(
-                conn, session, str(body.get("token") or ""), _now()
+                conn, session, _s(body, "token", max_len=256), _now()
             )
 
         return _run(request, fn)
@@ -314,13 +361,13 @@ def create_app(
             return sf.create_purchase_order(
                 conn,
                 session,
-                raw_name=str(body.get("name") or ""),
-                term_code=str(body.get("term_code") or "month"),
-                password=str(body.get("password") or ""),
-                password_confirm=str(body.get("password_confirm") or ""),
-                recovery_identity_id=str(body.get("recovery_identity_id") or ""),
-                idempotency_key=str(body.get("idempotency_key") or ""),
-                terms_accepted=bool(body.get("terms_accepted")),
+                raw_name=_s(body, "name", max_len=128),
+                term_code=(_s(body, "term_code", max_len=32) or "month"),
+                password=_s(body, "password", max_len=256),
+                password_confirm=_s(body, "password_confirm", max_len=256),
+                recovery_identity_id=_s(body, "recovery_identity_id", max_len=128),
+                idempotency_key=_s(body, "idempotency_key", max_len=128),
+                terms_accepted=body.get("terms_accepted") is True,
                 admission=admission_provider(conn, _now()),
                 now=_now(),
             )
@@ -330,7 +377,7 @@ def create_app(
     @app.get("/api/v1/sales/orders/{order_no}")
     def get_order_route(request: Request, order_no: str) -> JSONResponse:
         def fn(conn, session):
-            return sf.order_view(conn, order_no, _now())
+            return sf.order_view(conn, order_no, _now(), session=session)
 
         return _run(request, fn)
 
@@ -343,7 +390,7 @@ def create_app(
             if client is None:
                 raise sf.StorefrontError(sf.ERR_STATE)
             return sf.start_payment_attempt(
-                conn, order_no, str(body.get("payment_type") or "alipay"),
+                conn, session, order_no, (_s(body, "payment_type", max_len=32) or "alipay"),
                 _client_ip(request), client, _now(),
             )
 
@@ -355,7 +402,7 @@ def create_app(
 
         def fn(conn, session):
             outcome = sf.request_renewal_access(
-                conn, str(body.get("address") or ""), _client_ip(request), _now()
+                conn, _s(body, "address", max_len=320), _client_ip(request), _now()
             )
             if outcome == "rate_limited":
                 return JSONResponse({"error": "rate_limited"}, status_code=429)
@@ -369,7 +416,7 @@ def create_app(
 
         def fn(conn, session):
             return sf.bind_renewal_token(
-                conn, session, str(body.get("token") or ""), _now()
+                conn, session, _s(body, "token", max_len=256), _now()
             )
 
         return _run(request, fn)
@@ -389,8 +436,8 @@ def create_app(
             return sf.create_renewal_order(
                 conn,
                 session,
-                term_code=str(body.get("term_code") or "month"),
-                idempotency_key=str(body.get("idempotency_key") or ""),
+                term_code=(_s(body, "term_code", max_len=32) or "month"),
+                idempotency_key=_s(body, "idempotency_key", max_len=128),
                 now=_now(),
             )
 
@@ -402,7 +449,7 @@ def create_app(
 
         def fn(conn, session):
             outcome = sf.request_password_reset(
-                conn, str(body.get("address") or ""), _client_ip(request), _now()
+                conn, _s(body, "address", max_len=320), _client_ip(request), _now()
             )
             if outcome == "rate_limited":
                 return JSONResponse({"error": "rate_limited"}, status_code=429)
@@ -424,9 +471,9 @@ def create_app(
         def fn(conn, session):
             return sf.confirm_password_reset(
                 conn,
-                str(body.get("token") or ""),
-                str(body.get("password") or ""),
-                str(body.get("password_confirm") or ""),
+                _s(body, "token", max_len=256),
+                _s(body, "password", max_len=256),
+                _s(body, "password_confirm", max_len=256),
                 changer_fn,
                 _now(),
             )

@@ -144,7 +144,12 @@ export default function Home() {
                   <span className="price-big num">
                     {formatMoney(result.data.monthly_minor, t)}
                   </span>
-                  <span className="muted">{t("home.perMonth")} · {t("home.monthlyRentable")}</span>
+                  <span className="muted">
+                    {t("home.perMonth")} ·{" "}
+                    {(result.data.minimum_term_months || 1) > 1
+                      ? t("home.minTermFrom", { n: result.data.minimum_term_months })
+                      : t("home.monthlyRentable")}
+                  </span>
                 </div>
                 <button
                   className="btn btn-primary"
@@ -185,7 +190,11 @@ export default function Home() {
                   {formatMoney(card.monthly_minor, t)}
                   <span className="per">{t("home.perMonth")}</span>
                 </div>
-                <div className="small muted">{t("home.monthlyRentable")}</div>
+                <div className="small muted">
+                  {(card.minimum_term_months || 1) > 1
+                    ? t("home.minTermFrom", { n: card.minimum_term_months })
+                    : t("home.monthlyRentable")}
+                </div>
                 <div className="small muted">
                   {t("featured.minPayment")} {formatMoney(card.min_payment_minor, t)}
                 </div>

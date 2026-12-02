@@ -76,6 +76,7 @@ def stack(tmp_path):
         mock_gateway=True,
         admission_provider=_admission_provider,
         password_changer=stalwart.set_password_hash,
+        cookie_secure=False,  # 测试经 http TestClient，隔离环境明确例外（M-08）
     )
     client = TestClient(app)
     return {

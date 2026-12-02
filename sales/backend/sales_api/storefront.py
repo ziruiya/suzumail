@@ -75,7 +75,12 @@ def new_session(conn: sqlite3.Connection, now: datetime) -> str:
     return session_id
 
 
-def get_session(conn: sqlite3.Connection, session_id: str | None) -> dict | None:
+SESSION_TTL_SECONDS = 7 * 24 * 3600  # 与 Cookie max_age 一致（M-08）
+
+
+def get_session(
+    conn: sqlite3.Connection, session_id: str | None, now: datetime | None = None
+) -> dict | None:
     if not session_id:
         return None
     row = conn.execute(
@@ -83,6 +88,15 @@ def get_session(conn: sqlite3.Connection, session_id: str | None) -> dict | None
     ).fetchone()
     if row is None:
         return None
+    if now is not None:
+        # 服务端实际执行会话有效期（M-08）：过期会话视同不存在并清理
+        updated = parse_iso(row["updated_at"])
+        if (now - updated).total_seconds() > SESSION_TTL_SECONDS:
+            with immediate(conn):
+                conn.execute(
+                    "DELETE FROM web_sessions WHERE id=?", (session_id,)
+                )
+            return None
     data = json.loads(row["data_json"] or "{}")
     data["_id"] = row["id"]
     return data
@@ -121,6 +135,8 @@ def availability_view(
         if (
             claim is not None
             and claim.get("checkout_session_id") == own_session_id
+            and claim.get("claim_type") == "CHECKOUT"
+            and claim.get("claim_phase") == "PRE_CHECKOUT"
             and claim["claim_status"] == "ACTIVE"
             and not claim.get("funds_unresolved")
             and claim["expires_at"] is not None
@@ -168,28 +184,32 @@ def start_preclaim(
     name = normalize_and_validate(raw_name)
     if name is None:
         raise StorefrontError(ERR_INVALID_NAME)
-    held = session.get("preclaim")
-    if held and held["name"] != name:
-        row = claims_mod.get_claim(conn, held["name"])
-        if row is not None:
-            claims_mod.release_claim(
-                conn, held["name"], int(row["version"]), now,
-                owner_ref=session["_id"],
-            )
-        session.pop("preclaim", None)
-    result = claims_mod.create_claim(
-        conn, name, now, phase="PRE_CHECKOUT", checkout_session_id=session["_id"]
-    )
-    if not result.ok:
-        if result.reason == claims_mod.REASON_INVENTORY_STALE:
-            raise StorefrontError(ERR_STALE)
-        raise StorefrontError(ERR_OCCUPIED)
-    session["preclaim"] = {
-        "name": name,
-        "version": int(result.claim["version"]),
-        "expires_at": result.claim["expires_at"],
-    }
-    save_session(conn, session, now)
+    # 释放旧锁＋建新锁＋保存会话在同一事务内原子编排（M-05）：同会话
+    # 并发请求不得产生多个有效预锁或互相覆盖会话记录。
+    with immediate(conn):
+        held = session.get("preclaim")
+        if held and held["name"] != name:
+            row = claims_mod.get_claim(conn, held["name"])
+            if row is not None:
+                claims_mod.release_claim(
+                    conn, held["name"], int(row["version"]), now,
+                    owner_ref=session["_id"],
+                )
+            session.pop("preclaim", None)
+        result = claims_mod.create_claim(
+            conn, name, now, phase="PRE_CHECKOUT",
+            checkout_session_id=session["_id"],
+        )
+        if not result.ok:
+            if result.reason == claims_mod.REASON_INVENTORY_STALE:
+                raise StorefrontError(ERR_STALE)
+            raise StorefrontError(ERR_OCCUPIED)
+        session["preclaim"] = {
+            "name": name,
+            "version": int(result.claim["version"]),
+            "expires_at": result.claim["expires_at"],
+        }
+        save_session(conn, session, now)
     return {"name": name, "expires_at": result.claim["expires_at"]}
 
 
@@ -197,14 +217,15 @@ def release_preclaim(conn: sqlite3.Connection, session: dict, now: datetime) -> 
     held = session.get("preclaim")
     if not held:
         return
-    row = claims_mod.get_claim(conn, held["name"])
-    if row is not None:
-        claims_mod.release_claim(
-            conn, held["name"], int(row["version"]), now,
-            owner_ref=session["_id"],
-        )
-    session.pop("preclaim", None)
-    save_session(conn, session, now)
+    with immediate(conn):
+        row = claims_mod.get_claim(conn, held["name"])
+        if row is not None:
+            claims_mod.release_claim(
+                conn, held["name"], int(row["version"]), now,
+                owner_ref=session["_id"],
+            )
+        session.pop("preclaim", None)
+        save_session(conn, session, now)
 
 
 # ----------------------------------------------------------------- 恢复邮箱
@@ -255,40 +276,6 @@ def confirm_recovery_verification(
 # --------------------------------------------------------------------- 建单
 
 
-def _rollback_order(
-    conn: sqlite3.Connection, order_no: str, name: str, now: datetime
-) -> None:
-    """建单中途失败的整单回滚：关单（销毁预置）＋释放容量预留＋释放锁。
-
-    锁的释放走资金安全口径：本单从未建支付尝试、资金状态 UNPAID，
-    funds_safe 裁决成立（无任何资金事件可能迟到）。
-    """
-    order = orders_mod.get_order(conn, order_no)
-    if order is None:
-        return
-    reservation_id = order.get("capacity_reservation_id")
-    if not reservation_id:
-        row = conn.execute(
-            "SELECT id FROM capacity_reservations WHERE order_id=? "
-            "AND status='RESERVED'",
-            (order_no,),
-        ).fetchone()
-        reservation_id = row["id"] if row is not None else None
-    if reservation_id:
-        capacity_mod.release_capacity(conn, reservation_id, now)
-    orders_mod.cancel_order(conn, order_no, now)
-    claim = claims_mod.get_claim(conn, name)
-    if (
-        claim is not None
-        and claim["claim_status"] == "ACTIVE"
-        and claim.get("order_id") == order_no
-    ):
-        claims_mod.release_claim(
-            conn, name, int(claim["version"]), now,
-            owner_ref=order_no, funds_safe=True,
-        )
-
-
 def create_purchase_order(
     conn: sqlite3.Connection,
     session: dict,
@@ -303,7 +290,12 @@ def create_purchase_order(
     admission: tuple[capacity_mod.DiskProbe, capacity_mod.AdmissionInputs],
     now: datetime,
 ) -> dict:
-    """购买建单全链（见模块头注的顺序与回滚口径）。"""
+    """购买建单全链：幂等核验、可用性、报价、建单、锁名转正、容量
+    预留、凭据预置、会话更新全部在同一个 immediate() 事务内原子
+    提交（SALES-04 返工 M-03，取代旧补偿回滚）；任一步失败整体回滚，
+    不存在可支付的半成品订单。幂等重提须核验归属与请求一致性
+    （M-01）：同键跨客户/跨业务/不同标的直接拒绝，不返回他人订单。
+    """
     name = normalize_and_validate(raw_name)
     if name is None:
         raise StorefrontError(ERR_INVALID_NAME)
@@ -320,58 +312,70 @@ def create_purchase_order(
         raise StorefrontError(ERR_RECOVERY_UNVERIFIED)
     if session.get("recovery_identity_id") != recovery_identity_id:
         raise StorefrontError(ERR_SESSION)
-    prior = conn.execute(
-        "SELECT order_no FROM orders WHERE idempotency_key=?",
-        (idempotency_key,),
-    ).fetchone()
-    if prior is not None:
-        # 幂等重提：同键已建过单，直接返回原单视图，不重复锁名/预置
-        # （须在可用性检查之前——首单的锁会让重提误判已被占用）
-        return order_view(conn, str(prior["order_no"]), now)
-    status = availability_mod.check_availability(conn, name, now)
-    held = session.get("preclaim")
-    own_preclaim = bool(
-        held and held["name"] == name
-        and claims_mod.get_claim(conn, name) is not None
-        and claims_mod.get_claim(conn, name)["checkout_session_id"] == session["_id"]
-    )
-    if status == availability_mod.UNKNOWN_STALE:
-        raise StorefrontError(ERR_STALE)
-    if status == availability_mod.OCCUPIED and not own_preclaim:
-        raise StorefrontError(ERR_OCCUPIED)
     customer_id = identity["customer_id"]
-    session["customer_id"] = customer_id
-
     phc = credentials_mod.hash_password(password)
-    try:
-        quote = pricing_mod.quote(conn, name, term_code, now)
-    except pricing_mod.BelowMinimumTerm:
-        raise StorefrontError(ERR_TERM)
-    except (pricing_mod.NotQuotable, ValueError):
-        raise StorefrontError(ERR_OCCUPIED)
 
-    order_no = orders_mod.create_order(
-        conn,
-        customer_id=customer_id,
-        normalized_address=name,
-        plan_code=quote.plan_code,
-        plan_version=quote.plan_version,
-        duration_months=quote.term_months,
-        amount_minor=quote.quoted_amount_minor,
-        currency=quote.currency,
-        quota_bytes=quote.quota_bytes,
-        idempotency_key=idempotency_key,
-        now=now,
-        order_type="PURCHASE",
-        checkout_session_id=session["_id"],
-        recovery_identity_id=recovery_identity_id,
-        terms_version=TERMS_VERSION,
-        privacy_version=PRIVACY_VERSION,
-        payment_deadline=now + timedelta(seconds=claims_mod.CHECKOUT_TTL_SECONDS),
-    )
-
-    try:
+    with immediate(conn):
+        try:
+            quote = pricing_mod.quote(conn, name, term_code, now)
+        except pricing_mod.BelowMinimumTerm:
+            raise StorefrontError(ERR_TERM)
+        except (pricing_mod.NotQuotable, ValueError):
+            raise StorefrontError(ERR_OCCUPIED)
+        prior = conn.execute(
+            "SELECT * FROM orders WHERE idempotency_key=?",
+            (idempotency_key,),
+        ).fetchone()
+        if prior is not None:
+            prior = dict(prior)
+            if (
+                prior["customer_id"] != customer_id
+                or prior["order_type"] != "PURCHASE"
+                or prior["normalized_address"] != name
+                or int(prior["duration_months"]) != int(quote.term_months)
+            ):
+                raise StorefrontError(ERR_STATE)
+            # 幂等重提：归属与请求一致，返回原单（须在可用性检查
+            # 之前——首单的锁会让重提误判已被占用）
+            return order_view(conn, prior["order_no"], now, session=session)
+        status = availability_mod.check_availability(conn, name, now)
+        held = session.get("preclaim")
         claim = claims_mod.get_claim(conn, name)
+        own_preclaim = bool(
+            held and held["name"] == name
+            and claim is not None
+            and claim.get("checkout_session_id") == session["_id"]
+            and claim.get("claim_type") == "CHECKOUT"
+            and claim.get("claim_phase") == "PRE_CHECKOUT"
+            and claim["claim_status"] == "ACTIVE"
+            and claim["expires_at"] is not None
+            and parse_iso(claim["expires_at"]) > now
+        )
+        if status == availability_mod.UNKNOWN_STALE:
+            raise StorefrontError(ERR_STALE)
+        if status == availability_mod.OCCUPIED and not own_preclaim:
+            raise StorefrontError(ERR_OCCUPIED)
+
+        order_no = orders_mod.create_order(
+            conn,
+            customer_id=customer_id,
+            normalized_address=name,
+            plan_code=quote.plan_code,
+            plan_version=quote.plan_version,
+            duration_months=quote.term_months,
+            amount_minor=quote.quoted_amount_minor,
+            currency=quote.currency,
+            quota_bytes=quote.quota_bytes,
+            idempotency_key=idempotency_key,
+            now=now,
+            order_type="PURCHASE",
+            checkout_session_id=session["_id"],
+            recovery_identity_id=recovery_identity_id,
+            terms_version=TERMS_VERSION,
+            privacy_version=PRIVACY_VERSION,
+            payment_deadline=now + timedelta(seconds=claims_mod.CHECKOUT_TTL_SECONDS),
+        )
+
         if own_preclaim and claim is not None:
             converted = claims_mod.convert_precheckout_to_checkout(
                 conn, name, session["_id"], order_no, int(claim["version"]), now
@@ -399,47 +403,94 @@ def create_purchase_order(
             (reservation_id, order_no),
         )
         credentials_mod.store_preset(conn, order_no, phc, now)
-    except StorefrontError:
-        _rollback_order(conn, order_no, name, now)
-        raise
-    except Exception:
-        _rollback_order(conn, order_no, name, now)
-        raise
-    session.pop("preclaim", None)
-    save_session(conn, session, now)
-    return order_view(conn, order_no, now)
+        session["customer_id"] = customer_id
+        session.pop("preclaim", None)
+        save_session(conn, session, now)
+    return order_view(conn, order_no, now, session=session)
 
 
 # ----------------------------------------------------------------- 订单视图
 
 
-def _display_state(order: dict) -> str:
-    """四组状态 → 页面状态（I-01/I-07 口径，如实折叠不掩盖）。"""
-    if order["refund_status"] == "REFUND_PENDING":
+def _display_state(order: dict, latest_attempt_status: str | None = None) -> str:
+    """四组状态 → 页面状态（SALES-04 返工 M-07：按 SALES-03 实际枚举
+    建矩阵，如实折叠不掩盖）。
+
+    枚举正本：orders.refund_status ∈ NONE/PENDING/REFUNDED/FAILED；
+    payment_status ∈ UNPAID/PAID/PARTIALLY_REFUNDED/REFUNDED/
+    REFUND_PENDING；fulfillment_status ∈ NOT_STARTED/PROVISIONING/
+    COMPLETED/PROVISION_FAILED/MANUAL_REVIEW；attempt_status 含
+    UNKNOWN（资金结果未确认）。
+    """
+    if order["refund_status"] == "PENDING" or order["payment_status"] == "REFUND_PENDING":
         return "refund_pending"
-    if order["refund_status"] == "REFUNDED":
+    if order["refund_status"] == "FAILED":
+        return "refund_failed"
+    if order["payment_status"] == "PARTIALLY_REFUNDED":
+        return "partially_refunded"
+    if (
+        order["refund_status"] == "REFUNDED"
+        or order["payment_status"] == "REFUNDED"
+        or order["order_status"] == "REFUNDED"
+    ):
         return "refunded"
+    if order["order_status"] == "LATE_PAYMENT_REVIEW":
+        return "late_payment_review"
     if order["order_status"] == "COMPLETED" or order["fulfillment_status"] == "COMPLETED":
         return "active"
-    if order["fulfillment_status"] in ("FAILED", "MANUAL_REVIEW") or (
+    if order["fulfillment_status"] in ("PROVISION_FAILED", "MANUAL_REVIEW") or (
         order["order_status"] in ("PROVISION_FAILED", "MANUAL_REVIEW")
     ):
         return "provision_failed"
     if order["payment_status"] == "PAID":
+        # 续租已付款但权益延期尚未执行（归 SALES-06）：不得显示为
+        # 正在开通邮箱（M-07）
+        if order["order_type"] == "RENEWAL" and order["fulfillment_status"] == "NOT_STARTED":
+            return "renewal_pending"
         return "provisioning"
+    if latest_attempt_status == "UNKNOWN":
+        # 资金结果未确认：冻结文案，禁止诱导重复支付（M-07）
+        return "confirming"
     if order["order_status"] in ("PAYMENT_EXPIRED",):
         return "expired"
     if order["order_status"] == "CANCELLED":
         return "cancelled"
-    if order["order_status"] == "LATE_PAYMENT_REVIEW":
-        return "provisioning"
     return "unpaid"
 
 
-def order_view(conn: sqlite3.Connection, order_no: str, now: datetime) -> dict:
+def _session_owns_order(session: dict | None, order: dict) -> bool:
+    """订单访问授权（M-01）：会话须以建单会话、客户或续租账户绑定
+    之一命中订单归属；session=None 是内部调用（不受限）。"""
+    if session is None:
+        return True
+    if (
+        order.get("checkout_session_id")
+        and order["checkout_session_id"] == session.get("_id")
+    ):
+        return True
+    if session.get("customer_id") and order.get("customer_id") == session["customer_id"]:
+        return True
+    if (
+        session.get("renewal_account_id")
+        and order.get("account_id")
+        and order["account_id"] == session["renewal_account_id"]
+    ):
+        return True
+    return False
+
+
+def order_view(
+    conn: sqlite3.Connection,
+    order_no: str,
+    now: datetime,
+    session: dict | None = None,
+) -> dict:
     order = orders_mod.get_order(conn, order_no)
-    if order is None:
+    if order is None or not _session_owns_order(session, order):
+        # 未归属一律按不存在处理，不泄露订单存在性（M-01）
         raise StorefrontError(ERR_NOT_FOUND)
+    attempts = payments_mod.list_attempts(conn, order_no)
+    latest_attempt_status = attempts[-1]["attempt_status"] if attempts else None
     view = {
         "order_no": order["order_no"],
         "order_type": order["order_type"],
@@ -448,7 +499,7 @@ def order_view(conn: sqlite3.Connection, order_no: str, now: datetime) -> dict:
         "amount_minor": int(order["amount_minor"]),
         "currency": order["currency"],
         "duration_months": int(order["duration_months"]),
-        "state": _display_state(order),
+        "state": _display_state(order, latest_attempt_status),
         "order_status": order["order_status"],
         "payment_status": order["payment_status"],
         "fulfillment_status": order["fulfillment_status"],
@@ -468,7 +519,6 @@ def order_view(conn: sqlite3.Connection, order_no: str, now: datetime) -> dict:
             view["service_expires_jst"] = parse_iso(sub["expires_at"]).astimezone(JST).strftime(
                 "%Y-%m-%d %H:%M JST"
             )
-    attempts = payments_mod.list_attempts(conn, order_no)
     if attempts:
         latest = attempts[-1]
         view["attempt"] = {
@@ -490,16 +540,35 @@ def order_view(conn: sqlite3.Connection, order_no: str, now: datetime) -> dict:
 
 def start_payment_attempt(
     conn: sqlite3.Connection,
+    session: dict,
     order_no: str,
     payment_type: str,
     client_ip: str,
     client: payments_mod.CilipayClient,
     now: datetime,
 ) -> dict:
-    """建/复用支付尝试并向网关下单（尝试与下单语义全走 SALES-03）。"""
+    """建/复用支付尝试并向网关下单（尝试与下单语义全走 SALES-03）。
+
+    先核订单归属（M-01），再核建单完整性（M-03）：未完成建单硬门
+    （容量预留/凭据预置/锁名绑定缺一）的订单不得向网关发起支付。
+    """
     order = orders_mod.get_order(conn, order_no)
-    if order is None:
+    if order is None or not _session_owns_order(session, order):
         raise StorefrontError(ERR_NOT_FOUND)
+    if order["order_type"] == "PURCHASE":
+        preset = conn.execute(
+            "SELECT 1 FROM credential_presets WHERE order_id=?",
+            (order_no,),
+        ).fetchone()
+        claim = claims_mod.get_claim(conn, order["normalized_address"])
+        complete = bool(
+            order.get("capacity_reservation_id")
+            and preset is not None
+            and claim is not None
+            and claim.get("order_id") == order_no
+        )
+        if not complete:
+            raise StorefrontError(ERR_STATE)
     try:
         attempt = payments_mod.create_attempt(conn, order_no, payment_type, client_ip, now)
         attempt = payments_mod.submit_attempt(conn, client, attempt["id"], now)
@@ -541,35 +610,48 @@ def _account_and_identity(
     return account, identity
 
 
+def _email_bucket_subject(found, name: str) -> str:
+    """恢复邮箱限流主体：账户存在时用其恢复邮箱；不存在时用地址的
+    确定性伪主体——使单地址探测下「存在/不存在」的限流行为不可区分
+    （SALES-04 返工 M-06，不再用全站共享的 \"-\" 桶）。"""
+    if found is not None:
+        return found[1]["email"]
+    digest = hashlib.sha256(f"reset:{name}".encode("utf-8")).hexdigest()
+    return f"addr:{digest}"
+
+
 def request_renewal_access(
     conn: sqlite3.Connection, raw_address: str, client_ip: str, now: datetime
 ) -> str:
     """续租身份确认请求：统一受理（不披露账户是否存在）；超限回
-    'rate_limited'，其余一律 'accepted'。"""
+    'rate_limited'，其余一律 'accepted'。限流原子获取（M-06），续租
+    同样执行恢复邮箱额度保护。"""
     name = _local_part(raw_address) or ""
-    for bucket, subject, limits in (
-        ("renewal_addr", name, access_mod.RESET_LIMITS_ADDR),
-        ("renewal_ip", client_ip, access_mod.RESET_LIMITS_IP),
-    ):
-        if not access_mod.within_limits(conn, bucket, subject, limits, now):
-            return "rate_limited"
     found = _account_and_identity(conn, raw_address)
-    if found is not None:
+    checks = [
+        ("renewal_addr", name, access_mod.RESET_LIMITS_ADDR),
+        ("renewal_email", _email_bucket_subject(found, name),
+         access_mod.RESET_LIMITS_EMAIL),
+        ("renewal_ip", client_ip, access_mod.RESET_LIMITS_IP),
+    ]
+    acquired, may_issue = access_mod.try_acquire_limits(
+        conn, checks, now,
+        cooldown_bucket="renewal_addr", cooldown_subject=name,
+    )
+    if not acquired:
+        return "rate_limited"
+    if found is not None and may_issue:
         account, identity = found
-        last = access_mod.last_event_at(conn, "renewal_addr", name)
-        if last is None or (now - last).total_seconds() >= access_mod.RESEND_COOLDOWN_SECONDS:
-            access_mod.issue_token(
-                conn,
-                account_id=account["id"],
-                recovery_identity_id=identity["id"],
-                ownership_epoch=int(account["ownership_epoch"]),
-                purpose=access_mod.PURPOSE_RENEWAL_ACCESS,
-                recipient_email=identity["email"],
-                address=f"{name}@{DOMAIN}",
-                now=now,
-            )
-    access_mod.record_event(conn, "renewal_addr", name, now)
-    access_mod.record_event(conn, "renewal_ip", client_ip, now)
+        access_mod.issue_token(
+            conn,
+            account_id=account["id"],
+            recovery_identity_id=identity["id"],
+            ownership_epoch=int(account["ownership_epoch"]),
+            purpose=access_mod.PURPOSE_RENEWAL_ACCESS,
+            recipient_email=identity["email"],
+            address=f"{name}@{DOMAIN}",
+            now=now,
+        )
     return "accepted"
 
 
@@ -585,7 +667,12 @@ def bind_renewal_token(
     ).fetchone()
     if account is None or int(account["ownership_epoch"]) != int(row["ownership_epoch"]):
         raise StorefrontError(ERR_STATE)
-    access_mod.consume_token(conn, row["id"], now)
+    if account["recovery_identity_id"] != row["recovery_identity_id"]:
+        # 令牌绑定的恢复身份已不是账户当前恢复身份（M-02）
+        raise StorefrontError(ERR_STATE)
+    # 先原子消费取得一次性执行权，消费失败者不得建立续租授权（M-02）
+    if not access_mod.consume_token(conn, row["id"], now):
+        raise StorefrontError(ERR_STATE)
     session["renewal_account_id"] = row["account_id"]
     session["renewal_grant_expires_at"] = utc_iso(now + timedelta(minutes=30))
     save_session(conn, session, now)
@@ -622,6 +709,7 @@ def renewal_info(conn: sqlite3.Connection, session: dict, now: datetime) -> dict
         "name": name,
         "address": f"{name}@{DOMAIN}",
         "monthly_minor": price.monthly_minor,
+        "minimum_term_months": price.minimum_term_months,
         # 锁价字段（§F U-13）随 SALES-06 落库；在那之前如实标示按
         # 现行价表报价，不冒充已锁价。
         "price_lock_status": "not_locked_yet",
@@ -662,6 +750,21 @@ def create_renewal_order(
         quote = pricing_mod.quote(conn, info["name"], term_code, now)
     except (pricing_mod.NotQuotable, pricing_mod.BelowMinimumTerm, ValueError):
         raise StorefrontError(ERR_TERM)
+    prior = conn.execute(
+        "SELECT * FROM orders WHERE idempotency_key=?",
+        (idempotency_key,),
+    ).fetchone()
+    if prior is not None:
+        prior = dict(prior)
+        if (
+            prior["order_type"] != "RENEWAL"
+            or prior.get("account_id") != account["id"]
+            or prior["normalized_address"] != info["name"]
+            or int(prior["duration_months"]) != int(quote.term_months)
+        ):
+            # 同键跨业务/跨账户复用：拒绝，绝不改动他人订单（M-01）
+            raise StorefrontError(ERR_STATE)
+        return order_view(conn, prior["order_no"], now, session=session)
     order_no = orders_mod.create_order(
         conn,
         customer_id=account["customer_id"],
@@ -685,7 +788,7 @@ def create_renewal_order(
         "UPDATE orders SET account_id=? WHERE order_no=?",
         (account["id"], order_no),
     )
-    return order_view(conn, order_no, now)
+    return order_view(conn, order_no, now, session=session)
 
 
 # ----------------------------------------------------------------- 找回密码
@@ -701,31 +804,30 @@ def request_password_reset(
     """
     name = _local_part(raw_address) or ""
     found = _account_and_identity(conn, raw_address)
-    email_subject = found[1]["email"] if found else "-"
-    checks = (
+    checks = [
         ("reset_addr", name, access_mod.RESET_LIMITS_ADDR),
-        ("reset_email", email_subject, access_mod.RESET_LIMITS_EMAIL),
+        ("reset_email", _email_bucket_subject(found, name),
+         access_mod.RESET_LIMITS_EMAIL),
         ("reset_ip", client_ip, access_mod.RESET_LIMITS_IP),
+    ]
+    acquired, may_issue = access_mod.try_acquire_limits(
+        conn, checks, now,
+        cooldown_bucket="reset_addr", cooldown_subject=name,
     )
-    for bucket, subject, limits in checks:
-        if not access_mod.within_limits(conn, bucket, subject, limits, now):
-            return "rate_limited"
-    if found is not None:
+    if not acquired:
+        return "rate_limited"
+    if found is not None and may_issue:
         account, identity = found
-        last = access_mod.last_event_at(conn, "reset_addr", name)
-        if last is None or (now - last).total_seconds() >= access_mod.RESEND_COOLDOWN_SECONDS:
-            access_mod.issue_token(
-                conn,
-                account_id=account["id"],
-                recovery_identity_id=identity["id"],
-                ownership_epoch=int(account["ownership_epoch"]),
-                purpose=access_mod.PURPOSE_PASSWORD_RESET,
-                recipient_email=identity["email"],
-                address=f"{name}@{DOMAIN}",
-                now=now,
-            )
-    for bucket, subject, _limits in checks:
-        access_mod.record_event(conn, bucket, subject, now)
+        access_mod.issue_token(
+            conn,
+            account_id=account["id"],
+            recovery_identity_id=identity["id"],
+            ownership_epoch=int(account["ownership_epoch"]),
+            purpose=access_mod.PURPOSE_PASSWORD_RESET,
+            recipient_email=identity["email"],
+            address=f"{name}@{DOMAIN}",
+            now=now,
+        )
     return "accepted"
 
 
@@ -750,11 +852,14 @@ def confirm_password_reset(
     changer,
     now: datetime,
 ) -> dict:
-    """确认重置：验令牌/归属/epoch → 改密（受控管理 API）→ 消费令牌。
+    """确认重置：验令牌/归属/epoch/当前恢复身份 → 原子消费取得一次性
+    执行权 → 改密（受控管理 API）。
 
     changer(principal_id, phc_hash) 由 HTTP 层注入（生产/测试均为
-    StalwartClient.set_password_hash）。会话与令牌撤销的完整实证
-    归 SALES-05；本批保证改密本身与令牌一次性。
+    StalwartClient.set_password_hash）。消费先行（M-02）：并发请求
+    最多一个取得执行权；远端改密结果未知时令牌已消费、不得无保护
+    重演，用户须重新申请链接。会话与令牌撤销的完整实证归
+    SALES-05。
     """
     row = access_mod.find_token(conn, token, access_mod.PURPOSE_PASSWORD_RESET)
     state = access_mod.token_state(row, now)
@@ -766,6 +871,9 @@ def confirm_password_reset(
     if account is None or int(account["ownership_epoch"]) != int(row["ownership_epoch"]):
         raise StorefrontError(ERR_STATE)
     account = dict(account)
+    if account["recovery_identity_id"] != row["recovery_identity_id"]:
+        # 令牌绑定的恢复身份已不是账户当前恢复身份（M-02）
+        raise StorefrontError(ERR_STATE)
     if password != password_confirm:
         access_mod.register_failed_attempt(conn, row["id"], now)
         raise StorefrontError(ERR_PASSWORD_MISMATCH)
@@ -775,8 +883,12 @@ def confirm_password_reset(
         access_mod.register_failed_attempt(conn, row["id"], now)
         raise StorefrontError(ERR_PASSWORD_POLICY)
     phc = credentials_mod.hash_password(password)
-    changer(account["stalwart_principal_id"], phc)
-    access_mod.consume_token(conn, row["id"], now)
+    if not access_mod.consume_token(conn, row["id"], now):
+        raise StorefrontError(ERR_STATE)
+    try:
+        changer(account["stalwart_principal_id"], phc)
+    except Exception as exc:
+        raise StorefrontError(ERR_STATE) from exc
     with immediate(conn):
         conn.execute(
             "INSERT INTO audit_events (id, actor, event_type, subject_ref, "
@@ -792,7 +904,9 @@ def confirm_password_reset(
     return {"address": f"{account['normalized_address']}@{DOMAIN}"}
 
 
-def session_view(conn: sqlite3.Connection, session: dict) -> dict:
+def session_view(
+    conn: sqlite3.Connection, session: dict, now: datetime | None = None
+) -> dict:
     view: dict = {"authenticated_checkout": bool(session.get("customer_id"))}
     identity_id = session.get("recovery_identity_id")
     if identity_id:
@@ -801,8 +915,11 @@ def session_view(conn: sqlite3.Connection, session: dict) -> dict:
             view["recovery_identity_id"] = identity_id
             view["recovery_email"] = identity["email"]
             view["recovery_verified"] = verification_mod.is_verified(identity)
-    if session.get("preclaim"):
-        view["preclaim"] = session["preclaim"]
+    preclaim = session.get("preclaim")
+    if preclaim:
+        # 已过期预锁不得回显为有效（M-05：不得靠刷新页面隐式延长）
+        if now is None or parse_iso(preclaim["expires_at"]) > now:
+            view["preclaim"] = preclaim
     return view
 
 

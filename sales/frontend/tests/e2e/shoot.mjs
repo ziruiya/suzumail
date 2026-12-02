@@ -215,6 +215,27 @@ async function main() {
       note("renew token not found — renew-info skipped");
     }
 
+    // ---- 最低租期（UI-01）：vip 最低 3 个月——首页不得显示可月租，
+    // 购买页月租档禁用、默认选中季租（仅桌面取证一次）
+    if (vpName === "desktop") {
+      await page.goto(BASE + "/", { waitUntil: "networkidle" });
+      await page.fill(".big-search-input", "vip");
+      await page.waitForSelector(".result-available", { timeout: 8000 });
+      await page.waitForFunction(
+        () => document.body.textContent.includes("最低3个月起租"),
+        { timeout: 8000 }
+      );
+      await shot(page, "home-minterm-desktop");
+      await page.click(".result-available .btn-primary");
+      await page.waitForURL("**/checkout**");
+      await page.waitForSelector(".term-card", { timeout: 8000 });
+      const monthDisabled = await page
+        .locator(".term-card >> nth=0")
+        .isDisabled();
+      note(`minterm: month card disabled = ${monthDisabled}`);
+      await shot(page, "checkout-minterm-desktop");
+    }
+
     await ctx.close();
   }
 

@@ -64,6 +64,17 @@ export default function Renew() {
     () => (info?.terms || []).find((x) => x.term_code === termCode) || null,
     [info, termCode]
   );
+
+  // 最低租期（UI-01）：默认选中第一个合法租期
+  useEffect(() => {
+    if (!info) return;
+    const min = info.minimum_term_months || 1;
+    const legal = (info.terms || []).filter((x) => x.months >= min);
+    if (legal.length && !legal.some((x) => x.term_code === termCode)) {
+      setTermCode(legal[0].term_code);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [info]);
   const newExpiry = useMemo(() => {
     if (!info || !selectedTerm) return null;
     return addMonthsPreview(info.service_expires_at, selectedTerm.months, info.in_grace);
@@ -155,19 +166,24 @@ export default function Renew() {
             <div className="term-grid" role="radiogroup" aria-label={t("checkout.term")}>
               {info.terms.map((term) => {
                 const offPct = Math.round((10000 - term.discount_bps) / 100);
+                const belowMin = term.months < (info.minimum_term_months || 1);
                 return (
                   <button
                     type="button"
                     key={term.term_code}
                     role="radio"
                     aria-checked={termCode === term.term_code}
-                    className={`term-card${termCode === term.term_code ? " selected" : ""}`}
+                    disabled={belowMin}
+                    className={`term-card${termCode === term.term_code ? " selected" : ""}${belowMin ? " disabled" : ""}`}
                     onClick={() => setTermCode(term.term_code)}
                   >
                     <span className="term-name">{t(`checkout.term.${term.term_code}`)}</span>
                     <span className="term-months small muted">
                       {t("checkout.months", { n: term.months })}
                       {offPct > 0 ? ` · ${t("checkout.discount", { pct: offPct })}` : ""}
+                      {belowMin
+                        ? ` · ${t("checkout.minTerm", { n: info.minimum_term_months })}`
+                        : ""}
                     </span>
                     <span className="term-total num">{formatMoney(term.total_minor, t)}</span>
                   </button>
