@@ -595,8 +595,11 @@ def _step_create(
             phc = credentials.peek_preset_hash(conn, order["order_no"])
     if phc is None:
         raise _ManualReview("CREDENTIAL_PRESET_UNAVAILABLE")
-    _renew_lease(conn, job["job_id"], worker_id, epoch, tick())
     domain_id = client.domain_id_for(domain)
+    # 远端写入前最后一道实时栅栏（M-01-R1-R1）：域名解析等可能阻塞的
+    # 操作之后、create_account 之前以当前时刻续租——租约若已在解析
+    # 期间过期，这里抛 _LostExecution，绝不发起新的远端写操作。
+    _renew_lease(conn, job["job_id"], worker_id, epoch, tick())
     try:
         principal_id = client.create_account(
             order["normalized_address"],
@@ -895,24 +898,34 @@ def _converge_already_delivered(
 # ---- 执行器 ----
 
 
+def _resolve_tick(now: datetime | None, clock):
+    """执行时钟解析（M-01-R1-R1）：显式 clock 优先；显式传入 now 视为
+    主动注入的固定时钟（仅测试/受控回放）；两者皆省略时默认真实
+    UTC 时钟——正式入口绝不因省略参数退回固定启动时间模式。"""
+    if clock is not None:
+        return clock
+    if now is not None:
+        return lambda: now
+    return utc_now
+
+
 def run_job(
     conn: sqlite3.Connection,
     client: StalwartClient,
     job_id: str,
     worker_id: str,
-    now: datetime,
+    now: datetime | None = None,
     domain: str = DEFAULT_DOMAIN,
     clock=None,
 ) -> str:
     """执行一个开户任务。返回任务最终/本次状态（含 LOST_EXECUTION）。
 
-    时间口径（M-01-R1）：`now` 只是领取时刻；执行全程的栅栏/续租/
-    写入一律经 tick() 取当前时刻——生产接线传 clock=utc_now，测试
-    可注入可推进的时钟。绝不全链复用启动时间判断租约有效性：租约
-    在执行中真实过期时，本执行者必须停手（LOST_EXECUTION），任务
-    留待重新领取，不许续租复活。
+    时间口径（M-01-R1/R1-R1）：执行全程的栅栏/续租/写入一律经
+    tick() 取当前时刻（见 _resolve_tick：默认真实时钟）。绝不全链
+    复用启动时间判断租约有效性：租约在执行中真实过期时，本执行者
+    必须停手（LOST_EXECUTION），任务留待重新领取，不许续租复活。
     """
-    tick = clock if clock is not None else (lambda: now)
+    tick = _resolve_tick(now, clock)
     epoch = _claim_job(conn, job_id, worker_id, tick())
     if epoch is None:
         current = get_job(conn, job_id)
@@ -1009,16 +1022,17 @@ def run_due_jobs(
     conn: sqlite3.Connection,
     client: StalwartClient,
     worker_id: str,
-    now: datetime,
+    now: datetime | None = None,
     domain: str = DEFAULT_DOMAIN,
     clock=None,
 ) -> list[tuple[str, str]]:
     """领取并执行全部到期任务，返回 [(job_id, 状态)]。
 
     逐个任务以 tick() 判断到期并领取（M-01-R1）：连续处理多个任务
-    时不共享过时的起始时间。
+    时不共享过时的起始时间；时钟解析同 _resolve_tick（默认真实
+    时钟，M-01-R1-R1）。
     """
-    tick = clock if clock is not None else (lambda: now)
+    tick = _resolve_tick(now, clock)
     rows = conn.execute(
         "SELECT job_id, job_status, next_retry_at, lease_expires_at "
         "FROM provisioning_jobs WHERE job_status IN "

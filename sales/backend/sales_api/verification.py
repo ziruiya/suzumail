@@ -13,7 +13,7 @@ import json
 import secrets
 import sqlite3
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from .db import immediate, parse_iso, utc_iso
 
@@ -247,20 +247,33 @@ def _recover_stale_claims(conn: sqlite3.Connection, now: datetime) -> None:
                 )
 
 
-def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
-    """发送 PENDING 的 Outbox 邮件（M-07/M-07-R1：领取所有权＋崩溃恢复）。
+def _real_now() -> datetime:
+    return datetime.now(timezone.utc)
 
-    领取＝条件更新 PENDING→SENDING 并写入 (claimed_at, claim_id)；
-    一切结果回写都以 id＋status='SENDING'＋claim_id 匹配为条件——
-    领取后被取消/被回收的行，旧调度器的成功/失败回写一律落空
-    （rowcount=0 直接跳过），绝不把 CANCELLED 复活为 PENDING、绝不
-    把令牌原文重新写回库。调度开头先跑 _recover_stale_claims 回收
-    崩溃遗留的 SENDING。带 token_id 的行发送前以本次调度时刻复核
-    令牌仍有效，失效即（条件）取消＋抹除、不发送。投递语义为至少
-    一次：已发出的 SMTP 请求无法撤销，不声称绝对一次。
+
+def dispatch_outbox(
+    conn: sqlite3.Connection, sender, now: datetime | None = None, clock=None
+) -> int:
+    """发送 PENDING 的 Outbox 邮件（M-07/M-07-R1/R1-R1）。
+
+    领取所有权与崩溃恢复同 M-07-R1：领取写入 (claimed_at, claim_id)，
+    结果回写以 claim_id 条件匹配，被取消/回收的行写不回、不复活、
+    不重写令牌原文；调度开头回收崩溃遗留的 SENDING。
+
+    逐封实时时钟（M-07-R1-R1）：整批不共用一个起始时刻——每封邮件
+    领取时以 tick() 取 claimed_at，调用 sender 前以 tick() 复核令牌
+    实际有效性，sent_at 以发送完成时的 tick() 落盘。时钟解析：显式
+    clock 优先；显式 now 视为固定时钟注入（仅测试）；皆省略默认
+    真实 UTC 时钟。
     返回本次成功发送数。
     """
-    _recover_stale_claims(conn, now)
+    if clock is not None:
+        tick = clock
+    elif now is not None:
+        tick = lambda: now
+    else:
+        tick = _real_now
+    _recover_stale_claims(conn, tick())
     sent = 0
     rows = conn.execute(
         "SELECT id FROM notification_outbox WHERE status='PENDING' ORDER BY created_at"
@@ -271,7 +284,7 @@ def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
             cur = conn.execute(
                 "UPDATE notification_outbox SET status='SENDING', claimed_at=?, "
                 "claim_id=? WHERE id=? AND status='PENDING'",
-                (utc_iso(now), claim_id, ref["id"]),
+                (utc_iso(tick()), claim_id, ref["id"]),
             )
             if cur.rowcount != 1:
                 continue  # 已被其他调度器领取
@@ -279,7 +292,7 @@ def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
                 "SELECT * FROM notification_outbox WHERE id=?", (ref["id"],)
             ).fetchone()
         row = dict(row)
-        if row.get("token_id") and not _token_still_valid(conn, row["token_id"], now):
+        if row.get("token_id") and not _token_still_valid(conn, row["token_id"], tick()):
             with immediate(conn):
                 conn.execute(
                     "UPDATE notification_outbox SET status='CANCELLED', "
@@ -316,7 +329,12 @@ def dispatch_outbox(conn: sqlite3.Connection, sender, now: datetime) -> int:
                 "UPDATE notification_outbox SET status='SENT', sent_at=?, "
                 "payload_json=?, claimed_at=NULL, claim_id=NULL WHERE id=? "
                 "AND status='SENDING' AND claim_id=?",
-                (utc_iso(now), _scrub_payload(row["payload_json"]), row["id"], claim_id),
+                (
+                    utc_iso(tick()),  # 发送完成时的实际时刻（M-07-R1-R1）
+                    _scrub_payload(row["payload_json"]),
+                    row["id"],
+                    claim_id,
+                ),
             )
             if cur.rowcount == 1:
                 sent += 1

@@ -335,3 +335,28 @@ FIX_SCOPE_FREEZE: APPROVED），R3 逐项关闭（迁移 0007）：
   tests/test_sales02_rework_r3.py 14 项 R1 残余定向反例）；
   handcalc 仍 20 例 0 不一致；活体证据已随本候选复跑（见
   research/sales-02-live-evidence-20261202.md R3 复跑段）。
+
+## SALES-02 R3 复审与 R4 返工记录（GPT R3 REJECTED → 两项时间边界残余）
+
+GPT R3 裁决 SALES02: REJECTED（全文存档 research/
+sales02-gpt-verdict-r3-20261202.txt，4,343 字）：M-02/03/05-R1
+CLOSED、义务 2 CLOSED（累计义务 4/5），仅剩两项定点时间边界
+残余（NEW_MUSTFIX_COUNT: 0），R4 逐项关闭（无新迁移）：
+
+- M-01-R1-R1（P0）：①_step_create 的最后一道续租栅栏移到
+  domain_id_for（可能阻塞的远端查询）之后、create_account 之前；
+  ②时钟解析统一 _resolve_tick：显式 clock 优先，显式 now 视为
+  主动注入的固定时钟（仅测试/受控回放），两者皆省略时 run_job/
+  run_due_jobs 默认真实 UTC 时钟——正式入口不再因省略参数退回
+  固定启动时间。反例：域名解析返回前推进时钟过租约 →
+  LOST_EXECUTION 且 create_account 零调用；省略时间参数的正式
+  入口以真实时钟完整执行（步骤时间戳落在真实当前时刻窗口内）。
+- M-07-R1-R1（P1）：dispatch_outbox 改逐封 tick()：每封领取时
+  取 claimed_at、sender 前以当前时刻复核令牌有效性、sent_at 以
+  发送完成时刻落盘；时钟解析同上（默认真实时钟）。反例：第一
+  封发送期间推进时钟 31 分钟 → 第二封令牌过期，CANCELLED＋
+  抹除原文，sender 未收到第二封。
+- 返工后测试：pytest **158 passed**（155 全保留＋新增
+  tests/test_sales02_rework_r4.py 3 项）；handcalc 仍 20 例 0
+  不一致；活体证据已随本候选复跑（见 research/
+  sales-02-live-evidence-20261202.md R4 复跑段）。
