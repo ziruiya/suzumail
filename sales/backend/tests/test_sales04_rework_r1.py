@@ -399,3 +399,12 @@ def test_m08_oversized_body_rejected(stack):
         headers={"Content-Type": "application/json"},
     )
     assert resp.status_code == 413
+
+
+def test_m08_reset_state_token_not_in_url(stack):
+    # 令牌状态查询只许 POST body；GET（令牌进 URL/日志）已下线
+    client = stack["client"]
+    resp = client.get(
+        "/api/v1/sales/password-resets/state", params={"token": "x"}
+    )
+    assert resp.status_code == 405

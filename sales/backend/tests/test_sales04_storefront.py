@@ -290,8 +290,8 @@ def test_password_reset_flow(stack):
     )
     assert resp.status_code == 200 and resp.json()["accepted"] is True
     token = _outbox_token(stack, "PASSWORD_RESET")
-    state = client.get(
-        "/api/v1/sales/password-resets/state", params={"token": token}
+    state = client.post(
+        "/api/v1/sales/password-resets/state", json={"token": token}
     ).json()
     assert state["state"] == "valid" and state["address"] == "ume@nopei.com"
     new_password = "brand-new-pass-77"
@@ -304,8 +304,8 @@ def test_password_reset_flow(stack):
     )
     assert resp.status_code == 200, resp.text
     # 令牌一次性
-    state = client.get(
-        "/api/v1/sales/password-resets/state", params={"token": token}
+    state = client.post(
+        "/api/v1/sales/password-resets/state", json={"token": token}
     ).json()
     assert state["state"] == "used"
     # 仿真器侧凭据已换成新哈希（Argon2id）且可验

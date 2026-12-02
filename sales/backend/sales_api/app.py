@@ -457,10 +457,13 @@ def create_app(
 
         return _run(request, fn)
 
-    @app.get("/api/v1/sales/password-resets/state")
-    def password_reset_state(request: Request, token: str = "") -> JSONResponse:
+    @app.post("/api/v1/sales/password-resets/state")
+    async def password_reset_state(request: Request) -> JSONResponse:
+        # 令牌只走 POST body，不进 URL/访问日志（M-08 敏感 URL 保护）
+        body = await _json_body(request)
+
         def fn(conn, session):
-            return sf.reset_token_view(conn, token, _now())
+            return sf.reset_token_view(conn, _s(body, "token", max_len=256), _now())
 
         return _run(request, fn)
 

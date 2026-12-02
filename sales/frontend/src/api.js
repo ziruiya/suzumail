@@ -75,7 +75,10 @@ export const api = {
       body: JSON.stringify({ address }),
     }),
   resetState: (token) =>
-    call(`/api/v1/sales/password-resets/state?token=${encodeURIComponent(token)}`),
+    call("/api/v1/sales/password-resets/state", {
+      method: "POST",
+      body: JSON.stringify({ token }),
+    }),
   resetConfirm: (payload) =>
     call("/api/v1/sales/password-resets/confirm", {
       method: "POST",
