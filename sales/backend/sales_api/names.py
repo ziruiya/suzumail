@@ -29,6 +29,12 @@ def validate_name(name: str) -> bool:
 
 
 def normalize_and_validate(raw: str) -> str | None:
-    """规范化＋校验，一步到位；非法返回 None。"""
+    """规范化＋校验，一步到位；非法返回 None。
+
+    先验原始输入的 ASCII 性再小写归一（M-06）：若先 lower，像开尔文符号
+    K(U+212A) 这类字符会被转成 ASCII 的 k 而绕过校验。
+    """
+    if not raw.isascii():
+        return None
     name = normalize_name(raw)
     return name if validate_name(name) else None

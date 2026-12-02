@@ -73,11 +73,11 @@ PYTHONPATH=. .venv/bin/python tests/handcalc.py   # 手算表 vs 引擎，20 例
   占满（load 20+ 持续，Codex 探针 exec 在该环境下未能完成），为守 UMIDORI
   构建纪律（并发 1、生产优先）切换备选制作；Codex 路线未用完额度问题不成立，
   是环境饱和问题。GPT 复审照常执行（见审查留档）。
-- 文件清单：backend/sales_api/ 11 个模块＋1 个迁移；tests/ 6 个测试文件＋
+- 文件清单：backend/sales_api/ 11 个模块＋2 个迁移；tests/ 7 个测试文件＋
   handcalc.py；pyproject.toml；本 README。
 - 测试结果：pytest **43 passed**；handcalc 双法核对 **20 例 0 不一致**
   （含契约 5 示例、季/半年/三年总价、两处 .5 四舍五入案）。
-- 验收硬点自证：同名并发锁名 16 线程抢占恰好 1 成功（test_claims）；
+- 验收硬点自证：同名并发锁名 20 线程抢占恰好 1 成功（test_claims）；
   投影过期 121 秒未知地址返回 UNKNOWN_STALE、绝不 AVAILABLE（test_availability）；
   已付款 claim 永不被 sweep/释放（test_claims）；容量 80% 阈值边界恰好
   等于上限时准入、超 1 字节拒绝（test_capacity）。
@@ -85,3 +85,44 @@ PYTHONPATH=. .venv/bin/python tests/handcalc.py   # 手算表 vs 引擎，20 例
   活体同步一单——UMIDORI 饱和期间未跑，归 SALES-02 开户链实证时一并完成
   （SALES-02 本就必须连 p0 管理 API）。
 - UI_REVIEW: NOT_APPLICABLE（纯后端批次，契约 §J-X）。
+
+## R1 返工记录（GPT 复审 REJECT → M-01～M-07，FIX_SCOPE 冻结）
+
+GPT R1 裁决：SALES01 REJECTED、MUSTFIX 7（P0×3/P1×4）、解释项 9/9 通过
+（8 ACCEPT＋#9 有条件）、SALES01_REWORK: AUTHORIZED。返工逐项对应：
+
+- **M-01 资金未决保护**：address_claims 新增 funds_unresolved 持久化标志
+  （迁移 0002）；未决锁不被 expire_sweep 释放、create_claim 不可覆盖、
+  可用性恒为 OCCUPIED；释放须 release_claim(..., funds_safe=True)
+  （已记录的资金安全裁决）；置位走 set_funds_unresolved（带代次条件）。
+  expire_sweep 的 protected 参数保留为附加防线。
+- **M-02 归属与代次**：convert/mark_paid/release 全部改为会话/订单归属＋
+  阶段＋expected_version 条件更新，旧订单迟到付款/释放改不动新归属的锁；
+  create_claim 只许 CHECKOUT 类型，ACCOUNT/RESERVED/TOMBSTONE 走
+  create_system_claim（无 TTL）；PAID_PROVISIONING 只能由 mark_paid 转入。
+- **M-03 容量原子准入**：正式入口 admit_and_reserve（同一 BEGIN IMMEDIATE
+  事务内重算＋写预留，并发只成一单）；admission_check 降为只读预览；
+  PAID 容量普通释放拒绝，须 release_paid_capacity(refund_approved=True)；
+  配额必须为正整数。
+- **M-04 投影并集**：address_inventory 改（地址＋来源）复合主键，内部占用
+  与 Stalwart 占用并存、查询取并集，同步只替换 stalwart:* 行；同步加防
+  迟到覆盖（started_at 早于已落库的成功同步 → superseded 作废）。
+- **M-05 价表版本纪律**：seed_pricing 同版本差异即抛 PricingVersionConflict
+  （改价须新建版本）；规则乘数（pure_numeric/sequence/repeat）入
+  pricing_rules 版本化定义、引擎只读库；quote() 执行 minimum_term_months
+  （BelowMinimumTerm）；报价快照补 plan_code/plan_version/quota_bytes/
+  currency 四列；零价/负价拒绝。价表批准记录：契约 §1 U-11，用户
+  2026-12-02 21:00 拍板定版（分档价表＋乘数＋租期折扣即 §C 定版值）。
+- **M-06 锁名资格闸门**：create_claim 在写事务内重查保留名/精品策略/
+  库存占用/新鲜度（CHECKOUT 阶段库存未知或过期拒绝，reason=
+  INVENTORY_STALE；PRE_CHECKOUT 免新鲜度、转正时补全量重查）；
+  normalize_and_validate 先验原始输入 ASCII 再小写归一（堵 K U+212A
+  被 lower 成 k 的绕过）。
+- **M-07 容量失败关闭**：sales_enabled 首次种子默认 false（须运营显式
+  开启）；committed 未知（None/负数）、backup_ok 非 True、relay_ok 非
+  True、开关缺失——任一成立即拒绝准入（COMMITTED_UNKNOWN /
+  BACKUP_INSUFFICIENT / RELAY_UNCONFIRMED）。
+- 返工后测试：pytest **59 passed**（原 43 场景全保留＋tests/test_rework.py
+  16 项对 GPT 冻结清单）；handcalc 双法核对仍 **20 例 0 不一致**；
+  同名并发锁名测试加压至 20 线程恰好 1 成功；容量并发争最后一份配额
+  8 线程恰好 1 个预留（test_rework）。

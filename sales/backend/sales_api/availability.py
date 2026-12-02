@@ -40,7 +40,12 @@ def check_availability(
         return OCCUPIED
     claim = claims_mod.get_claim(conn, name)
     if claim is not None and claim["claim_status"] == "ACTIVE":
-        if claim["expires_at"] is None or parse_iso(claim["expires_at"]) > now:
+        # 资金未决的锁即使已过 TTL 也保持占用（M-01），不得报可注册
+        if (
+            claim.get("funds_unresolved")
+            or claim["expires_at"] is None
+            or parse_iso(claim["expires_at"]) > now
+        ):
             return OCCUPIED
     if inventory_mod.lookup(conn, name) is not None:
         return OCCUPIED

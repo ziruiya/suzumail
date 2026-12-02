@@ -49,11 +49,21 @@ def _ensure_state_row(conn: sqlite3.Connection) -> None:
 
 
 def sync_inventory(
-    conn: sqlite3.Connection, source: InventorySource, now: datetime
+    conn: sqlite3.Connection,
+    source: InventorySource,
+    now: datetime,
+    started_at: datetime | None = None,
 ) -> SyncResult:
-    """全量同步 Stalwart 占用到投影。失败只记 last_error，不推进成功时间。"""
+    """全量同步 Stalwart 占用到投影。失败只记 last_error，不推进成功时间。
+
+    防迟到覆盖（M-04）：若在本轮同步开始（started_at，默认 now）之后已有
+    更新的成功同步落库，本轮结果作废（superseded），不覆盖新快照。
+    占用记录按（地址＋来源）复合主键并存，同步只替换 stalwart:* 来源行，
+    内部来源（墓碑/冷却等）不被冲掉，查询取并集。
+    """
     _ensure_state_row(conn)
     ts = utc_iso(now)
+    started = started_at or now
     try:
         entries = source.list_occupied()
         version = source.source_version()
@@ -65,6 +75,13 @@ def sync_inventory(
             )
         return SyncResult(ok=False, count=0, error=str(exc))
     with immediate(conn):
+        last = last_successful_sync_at(conn)
+        if last is not None and last > started:
+            conn.execute(
+                "UPDATE inventory_sync_state SET last_error=? WHERE id=1",
+                ("superseded by newer sync",),
+            )
+            return SyncResult(ok=False, count=0, error="superseded")
         conn.execute(
             "DELETE FROM address_inventory WHERE source_ref LIKE ?",
             (STALWART_SOURCE_PREFIX + "%",),
@@ -106,10 +123,18 @@ def upsert_internal_occupancy(
 
 
 def lookup(conn: sqlite3.Connection, normalized_address: str) -> sqlite3.Row | None:
+    """任一来源的占用行（并集语义）：有行即占用。"""
+    return conn.execute(
+        "SELECT * FROM address_inventory WHERE normalized_address=? LIMIT 1",
+        (normalized_address,),
+    ).fetchone()
+
+
+def lookup_all(conn: sqlite3.Connection, normalized_address: str) -> list[sqlite3.Row]:
     return conn.execute(
         "SELECT * FROM address_inventory WHERE normalized_address=?",
         (normalized_address,),
-    ).fetchone()
+    ).fetchall()
 
 
 def last_successful_sync_at(conn: sqlite3.Connection) -> datetime | None:

@@ -55,6 +55,16 @@ MULT_SEQUENCE_BPS = 20000
 MULT_REPEAT_BPS = 20000
 MULT_LUCKY_BPS = 30000
 
+# 规则型乘数（纳入 pricing_rules 版本化定义，引擎只读库、不读常量作账务依据）
+RULE_MULTIPLIERS_BPS: dict[str, int] = {
+    "pure_numeric": MULT_PURE_NUMERIC_BPS,
+    "sequence": MULT_SEQUENCE_BPS,
+    "repeat": MULT_REPEAT_BPS,
+}
+
+CURRENCY = "CNY"
+DEFAULT_PLAN_CODE = "mail20"
+
 # 乘数相同时 feature_kind 的优先标注顺序（数值优先，其次按此序）
 _KIND_PRIORITY = ["lucky", "sequence", "repeat", "dictionary", "pure_numeric"]
 
@@ -114,25 +124,80 @@ def is_repeat_pattern(name: str) -> bool:
     return False
 
 
+class PricingVersionConflict(Exception):
+    """已发布价表版本被尝试改价（M-05：版本不可变，同版本差异即失败）。"""
+
+
 def seed_pricing(conn: sqlite3.Connection, version: str = CURRENT_PRICING_VERSION) -> None:
-    """幂等写入价表数据（tiers / 名单特征 / 租期折扣）。"""
+    """写入价表数据（tiers / 名单特征 / 规则乘数 / 租期折扣）。
+
+    版本不可变：该版本已有数据时逐项核对，与种子定义有任何差异即抛
+    PricingVersionConflict（须新建版本，不许同版本改价）；完全一致则幂等返回。
+    """
+    existing_tiers = {
+        r["tier_code"]: int(r["base_monthly_minor"])
+        for r in conn.execute(
+            "SELECT tier_code, base_monthly_minor FROM pricing_tiers "
+            "WHERE pricing_version=?",
+            (version,),
+        )
+    }
+    existing_features = {
+        (r["kind"], r["value"]): int(r["multiplier_bps"])
+        for r in conn.execute(
+            "SELECT kind, value, multiplier_bps FROM pricing_features "
+            "WHERE pricing_version=?",
+            (version,),
+        )
+    }
+    existing_rules = {
+        r["rule_code"]: int(r["multiplier_bps"])
+        for r in conn.execute(
+            "SELECT rule_code, multiplier_bps FROM pricing_rules "
+            "WHERE pricing_version=?",
+            (version,),
+        )
+    }
+    existing_terms = {
+        r["term_code"]: (int(r["months"]), int(r["discount_bps"]))
+        for r in conn.execute(
+            "SELECT term_code, months, discount_bps FROM term_discounts "
+            "WHERE pricing_version=?",
+            (version,),
+        )
+    }
+    expected_features = {
+        **{("dictionary", w): MULT_DICTIONARY_BPS for w in DICTIONARY_WORDS},
+        **{("lucky", w): MULT_LUCKY_BPS for w in LUCKY_COMBOS},
+    }
+    if existing_tiers or existing_features or existing_rules or existing_terms:
+        if (
+            existing_tiers != TIER_BASE_MINOR
+            or existing_features != expected_features
+            or existing_rules != RULE_MULTIPLIERS_BPS
+            or existing_terms != TERM_DATA
+        ):
+            raise PricingVersionConflict(
+                f"价表版本 {version} 已存在且与种子定义不一致，禁止同版本改价，须新建版本"
+            )
+        return
     conn.executemany(
-        "INSERT OR REPLACE INTO pricing_tiers (pricing_version, tier_code, base_monthly_minor) "
+        "INSERT INTO pricing_tiers (pricing_version, tier_code, base_monthly_minor) "
         "VALUES (?, ?, ?)",
         [(version, code, minor) for code, minor in TIER_BASE_MINOR.items()],
     )
     conn.executemany(
-        "INSERT OR REPLACE INTO pricing_features (pricing_version, kind, value, multiplier_bps) "
-        "VALUES (?, 'dictionary', ?, ?)",
-        [(version, w, MULT_DICTIONARY_BPS) for w in DICTIONARY_WORDS],
+        "INSERT INTO pricing_features (pricing_version, kind, value, multiplier_bps) "
+        "VALUES (?, ?, ?, ?)",
+        [(version, kind, value, bps) for (kind, value), bps in expected_features.items()],
     )
     conn.executemany(
-        "INSERT OR REPLACE INTO pricing_features (pricing_version, kind, value, multiplier_bps) "
-        "VALUES (?, 'lucky', ?, ?)",
-        [(version, w, MULT_LUCKY_BPS) for w in LUCKY_COMBOS],
+        "INSERT INTO pricing_rules (pricing_version, rule_code, multiplier_bps) "
+        "VALUES (?, ?, ?)",
+        [(version, code, bps) for code, bps in RULE_MULTIPLIERS_BPS.items()],
     )
     conn.executemany(
-        "INSERT OR REPLACE INTO term_discounts (pricing_version, term_code, months, discount_bps) "
+        "INSERT INTO term_discounts (pricing_version, term_code, months, discount_bps) "
         "VALUES (?, ?, ?, ?)",
         [(version, code, months, bps) for code, (months, bps) in TERM_DATA.items()],
     )
@@ -153,16 +218,39 @@ class Quote:
     quoted_amount_minor: int
     created_at: str
     quote_expires_at: str
+    plan_code: str
+    plan_version: int
+    quota_bytes: int
+    currency: str
 
 
 class NotQuotable(Exception):
     """地址不可报价（精品仅询价/保留库存等）。"""
 
 
+class BelowMinimumTerm(Exception):
+    """所选租期低于该地址的最低租期（premium_inventory.minimum_term_months）。"""
+
+
 def _feature_for(
     conn: sqlite3.Connection, name: str, version: str
 ) -> tuple[int, str]:
-    """返回 (multiplier_bps, feature_kind)；无特征为 (10000, 'none')。"""
+    """返回 (multiplier_bps, feature_kind)；无特征为 (10000, 'none')。
+
+    乘数一律读版本化定义（pricing_features 名单＋pricing_rules 规则），
+    不读 Python 常量作账务依据（M-05）。
+    """
+    rules = {
+        r["rule_code"]: int(r["multiplier_bps"])
+        for r in conn.execute(
+            "SELECT rule_code, multiplier_bps FROM pricing_rules "
+            "WHERE pricing_version=?",
+            (version,),
+        )
+    }
+    for code in ("pure_numeric", "sequence", "repeat"):
+        if code not in rules:
+            raise ValueError(f"价表规则缺失：{version}/{code}")
     candidates: dict[str, int] = {}
     row = conn.execute(
         "SELECT multiplier_bps FROM pricing_features "
@@ -172,9 +260,9 @@ def _feature_for(
     if row is not None:
         candidates["lucky"] = int(row["multiplier_bps"])
     if is_sequence(name):
-        candidates["sequence"] = MULT_SEQUENCE_BPS
+        candidates["sequence"] = rules["sequence"]
     if is_repeat_pattern(name):
-        candidates["repeat"] = MULT_REPEAT_BPS
+        candidates["repeat"] = rules["repeat"]
     row = conn.execute(
         "SELECT multiplier_bps FROM pricing_features "
         "WHERE pricing_version=? AND kind='dictionary' AND value=?",
@@ -183,7 +271,7 @@ def _feature_for(
     if row is not None:
         candidates["dictionary"] = int(row["multiplier_bps"])
     if name.isdigit() and len(name) >= 3:
-        candidates["pure_numeric"] = MULT_PURE_NUMERIC_BPS
+        candidates["pure_numeric"] = rules["pure_numeric"]
     if not candidates:
         return 10000, "none"
     best_bps = max(candidates.values())
@@ -199,11 +287,15 @@ def quote(
     term_code: str,
     now: datetime,
     pricing_version: str = CURRENT_PRICING_VERSION,
+    plan_code: str = DEFAULT_PLAN_CODE,
 ) -> Quote:
     """生成报价并固化快照（pricing_quotes 表）。名字须已规范化且合法。
 
     premium_inventory 口径：RESERVED / PREMIUM_INQUIRY 不可报价（抛 NotQuotable）；
-    manual_monthly_minor 非空时覆盖公式月租（feature_kind='manual'）。
+    manual_monthly_minor 非空时覆盖公式月租（feature_kind='manual'）；
+    所选租期低于 minimum_term_months 抛 BelowMinimumTerm（M-05）。
+    快照完整绑定：地址、价格版本、套餐 code/版本、币种、配额、期限、金额。
+    零价/负价一律拒绝。
     """
     term = conn.execute(
         "SELECT months, discount_bps FROM term_discounts "
@@ -214,13 +306,27 @@ def quote(
         raise ValueError(f"未知租期或价表版本：{term_code} / {pricing_version}")
     months, discount_bps = int(term["months"]), int(term["discount_bps"])
 
+    plan = conn.execute(
+        "SELECT version, quota_bytes FROM plans WHERE code=? AND enabled=1 "
+        "ORDER BY version DESC LIMIT 1",
+        (plan_code,),
+    ).fetchone()
+    if plan is None:
+        raise ValueError(f"套餐不存在或未启用：{plan_code}")
+    plan_version, quota_bytes = int(plan["version"]), int(plan["quota_bytes"])
+
     prem = conn.execute(
-        "SELECT inventory_policy, manual_monthly_minor FROM premium_inventory "
-        "WHERE normalized_address=?",
+        "SELECT inventory_policy, manual_monthly_minor, minimum_term_months "
+        "FROM premium_inventory WHERE normalized_address=?",
         (normalized_name,),
     ).fetchone()
     if prem is not None and prem["inventory_policy"] in ("RESERVED", "PREMIUM_INQUIRY"):
         raise NotQuotable(f"地址不在公开报价范围：{normalized_name}")
+    if prem is not None and months < int(prem["minimum_term_months"]):
+        raise BelowMinimumTerm(
+            f"地址 {normalized_name} 最低租期 {prem['minimum_term_months']} 个月，"
+            f"所选 {months} 个月"
+        )
 
     tier_code = classify_tier(normalized_name)
     tier = conn.execute(
@@ -231,9 +337,13 @@ def quote(
     if tier is None:
         raise ValueError(f"价表缺档位：{tier_code}")
     base_minor = int(tier["base_monthly_minor"])
+    if base_minor <= 0:
+        raise ValueError(f"价表档位价格非法（须为正）：{tier_code}={base_minor}")
 
     if prem is not None and prem["manual_monthly_minor"] is not None:
         monthly_minor = int(prem["manual_monthly_minor"])
+        if monthly_minor <= 0:
+            raise ValueError(f"人工指定价非法（须为正）：{normalized_name}")
         base_out, mult_bps, kind = monthly_minor, 10000, "manual"
     else:
         mult_bps, kind = _feature_for(conn, normalized_name, pricing_version)
@@ -241,6 +351,8 @@ def quote(
         base_out = base_minor
 
     total_minor = round_half_up_div(monthly_minor * months * discount_bps, 10000)
+    if total_minor <= 0:
+        raise ValueError("报价金额非法（须为正）")
     created = utc_iso(now)
     expires = utc_iso(now + timedelta(minutes=QUOTE_TTL_MINUTES))
     q = Quote(
@@ -257,17 +369,22 @@ def quote(
         quoted_amount_minor=total_minor,
         created_at=created,
         quote_expires_at=expires,
+        plan_code=plan_code,
+        plan_version=plan_version,
+        quota_bytes=quota_bytes,
+        currency=CURRENCY,
     )
     conn.execute(
         "INSERT INTO pricing_quotes (quote_id, normalized_address, pricing_version, "
         "base_monthly_minor, feature_multiplier_bps, feature_kind, monthly_minor, "
         "term_code, term_months, term_discount_bps, quoted_amount_minor, created_at, "
-        "quote_expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "quote_expires_at, plan_code, plan_version, quota_bytes, currency) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             q.quote_id, q.normalized_address, q.pricing_version, q.base_monthly_minor,
             q.feature_multiplier_bps, q.feature_kind, q.monthly_minor, q.term_code,
             q.term_months, q.term_discount_bps, q.quoted_amount_minor, q.created_at,
-            q.quote_expires_at,
+            q.quote_expires_at, q.plan_code, q.plan_version, q.quota_bytes, q.currency,
         ),
     )
     return q
