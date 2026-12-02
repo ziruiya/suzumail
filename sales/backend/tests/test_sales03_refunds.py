@@ -124,7 +124,9 @@ def test_refund_gateway_failure_and_retry(conn):
     assert orders.get_order(conn, order_no)["payment_status"] == "REFUNDED"
 
 
-def test_refund_transport_unknown_keeps_approved(conn):
+def test_refund_transport_unknown_goes_manual_review(conn):
+    """M-04：退款结果未知绝不恢复可自动重试状态——进 MANUAL_REVIEW，
+    未经对账重批不得再次执行（防远端已退成功＋响应丢失后二次退款）。"""
     fake = FakeGateway()
     order_no = paid_order(conn)
     refund = payments.request_refund(
@@ -134,12 +136,23 @@ def test_refund_transport_unknown_keeps_approved(conn):
     payments.approve_refund(conn, refund["id"], "operator:ops", NOW)
     fake.fail_transport = True
     after = payments.execute_refund(conn, CilipayClient(CONFIG, transport=fake), refund["id"], NOW)
-    assert after["refund_status"] == "APPROVED"  # 结果未知不冒充失败/成功
+    assert after["refund_status"] == "MANUAL_REVIEW"  # 结果未知不冒充失败/成功
+    # 未经重批直接再执行：拒绝，且不产生第二次远端退款请求
+    with pytest.raises(ValueError):
+        payments.execute_refund(conn, CilipayClient(CONFIG, transport=fake), refund["id"], NOW)
+    assert len(fake.refund_calls) == 0  # 传输失败发生在请求层，未达网关
     alerts = conn.execute(
         "SELECT COUNT(*) AS n FROM audit_events WHERE "
         "event_type='PAYMENT_MANUAL_REVIEW' AND subject_ref=?", (order_no,)
     ).fetchone()["n"]
     assert alerts == 1
+    # 经明确对账重批后才可再执行（此时网关恢复，退款成功）
+    fake.fail_transport = False
+    payments.approve_refund(conn, refund["id"], "operator:ops", NOW,
+                            decision_reason="已与网关对账确认未退款")
+    done = payments.execute_refund(conn, CilipayClient(CONFIG, transport=fake), refund["id"], NOW)
+    assert done["refund_status"] == "SUCCEEDED"
+    assert len(fake.refund_calls) == 1
 
 
 def test_duplicate_payment_refund_keeps_order_entitlement(conn):

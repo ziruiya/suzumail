@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
+from . import capacity as capacity_mod
 from . import claims as claims_mod
 from . import orders as orders_mod
 from .db import immediate, parse_iso, utc_iso
@@ -152,6 +153,16 @@ def _audit(
     )
 
 
+def _redact(text: str | None, key: str) -> str | None:
+    """网关消息/错误文本落库前脱敏（M-09）：商户密钥绝不进库/日志，
+    即使网关应答或异常文本意外回带密钥原文也先抹除。"""
+    if text is None:
+        return None
+    if key:
+        return text.replace(key, "***")
+    return text
+
+
 def _alert_manual_review(
     conn: sqlite3.Connection,
     order_no: str | None,
@@ -183,6 +194,7 @@ class MapiResult:
     pay_kind: str | None  # payurl / qrcode / urlscheme
     pay_target: str | None
     msg: str | None
+    incomplete: bool = False  # code=1 但应答不完整（无支付目标）：结果不确定，非确定失败（M-07）
 
 
 @dataclass
@@ -262,7 +274,8 @@ class CilipayClient:
                     str(data[kind]), None,
                 )
         return MapiResult(False, str(data.get("trade_no") or "") or None,
-                          None, None, "mapi 成功但未返回支付目标")
+                          None, None, "mapi 成功但未返回支付目标",
+                          incomplete=True)
 
     def query_order(self, *, out_trade_no: str) -> QueryResult:
         params = {
@@ -277,6 +290,11 @@ class CilipayClient:
         if data.get("code") != 1:
             return QueryResult(False, False, None, None, None,
                                str(data.get("msg") or ""))
+        # status 必须是明确的 0/1（M-06）：缺失/非法 status 绝不当未付，
+        # 按传输层未知处理，调用方只记 QUERY_FAILED、不动任何状态。
+        raw_status = data.get("status")
+        if raw_status not in (0, 1, "0", "1"):
+            raise GatewayError("查单应答 status 缺失/非法")
         amount = None
         if data.get("money") is not None:
             try:
@@ -285,7 +303,7 @@ class CilipayClient:
                 amount = None
         return QueryResult(
             True,
-            data.get("status") == 1,
+            int(raw_status) == 1,
             str(data.get("trade_no") or "") or None,
             str(data.get("out_trade_no") or "") or None,
             amount,
@@ -347,28 +365,40 @@ def create_attempt(
     client_ip: str,
     now: datetime,
 ) -> dict:
-    """建支付尝试：已有可用尝试（CREATED/SUBMITTED/UNKNOWN）直接复用，
+    """建支付尝试（M-07：查重与创建在同一写事务内完成）。
+
     同一尝试永远复用同一 out_trade_no；只有旧尝试确定失败（FAILED）
-    才换新号建新尝试并映射回原订单（§D，禁因超时盲目换号）。"""
+    才换新号建新尝试并映射回原订单。存在结果未决（UNKNOWN）尝试时，
+    同方式复用它、异方式直接拒绝——不得靠切换支付方式绕过换号约束，
+    必须先对账确认未决尝试的资金状态。
+    """
     if payment_type not in PAYMENT_TYPES:
         raise ValueError(f"非法支付方式：{payment_type}")
-    order = orders_mod.get_order(conn, order_no)
-    if order is None:
-        raise ValueError("订单不存在")
-    if order["order_status"] != "PENDING_PAYMENT" or order["payment_status"] not in (
-        "UNPAID",
-        "UNKNOWN",
-    ):
-        raise ValueError("订单不在待支付状态，不得建支付尝试")
-    for attempt in list_attempts(conn, order_no):
-        if attempt["attempt_status"] in ("CREATED", "SUBMITTED", "UNKNOWN"):
-            if attempt["payment_type"] == payment_type:
-                return attempt
     ts = utc_iso(now)
-    attempt_id = uuid.uuid4().hex
-    existing = list_attempts(conn, order_no)
-    out_trade_no = order_no if not existing else "SM" + secrets.token_hex(16).upper()
     with immediate(conn):
+        order = orders_mod.get_order(conn, order_no)
+        if order is None:
+            raise ValueError("订单不存在")
+        if order["order_status"] != "PENDING_PAYMENT" or order["payment_status"] not in (
+            "UNPAID",
+            "UNKNOWN",
+        ):
+            raise ValueError("订单不在待支付状态，不得建支付尝试")
+        attempts = list_attempts(conn, order_no)
+        unknown = [a for a in attempts if a["attempt_status"] == "UNKNOWN"]
+        if unknown:
+            for attempt in unknown:
+                if attempt["payment_type"] == payment_type:
+                    return attempt
+            raise ValueError(
+                "存在结果未决的支付尝试，须先对账确认，不得切换支付方式换号"
+            )
+        for attempt in attempts:
+            if attempt["attempt_status"] in ("CREATED", "SUBMITTED"):
+                if attempt["payment_type"] == payment_type:
+                    return attempt
+        attempt_id = uuid.uuid4().hex
+        out_trade_no = order_no if not attempts else "SM" + secrets.token_hex(16).upper()
         conn.execute(
             "INSERT INTO payment_attempts (id, order_no, out_trade_no, "
             "payment_type, amount_minor, currency, attempt_status, "
@@ -386,7 +416,9 @@ def create_attempt(
                 ts,
             ),
         )
-    return get_attempt(conn, attempt_id)  # type: ignore[return-value]
+        created = get_attempt(conn, attempt_id)
+    assert created is not None
+    return created
 
 
 def submit_attempt(
@@ -395,8 +427,17 @@ def submit_attempt(
     attempt_id: str,
     now: datetime,
 ) -> dict:
-    """向网关下单（mapi）。网关明确拒绝 → FAILED（可换新尝试）；
-    传输异常 → UNKNOWN（资金状态未知，重提同一尝试、先查单，不换号）。"""
+    """向网关下单（mapi，M-07）。
+
+    - 正式入口执行支付窗口限制：订单须 PENDING_PAYMENT 且未过支付期限。
+    - UNKNOWN 尝试先查单对账：已付→按资金事件处理；确认未付→同号
+      重提；查单不可用→保持 UNKNOWN 不盲目重提。
+    - 发起远端请求前先把尝试持久化为 UNKNOWN（下单意图落账，M-08：
+      进程在响应落库前崩溃时对账扫描仍能覆盖该尝试）。
+    - 网关明确拒绝 → FAILED（可换新尝试）；成功但应答不完整 →
+      UNKNOWN（远端订单可能已存在，绝不标确定失败）；传输异常 →
+      UNKNOWN。下单结果写入带状态条件，迟到响应不得降级 PAID。
+    """
     attempt = get_attempt(conn, attempt_id)
     if attempt is None:
         raise ValueError("支付尝试不存在")
@@ -406,7 +447,51 @@ def submit_attempt(
         raise ValueError(f"尝试已终态（{attempt['attempt_status']}），不得重提")
     order = orders_mod.get_order(conn, attempt["order_no"])
     assert order is not None
+    if order["order_status"] != "PENDING_PAYMENT":
+        raise ValueError("订单不在待支付状态，不得发起支付")
+    deadline = order.get("payment_deadline")
+    if deadline and parse_iso(deadline) <= now:
+        raise ValueError("支付窗口已关闭，不得发起支付")
     ts = utc_iso(now)
+
+    if attempt["attempt_status"] == "UNKNOWN":
+        # 先对账：绝不带着未决状态盲目重提。
+        try:
+            probe = client.query_order(out_trade_no=attempt["out_trade_no"])
+        except GatewayError:
+            return attempt
+        if probe.ok and probe.paid:
+            if probe.trade_no is not None and probe.amount_minor is not None:
+                _process_paid_event_convergent(
+                    conn, source="QUERY",
+                    out_trade_no=attempt["out_trade_no"],
+                    gateway_trade_no=probe.trade_no,
+                    amount_minor=probe.amount_minor,
+                    pid=client.config.pid, gateway_status="1",
+                    payload={
+                        "out_trade_no": attempt["out_trade_no"],
+                        "trade_no": probe.trade_no,
+                        "status": "1",
+                        "money": format_money(probe.amount_minor),
+                    },
+                    now=now,
+                )
+            return get_attempt(conn, attempt_id)  # type: ignore[return-value]
+        if probe.ok and not probe.paid:
+            pass  # 确认未付：落回下方同号重提
+        elif not probe.ok and "不存在" in (probe.msg or ""):
+            pass  # 网关无此单：下单从未落地，同号重提即恢复
+        else:
+            return attempt  # 查单不可用/应答异常：保持 UNKNOWN
+
+    if attempt["attempt_status"] == "CREATED":
+        with immediate(conn):
+            conn.execute(
+                "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
+                "updated_at=?, version=version+1 WHERE id=? AND "
+                "attempt_status='CREATED'",
+                (ts, attempt_id),
+            )
     try:
         result = client.create_payment(
             out_trade_no=attempt["out_trade_no"],
@@ -417,31 +502,41 @@ def submit_attempt(
         )
     except GatewayError as exc:
         with immediate(conn):
-            conn.execute(
-                "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
-                "updated_at=?, version=version+1 WHERE id=?",
-                (ts, attempt_id),
-            )
             _audit(conn, "PAYMENT_SUBMIT_UNKNOWN", attempt["order_no"],
-                   {"attempt_id": attempt_id, "error": str(exc)}, now)
+                   {"attempt_id": attempt_id,
+                    "error": _redact(str(exc), client.config.key)}, now)
         return get_attempt(conn, attempt_id)  # type: ignore[return-value]
     with immediate(conn):
         if result.ok:
             conn.execute(
                 "UPDATE payment_attempts SET attempt_status='SUBMITTED', "
                 "gateway_trade_no=?, pay_kind=?, pay_target=?, "
-                "submitted_at=?, updated_at=?, version=version+1 WHERE id=?",
+                "submitted_at=?, updated_at=?, version=version+1 WHERE id=? "
+                "AND attempt_status IN ('CREATED', 'UNKNOWN')",
                 (result.trade_no, result.pay_kind, result.pay_target, ts, ts,
                  attempt_id),
             )
+        elif result.incomplete:
+            conn.execute(
+                "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
+                "gateway_trade_no=COALESCE(?, gateway_trade_no), "
+                "updated_at=?, version=version+1 WHERE id=? AND "
+                "attempt_status IN ('CREATED', 'UNKNOWN')",
+                (result.trade_no, ts, attempt_id),
+            )
+            _audit(conn, "PAYMENT_SUBMIT_INCOMPLETE", attempt["order_no"],
+                   {"attempt_id": attempt_id,
+                    "msg": _redact(result.msg, client.config.key)}, now)
         else:
             conn.execute(
                 "UPDATE payment_attempts SET attempt_status='FAILED', "
-                "updated_at=?, version=version+1 WHERE id=?",
+                "updated_at=?, version=version+1 WHERE id=? AND "
+                "attempt_status IN ('CREATED', 'UNKNOWN')",
                 (ts, attempt_id),
             )
             _audit(conn, "PAYMENT_SUBMIT_FAILED", attempt["order_no"],
-                   {"attempt_id": attempt_id, "msg": result.msg}, now)
+                   {"attempt_id": attempt_id,
+                    "msg": _redact(result.msg, client.config.key)}, now)
     return get_attempt(conn, attempt_id)  # type: ignore[return-value]
 
 
@@ -531,6 +626,36 @@ class ProcessOutcome:
     detail: str = ""
 
 
+_SUCCESS_STATUSES = ("TRADE_SUCCESS", "1")
+
+
+def _funds_identity_matches(
+    applied: dict,
+    *,
+    pid: str,
+    out_trade_no: str,
+    order_no: str,
+    attempt_id: str | None,
+    amount_minor: int,
+    currency: str,
+    gateway_status: str,
+) -> bool:
+    """重复事件的完整资金身份核验（M-03）：与首次应用的资金事实逐项
+    一致（pid/交易号/商户订单号/订单/尝试/金额/币种/成功状态）才许
+    判 DUPLICATE；任一不一致都是绑定冲突，绝不回 success。正常入口
+    与撞键收敛入口共用本函数。"""
+    return (
+        applied["pid"] == pid
+        and applied["out_trade_no"] == out_trade_no
+        and applied["order_no"] == order_no
+        and applied["attempt_id"] == attempt_id
+        and applied["amount_minor"] == amount_minor
+        and applied["currency"] == currency
+        and applied["gateway_status"] in _SUCCESS_STATUSES
+        and gateway_status in _SUCCESS_STATUSES
+    )
+
+
 def process_paid_event(
     conn: sqlite3.Connection,
     *,
@@ -543,14 +668,38 @@ def process_paid_event(
     payload: dict,
     now: datetime,
 ) -> ProcessOutcome:
-    """资金事件共用处理函数（通知与查单同路，§D）。
+    """资金事件共用处理入口（M-01）：全程处于单一写事务内——查重、
+    订单状态读取、分支决定、事件写入与责任登记以事务内最新记录
+    为准，不同交易号并发支付同一订单也收敛为一笔应用＋一笔重复
+    付款，绝不双应用资金事实。"""
+    with immediate(conn):
+        return _process_paid_event_txn(
+            conn, source=source, out_trade_no=out_trade_no,
+            gateway_trade_no=gateway_trade_no, amount_minor=amount_minor,
+            pid=pid, gateway_status=gateway_status, payload=payload,
+            now=now,
+        )
+
+
+def _process_paid_event_txn(
+    conn: sqlite3.Connection,
+    *,
+    source: str,
+    out_trade_no: str,
+    gateway_trade_no: str,
+    amount_minor: int,
+    pid: str,
+    gateway_status: str,
+    payload: dict,
+    now: datetime,
+) -> ProcessOutcome:
+    """资金事件事务内实现（调用方已持有写事务）。
 
     前置：调用方已完成验签（通知）/可信查单应答解析（查单）、pid 与
-    金额格式校验。本函数在单个 immediate 事务内完成：事件落库→尝试/
-    订单资金状态推进→锁名转 PAID_PROVISIONING→开户任务幂等入队，
-    全部提交后才返回 APPLIED 类处置（调用方据此回 success）。
-    金额不符/交易号冲突等真实收款异常：落拒绝事件＋人工对账告警，
-    不推进任何状态。
+    金额格式校验。本函数完成：事件落库→尝试/订单资金状态推进→
+    锁名与容量交接→开户任务幂等入队，全部提交后才返回 APPLIED 类
+    处置（调用方据此回 success）。金额不符/交易号冲突等真实收款
+    异常：落拒绝事件＋人工对账告警，不推进任何状态。
     """
     attempt = get_attempt_by_out_trade_no(conn, out_trade_no)
     if attempt is None:
@@ -606,37 +755,69 @@ def process_paid_event(
     assert order is not None
     order_no = order["order_no"]
 
-    # 交易号绑定冲突：同一平台单号已应用到别的订单/尝试 → 绝不复用。
+    # 同一平台单号已有应用事实：完整资金身份一致才是合法重复事件；
+    # 身份任一不一致（金额/尝试/绑定不同）都是冲突，绝不回 success。
     applied = _applied_event_for_trade_no(conn, gateway_trade_no)
     if applied is not None:
-        if applied["order_no"] == order_no:
-            with immediate(conn):
-                _record_event(
-                    conn, source=source, disposition="DUPLICATE", now=now,
-                    order_no=order_no, attempt_id=attempt["id"],
-                    out_trade_no=out_trade_no,
-                    gateway_trade_no=gateway_trade_no,
-                    gateway_status=gateway_status,
-                    amount_minor=amount_minor,
-                    currency=order["currency"], pid=pid, payload=payload,
-                )
-            return ProcessOutcome("DUPLICATE", order_no)
-        with immediate(conn):
+        if _funds_identity_matches(
+            applied, pid=pid, out_trade_no=out_trade_no,
+            order_no=order_no, attempt_id=attempt["id"],
+            amount_minor=amount_minor, currency=order["currency"],
+            gateway_status=gateway_status,
+        ):
             _record_event(
-                conn, source=source, disposition="REJECTED_CONFLICT",
-                now=now, order_no=order_no, attempt_id=attempt["id"],
+                conn, source=source, disposition="DUPLICATE", now=now,
+                order_no=order_no, attempt_id=attempt["id"],
                 out_trade_no=out_trade_no,
                 gateway_trade_no=gateway_trade_no,
-                gateway_status=gateway_status, amount_minor=amount_minor,
+                gateway_status=gateway_status,
+                amount_minor=amount_minor,
                 currency=order["currency"], pid=pid, payload=payload,
-                rejection_reason=f"平台单号已绑定订单 {applied['order_no']}",
             )
-            _alert_manual_review(
-                conn, order_no, "TRADE_NO_CONFLICT",
-                {"gateway_trade_no": gateway_trade_no,
-                 "bound_order_no": applied["order_no"]},
-                now,
-            )
+            return ProcessOutcome("DUPLICATE", order_no)
+        _record_event(
+            conn, source=source, disposition="REJECTED_CONFLICT",
+            now=now, order_no=order_no, attempt_id=attempt["id"],
+            out_trade_no=out_trade_no,
+            gateway_trade_no=gateway_trade_no,
+            gateway_status=gateway_status, amount_minor=amount_minor,
+            currency=order["currency"], pid=pid, payload=payload,
+            rejection_reason=(
+                f"与已应用资金事件身份不一致（已绑定订单 {applied['order_no']}）"
+            ),
+        )
+        _alert_manual_review(
+            conn, order_no, "FUNDS_IDENTITY_CONFLICT",
+            {"gateway_trade_no": gateway_trade_no,
+             "bound_order_no": applied["order_no"],
+             "bound_out_trade_no": applied["out_trade_no"],
+             "bound_amount_minor": applied["amount_minor"],
+             "received_amount_minor": amount_minor},
+            now,
+        )
+        return ProcessOutcome("REJECTED_CONFLICT", order_no)
+
+    # 首次应用的交易号绑定（M-03）：mapi 下单已登记平台交易号时，
+    # 通知/查单带来的交易号必须与登记一致，否则是绑定冲突。
+    if (
+        attempt["gateway_trade_no"]
+        and attempt["gateway_trade_no"] != gateway_trade_no
+    ):
+        _record_event(
+            conn, source=source, disposition="REJECTED_CONFLICT",
+            now=now, order_no=order_no, attempt_id=attempt["id"],
+            out_trade_no=out_trade_no,
+            gateway_trade_no=gateway_trade_no,
+            gateway_status=gateway_status, amount_minor=amount_minor,
+            currency=order["currency"], pid=pid, payload=payload,
+            rejection_reason="与 mapi 登记的平台交易号不一致",
+        )
+        _alert_manual_review(
+            conn, order_no, "TRADE_NO_BINDING_MISMATCH",
+            {"gateway_trade_no": gateway_trade_no,
+             "registered_trade_no": attempt["gateway_trade_no"]},
+            now,
+        )
         return ProcessOutcome("REJECTED_CONFLICT", order_no)
 
     if amount_minor != order["amount_minor"] or attempt["amount_minor"] != order["amount_minor"]:
@@ -758,41 +939,69 @@ def process_paid_event(
             )
         return ProcessOutcome("APPLIED_LATE", order_no)
 
-    # 正常路径：单个共同事务内落事件＋标已付＋锁转已付开通＋幂等入队。
-    with immediate(conn):
-        _record_event(
-            conn, source=source, disposition="APPLIED", now=now,
-            order_no=order_no, attempt_id=attempt["id"],
-            out_trade_no=out_trade_no, gateway_trade_no=gateway_trade_no,
-            gateway_status=gateway_status, amount_minor=amount_minor,
-            currency=order["currency"], pid=pid, payload=payload,
-            dedupe_key=dedupe_key,
-        )
-        conn.execute(
-            "UPDATE payment_attempts SET attempt_status='PAID', "
-            "gateway_trade_no=?, paid_at=?, updated_at=?, "
-            "version=version+1 WHERE id=?",
-            (gateway_trade_no, ts, ts, attempt["id"]),
-        )
-        if not orders_mod.mark_paid(conn, order_no, now):
-            raise RuntimeError("mark_paid 推进失败，整体回滚")
-        claim = claims_mod.get_claim(conn, order["normalized_address"])
-        if (
-            claim is not None
-            and claim["claim_type"] == "CHECKOUT"
-            and claim["order_id"] == order_no
+    # 正常路径：同一事务内落事件＋标已付＋锁名/容量交接＋幂等入队。
+    _record_event(
+        conn, source=source, disposition="APPLIED", now=now,
+        order_no=order_no, attempt_id=attempt["id"],
+        out_trade_no=out_trade_no, gateway_trade_no=gateway_trade_no,
+        gateway_status=gateway_status, amount_minor=amount_minor,
+        currency=order["currency"], pid=pid, payload=payload,
+        dedupe_key=dedupe_key,
+    )
+    conn.execute(
+        "UPDATE payment_attempts SET attempt_status='PAID', "
+        "gateway_trade_no=?, paid_at=?, updated_at=?, "
+        "version=version+1 WHERE id=?",
+        (gateway_trade_no, ts, ts, attempt["id"]),
+    )
+    if not orders_mod.mark_paid(conn, order_no, now):
+        raise RuntimeError("mark_paid 推进失败，整体回滚")
+    # 归属交接（M-02）：锁名转 PAID_PROVISIONING＋容量预留转 PAID
+    # 必须与资金确认同一事务完成；任一归属异常时资金事实照常入账
+    # （上方事件与 mark_paid 不回滚），但不按正常路径入队开户，
+    # 订单进明确的人工处理状态待处置。
+    handover_detail: dict = {}
+    claim = claims_mod.get_claim(conn, order["normalized_address"])
+    if (
+        claim is not None
+        and claim["claim_type"] == "CHECKOUT"
+        and claim["claim_phase"] == "CHECKOUT"
+        and claim["order_id"] == order_no
+    ):
+        if not claims_mod.mark_paid_provisioning(
+            conn, order["normalized_address"], order_no,
+            int(claim["version"]), now,
         ):
-            converted = claims_mod.mark_paid_provisioning(
-                conn, order["normalized_address"], order_no,
-                int(claim["version"]), now,
-            )
-            if not converted:
-                _audit(conn, "PAYMENT_CLAIM_MISMATCH", order_no,
-                       {"claim_version": claim["version"]}, now)
-        elif claim is not None:
-            _audit(conn, "PAYMENT_CLAIM_MISMATCH", order_no,
-                   {"claim_type": claim["claim_type"],
-                    "claim_order_id": claim["order_id"]}, now)
+            handover_detail["claim"] = "CONVERT_FAILED"
+    else:
+        handover_detail["claim"] = "MISSING_OR_MISMATCH"
+    reservation_id = order.get("capacity_reservation_id")
+    reservation = None
+    if reservation_id:
+        row = conn.execute(
+            "SELECT * FROM capacity_reservations WHERE id=?",
+            (reservation_id,),
+        ).fetchone()
+        reservation = dict(row) if row is not None else None
+    if (
+        reservation is not None
+        and reservation["normalized_address"] == order["normalized_address"]
+        and reservation.get("order_id") == order_no
+        and int(reservation["quota_bytes"]) == int(order["quota_bytes"])
+    ):
+        if reservation["status"] == "RESERVED":
+            if not capacity_mod.mark_paid_capacity(conn, reservation_id, now):
+                handover_detail["capacity"] = "CONVERT_FAILED"
+        elif reservation["status"] != "PAID":
+            handover_detail["capacity"] = f"STATUS_{reservation['status']}"
+    else:
+        handover_detail["capacity"] = "MISSING_OR_MISMATCH"
+    if handover_detail:
+        orders_mod.set_fulfillment(conn, order_no, "MANUAL_REVIEW", now)
+        _alert_manual_review(
+            conn, order_no, "PAID_HANDOVER_MISMATCH", handover_detail, now
+        )
+    else:
         enqueue_provisioning(conn, order_no, now)
     return ProcessOutcome("APPLIED", order_no)
 
@@ -830,9 +1039,25 @@ def _process_paid_event_convergent(
         except (sqlite3.IntegrityError, RuntimeError) as exc:
             last_exc = exc
             applied = _applied_event_for_trade_no(conn, gateway_trade_no)
-            if applied is not None and applied["out_trade_no"] == out_trade_no:
-                attempt = get_attempt_by_out_trade_no(conn, out_trade_no)
-                order = orders_mod.get_order(conn, applied["order_no"])
+            if applied is None:
+                continue
+            attempt = get_attempt_by_out_trade_no(conn, out_trade_no)
+            order = (
+                orders_mod.get_order(conn, attempt["order_no"])
+                if attempt is not None
+                else None
+            )
+            if (
+                order is not None
+                and _funds_identity_matches(
+                    applied, pid=pid, out_trade_no=out_trade_no,
+                    order_no=order["order_no"],
+                    attempt_id=attempt["id"] if attempt else None,
+                    amount_minor=amount_minor,
+                    currency=order["currency"],
+                    gateway_status=gateway_status,
+                )
+            ):
                 with immediate(conn):
                     _record_event(
                         conn, source=source, disposition="DUPLICATE",
@@ -844,10 +1069,38 @@ def _process_paid_event_convergent(
                         gateway_trade_no=gateway_trade_no,
                         gateway_status=gateway_status,
                         amount_minor=amount_minor,
-                        currency=order["currency"] if order else None,
+                        currency=order["currency"],
                         pid=pid, payload=payload,
                     )
                 return ProcessOutcome("DUPLICATE", applied["order_no"])
+            # 已有应用事实但身份不一致：绑定冲突，落拒绝事件＋告警，
+            # 绝不按重复事件回 success（M-03，与正常入口同一判定）。
+            with immediate(conn):
+                _record_event(
+                    conn, source=source, disposition="REJECTED_CONFLICT",
+                    now=now,
+                    order_no=order["order_no"] if order else applied["order_no"],
+                    attempt_id=attempt["id"] if attempt else None,
+                    out_trade_no=out_trade_no,
+                    gateway_trade_no=gateway_trade_no,
+                    gateway_status=gateway_status,
+                    amount_minor=amount_minor,
+                    currency=order["currency"] if order else None,
+                    pid=pid, payload=payload,
+                    rejection_reason="与已应用资金事件身份不一致（并发收敛）",
+                )
+                _alert_manual_review(
+                    conn,
+                    order["order_no"] if order else applied["order_no"],
+                    "FUNDS_IDENTITY_CONFLICT",
+                    {"gateway_trade_no": gateway_trade_no,
+                     "bound_order_no": applied["order_no"]},
+                    now,
+                )
+            return ProcessOutcome(
+                "REJECTED_CONFLICT",
+                order["order_no"] if order else applied["order_no"],
+            )
     assert last_exc is not None
     raise last_exc
 
@@ -889,6 +1142,22 @@ def handle_notify(
                        out_trade_no=params.get("out_trade_no") or None,
                        gateway_trade_no=params.get("trade_no") or None,
                        pid=params.get("pid") or None)
+    # 验签前的字段形态守卫（M-09）：签名须 32 位十六进制，关键字段
+    # 长度设上限；形态不合一律格式拒绝，不进验签/资金路径。
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", params["sign"]):
+        return _reject("REJECTED_FORMAT", "sign 非 32 位十六进制",
+                       out_trade_no=params["out_trade_no"],
+                       gateway_trade_no=params["trade_no"], pid=params["pid"])
+    if (
+        len(params["pid"]) > 20
+        or len(params["trade_no"]) > 64
+        or len(params["out_trade_no"]) > 64
+        or len(params["trade_status"]) > 32
+        or len(params["type"]) > 16
+    ):
+        return _reject("REJECTED_FORMAT", "字段长度超限",
+                       out_trade_no=params["out_trade_no"],
+                       gateway_trade_no=params["trade_no"], pid=params["pid"])
     if params["sign_type"] != "MD5":
         return _reject("REJECTED_FORMAT", "sign_type 非 MD5",
                        out_trade_no=params["out_trade_no"],
@@ -1023,46 +1292,126 @@ def reconcile_attempt(
             "APPLIED_DUPLICATE_PAYMENT": "PAID_DUPLICATE_PAYMENT",
         }.get(outcome.disposition, outcome.disposition)
 
-    # 网关明确未付。期限已过 → 确定性关单：订单转 PAYMENT_EXPIRED、
-    # 锁名以资金安全口径释放（查单已证未付）；期限未过只记录。
+    # 网关明确未付。期限未过只记录；期限已过走订单级安全关单裁决
+    # （M-06）：本地期限只结束本地支付窗口，不构成资金安全证明——
+    # 须全部尝试当场确认未付才关单，且地址/容量不凭查单释放。
     deadline = order.get("payment_deadline")
     if deadline and parse_iso(deadline) <= now:
-        claim = claims_mod.get_claim(conn, order["normalized_address"])
-        expired = False
-        with immediate(conn):
-            cur = conn.execute(
-                "UPDATE orders SET order_status='PAYMENT_EXPIRED', "
-                "updated_at=?, version=version+1 WHERE order_no=? AND "
-                "order_status='PENDING_PAYMENT'",
-                (ts, order["order_no"]),
-            )
-            expired = cur.rowcount == 1
-            if expired:
-                _audit(conn, "PAYMENT_EXPIRED_BY_QUERY", order["order_no"],
-                       {"attempt_id": attempt_id}, now)
-        # 只有本轮确实把订单关掉，才许以资金安全口径释放锁名；
-        # 订单若已被并发推进（如已付款），绝不碰其锁。
-        if expired and claim is not None and claim["claim_status"] == "ACTIVE":
-            claims_mod.release_claim(
-                conn, order["normalized_address"], int(claim["version"]),
-                now, owner_ref=order["order_no"], funds_safe=True,
-            )
-        return "UNPAID_EXPIRED" if expired else "UNPAID"
+        if _expire_order_when_fully_unpaid(conn, client, order, now):
+            return "UNPAID_EXPIRED"
     return "UNPAID"
+
+
+def _expire_order_when_fully_unpaid(
+    conn: sqlite3.Connection,
+    client: CilipayClient,
+    order: dict,
+    now: datetime,
+) -> bool:
+    """订单级安全关单（M-06）。
+
+    逐一覆盖全部可能产生收款的尝试：确定失败/从未提交的视为不可
+    收款；SUBMITTED/UNKNOWN 必须当场查单确认未付（查单失败、应答
+    异常或金额/单号不全一律中止关单）；途中发现已付则按资金事件
+    处理并中止关单。全部确认后才把订单转 PAYMENT_EXPIRED，并将
+    锁名置 funds_unresolved 资金保护（防过期清扫释放/再售）、容量
+    预留保留——迟到付款继续走 LATE_PAYMENT_REVIEW，释放与回收归
+    生命周期批次按资金保护政策处置，绝不凭一次未付查询释放。
+    """
+    order_no = order["order_no"]
+    for attempt in list_attempts(conn, order_no):
+        status = attempt["attempt_status"]
+        if status == "PAID":
+            return False
+        if status == "FAILED":
+            continue
+        if status == "CREATED" and not attempt["submitted_at"]:
+            continue  # 从未提交：网关无此单，不可能产生收款
+        try:
+            result = client.query_order(
+                out_trade_no=attempt["out_trade_no"]
+            )
+        except GatewayError:
+            return False
+        if not result.ok:
+            return False
+        if result.paid:
+            if result.trade_no is None or result.amount_minor is None:
+                return False
+            _process_paid_event_convergent(
+                conn, source="QUERY",
+                out_trade_no=attempt["out_trade_no"],
+                gateway_trade_no=result.trade_no,
+                amount_minor=result.amount_minor,
+                pid=client.config.pid, gateway_status="1",
+                payload={
+                    "out_trade_no": attempt["out_trade_no"],
+                    "trade_no": result.trade_no,
+                    "status": "1",
+                    "money": format_money(result.amount_minor),
+                },
+                now=now,
+            )
+            return False  # 已收款：订单已被资金路径推进，不再关单
+    ts = utc_iso(now)
+    with immediate(conn):
+        cur = conn.execute(
+            "UPDATE orders SET order_status='PAYMENT_EXPIRED', "
+            "updated_at=?, version=version+1 WHERE order_no=? AND "
+            "order_status='PENDING_PAYMENT'",
+            (ts, order_no),
+        )
+        if cur.rowcount != 1:
+            return False
+        _audit(conn, "PAYMENT_EXPIRED_BY_QUERY", order_no,
+               {"basis": "ALL_ATTEMPTS_CONFIRMED_UNPAID"}, now)
+        claim = claims_mod.get_claim(conn, order["normalized_address"])
+        if (
+            claim is not None
+            and claim["claim_status"] == "ACTIVE"
+            and claim["claim_type"] == "CHECKOUT"
+        ):
+            claims_mod.set_funds_unresolved(
+                conn, order["normalized_address"], int(claim["version"]),
+                now,
+            )
+    return True
+
+
+def _alert_unresolved_once(
+    conn: sqlite3.Connection, order_no: str, attempt_id: str, now: datetime
+) -> None:
+    """过期订单的主动查单窗口（24 小时）结束后，未决资金尝试不得
+    静默消失（M-08）：登记一次人工对账责任，后续由人工/生命周期
+    批次处置；重复登记不产生新行。"""
+    exists = conn.execute(
+        "SELECT 1 FROM audit_events WHERE event_type='PAYMENT_MANUAL_REVIEW' "
+        "AND subject_ref=? AND detail_json LIKE '%UNRESOLVED_AFTER_WINDOW%'",
+        (order_no,),
+    ).fetchone()
+    if exists:
+        return
+    with immediate(conn):
+        _alert_manual_review(
+            conn, order_no, "UNRESOLVED_AFTER_WINDOW",
+            {"attempt_id": attempt_id}, now,
+        )
 
 
 def due_reconciliation_attempts(
     conn: sqlite3.Connection, now: datetime, limit: int = 100
 ) -> list[str]:
-    """按契约节奏选出到期应查单的尝试（§D 主动对账）：
-    支付后 15 分钟内未确认每 30–60 秒；期限届满必查一次；其后每小时。"""
+    """按契约节奏选出到期应查单的尝试（§D 主动对账＋M-08 完整性）：
+    支付后 15 分钟内未确认每 30–60 秒；期限届满必查一次；其后每小时。
+    覆盖全部未决资金尝试（SUBMITTED/UNKNOWN，含下单意图已落账的
+    崩溃遗留），不因订单已完成开户等状态停止核实其他未决付款；
+    已过期订单只在期限后 24 小时内继续查单（捕捉迟到付款，覆盖
+    网关通知重试梯度），窗口后仍未决的登记人工对账责任。"""
     rows = conn.execute(
         "SELECT a.id, a.created_at, a.last_query_at, o.payment_deadline, "
-        "o.order_status FROM payment_attempts a JOIN orders o "
+        "o.order_status, o.order_no FROM payment_attempts a JOIN orders o "
         "ON o.order_no = a.order_no "
         "WHERE a.attempt_status IN ('SUBMITTED', 'UNKNOWN') "
-        "AND o.order_status IN ('PENDING_PAYMENT', 'LATE_PAYMENT_REVIEW', "
-        "'PAYMENT_EXPIRED') "
         "ORDER BY a.created_at"
     ).fetchall()
     due: list[str] = []
@@ -1072,11 +1421,10 @@ def due_reconciliation_attempts(
         deadline = (
             parse_iso(row["payment_deadline"]) if row["payment_deadline"] else None
         )
-        # 已过期订单只在期限后 24 小时内继续查单（捕捉迟到付款，
-        # 覆盖网关通知重试梯度），其后不再无谓查询。
         if row["order_status"] == "PAYMENT_EXPIRED" and (
             deadline is None or now - deadline > timedelta(hours=24)
         ):
+            _alert_unresolved_once(conn, row["order_no"], row["id"], now)
             continue
         if deadline is not None and deadline <= now and (last is None or last < deadline):
             due.append(row["id"])  # 期限届满必查一次
@@ -1106,7 +1454,10 @@ def run_reconciliation(
 
 
 def daily_funds_summary(conn: sqlite3.Connection, day_prefix: str) -> dict:
-    """每日资金汇总核对（§D）：按处置统计当日事件与退款台账。"""
+    """每日资金汇总核对（§D＋M-08）：按处置统计当日事件与退款台账，
+    并给出明确聚合——真实收款只计已应用资金事件（APPLIED /
+    APPLIED_DUPLICATE_PAYMENT / APPLIED_LATE），重复通知金额绝不
+    计入收款总额，实际退款只计 SUCCEEDED。"""
     events = conn.execute(
         "SELECT disposition, COUNT(*) AS n, COALESCE(SUM(amount_minor), 0) "
         "AS total FROM payment_events WHERE received_at LIKE ? "
@@ -1118,11 +1469,30 @@ def daily_funds_summary(conn: sqlite3.Connection, day_prefix: str) -> dict:
         "AS total FROM refunds WHERE created_at LIKE ? GROUP BY refund_status",
         (day_prefix + "%",),
     ).fetchall()
+    event_map = {
+        r["disposition"]: {"count": r["n"], "total_minor": r["total"]}
+        for r in events
+    }
+    refund_map = {
+        r["refund_status"]: {"count": r["n"], "total_minor": r["total"]}
+        for r in refunds
+    }
+    received_total = sum(
+        event_map.get(d, {}).get("total_minor", 0)
+        for d in ("APPLIED", "APPLIED_DUPLICATE_PAYMENT", "APPLIED_LATE")
+    )
+    rejected_count = sum(
+        v["count"] for k, v in event_map.items() if k.startswith("REJECTED")
+    )
     return {
-        "events": {r["disposition"]: {"count": r["n"], "total_minor": r["total"]}
-                   for r in events},
-        "refunds": {r["refund_status"]: {"count": r["n"], "total_minor": r["total"]}
-                    for r in refunds},
+        "events": event_map,
+        "refunds": refund_map,
+        "received_total_minor": received_total,
+        "duplicate_notice_count": event_map.get("DUPLICATE", {}).get("count", 0),
+        "rejected_count": rejected_count,
+        "refunded_total_minor": refund_map.get("SUCCEEDED", {}).get(
+            "total_minor", 0
+        ),
     }
 
 
@@ -1202,23 +1572,36 @@ def _create_refund_row(
     return refund_id
 
 
-def _paid_attempt_for_order(conn: sqlite3.Connection, order_no: str) -> dict | None:
+def _applied_event_for_order(
+    conn: sqlite3.Connection, order_no: str
+) -> dict | None:
+    """订单的原始已应用资金事件（权益退款的绑定对象，M-05）：退款
+    定位一律以资金事件为准，不再按尝试 paid_at 猜测原始交易。"""
     row = conn.execute(
-        "SELECT * FROM payment_attempts WHERE order_no=? AND "
-        "attempt_status='PAID' ORDER BY paid_at LIMIT 1",
+        "SELECT * FROM payment_events WHERE order_no=? AND "
+        "disposition='APPLIED' ORDER BY created_at LIMIT 1",
         (order_no,),
     ).fetchone()
     return dict(row) if row is not None else None
 
 
-def _entitlement_refunded_minor(conn: sqlite3.Connection, order_no: str) -> int:
-    row = conn.execute(
-        "SELECT COALESCE(SUM(amount_minor), 0) AS total FROM refunds WHERE "
-        "order_no=? AND kind='ENTITLEMENT' AND refund_status IN "
-        "('PENDING_REVIEW', 'APPROVED', 'EXECUTING', 'SUCCEEDED')",
+def _reserved_entitlement_minor(
+    conn: sqlite3.Connection,
+    order_no: str,
+    exclude_refund_id: str | None = None,
+) -> int:
+    """权益退款已占用额度（M-05）：已成功＋待审核＋已批准＋执行中＋
+    结果未知（MANUAL_REVIEW）全部计入；网关明确失败（FAILED）与
+    政策拒绝（REJECTED）不占用。"""
+    rows = conn.execute(
+        "SELECT id, amount_minor FROM refunds WHERE order_no=? AND "
+        "kind='ENTITLEMENT' AND refund_status IN ('PENDING_REVIEW', "
+        "'APPROVED', 'EXECUTING', 'MANUAL_REVIEW', 'SUCCEEDED')",
         (order_no,),
-    ).fetchone()
-    return int(row["total"])
+    ).fetchall()
+    return sum(
+        int(r["amount_minor"]) for r in rows if r["id"] != exclude_refund_id
+    )
 
 
 def request_refund(
@@ -1255,18 +1638,26 @@ def request_refund(
         raise ValueError("订单无可退的已付资金")
     if reason_category == "NOT_PROVISIONED" and order["fulfillment_status"] == "COMPLETED":
         raise ValueError("订单已开通完成，与未开通退款类别矛盾")
-    remaining = order["amount_minor"] - _entitlement_refunded_minor(conn, order_no)
-    if amount_minor > remaining:
-        raise ValueError(f"退款金额超过可退余额（{remaining} 分）")
-    attempt = _paid_attempt_for_order(conn, order_no)
+    applied = _applied_event_for_order(conn, order_no)
+    if applied is None:
+        raise ValueError("订单无已应用的资金事实，不得发起权益退款")
     with immediate(conn):
+        # 余额计算与建行同一事务（M-05）：以事务内当前资金事实为准，
+        # 并发申请被写锁串行化，累计绝不超额。退款绑定原始 APPLIED
+        # 事件（交易号/尝试/商户订单号全取事件原值，不按时间猜测）。
+        remaining = order["amount_minor"] - _reserved_entitlement_minor(
+            conn, order_no
+        )
+        if amount_minor > remaining:
+            raise ValueError(f"退款金额超过可退余额（{remaining} 分）")
         refund_id = _create_refund_row(
             conn, order=order, kind="ENTITLEMENT",
             reason_category=reason_category, amount_minor=amount_minor,
             requested_by=requested_by, now=now,
-            attempt_id=attempt["id"] if attempt else None,
-            out_trade_no=attempt["out_trade_no"] if attempt else None,
-            gateway_trade_no=attempt["gateway_trade_no"] if attempt else None,
+            payment_event_id=applied["id"],
+            attempt_id=applied["attempt_id"],
+            out_trade_no=applied["out_trade_no"],
+            gateway_trade_no=applied["gateway_trade_no"],
         )
         conn.execute(
             "UPDATE orders SET refund_status='PENDING', updated_at=?, "
@@ -1284,15 +1675,28 @@ def approve_refund(
     *,
     decision_reason: str | None = None,
 ) -> dict:
-    """审核通过（PENDING_REVIEW/FAILED 可批）：权益退款同步推进订单
+    """审核通过（PENDING_REVIEW/FAILED/MANUAL_REVIEW 可批）：
+    MANUAL_REVIEW 是结果未知退款经明确对账后的重新批准路径。
+    批准在事务内按当前资金事实重验余额（M-05：FAILED/MANUAL_REVIEW
+    重批不得与已成功/在途退款叠加超额）。权益退款同步推进订单
     资金状态到 REFUND_PENDING（重复付款退款不动订单主状态）。"""
     refund = get_refund(conn, refund_id)
     if refund is None:
         raise ValueError("退款单不存在")
-    if refund["refund_status"] not in ("PENDING_REVIEW", "FAILED"):
+    if refund["refund_status"] not in ("PENDING_REVIEW", "FAILED", "MANUAL_REVIEW"):
         raise ValueError(f"退款单状态 {refund['refund_status']} 不可批准")
     ts = utc_iso(now)
     with immediate(conn):
+        if refund["kind"] == "ENTITLEMENT":
+            order = orders_mod.get_order(conn, refund["order_no"])
+            assert order is not None
+            others = _reserved_entitlement_minor(
+                conn, refund["order_no"], exclude_refund_id=refund_id
+            )
+            if others + refund["amount_minor"] > order["amount_minor"]:
+                raise ValueError(
+                    "重验余额不足：与其他已退/在途退款叠加将超额，拒绝批准"
+                )
         conn.execute(
             "UPDATE refunds SET refund_status='APPROVED', decided_by=?, "
             "decision_reason=?, gateway_msg=NULL, updated_at=?, "
@@ -1318,9 +1722,14 @@ def execute_refund(
     refund_id: str,
     now: datetime,
 ) -> dict:
-    """执行退款（调 cilipay act=refund）。网关明确失败/权限未开 →
-    FAILED 并留原因（绝不冒充已退）；传输异常 → 保持 APPROVED 待重试
-    并记 MANUAL_REVIEW 告警（结果未知，先对账再动）。"""
+    """执行退款（调 cilipay act=refund，M-04/M-05）。
+
+    执行权在写事务内以状态＋代次条件原子领取：只有领取者可发起
+    远端退款，并发执行最多一次远端请求。领取前再确认额度与原始
+    交易绑定仍有效。网关明确失败 → FAILED 留原因（可重批再执行）；
+    传输异常/响应不完整 → 结果未知，进 MANUAL_REVIEW 不可自动
+    重试（Epay 退款无本地幂等键，重复发出可能二次退款），须经
+    明确对账后重新批准才可再执行。网关消息落库前脱敏（M-09）。"""
     refund = get_refund(conn, refund_id)
     if refund is None:
         raise ValueError("退款单不存在")
@@ -1330,11 +1739,34 @@ def execute_refund(
         raise ValueError("退款单缺原单定位信息")
     ts = utc_iso(now)
     with immediate(conn):
-        conn.execute(
+        if refund["kind"] == "ENTITLEMENT":
+            order = orders_mod.get_order(conn, refund["order_no"])
+            assert order is not None
+            if (
+                _reserved_entitlement_minor(conn, refund["order_no"])
+                > order["amount_minor"]
+            ):
+                raise ValueError("执行前重验失败：累计退款将超额")
+            if refund["payment_event_id"]:
+                bound = conn.execute(
+                    "SELECT disposition, amount_minor FROM payment_events "
+                    "WHERE id=?",
+                    (refund["payment_event_id"],),
+                ).fetchone()
+                if (
+                    bound is None
+                    or bound["disposition"] != "APPLIED"
+                    or refund["amount_minor"] > int(bound["amount_minor"])
+                ):
+                    raise ValueError("执行前重验失败：原始交易绑定失效")
+        cur = conn.execute(
             "UPDATE refunds SET refund_status='EXECUTING', updated_at=?, "
-            "version=version+1 WHERE id=?",
-            (ts, refund_id),
+            "version=version+1 WHERE id=? AND refund_status='APPROVED' "
+            "AND version=?",
+            (ts, refund_id, int(refund["version"])),
         )
+        if cur.rowcount != 1:
+            raise ValueError("退款执行权已被他人领取或状态已变")
     try:
         result = client.refund(
             out_trade_no=refund["out_trade_no"] or "",
@@ -1344,24 +1776,33 @@ def execute_refund(
     except GatewayError as exc:
         with immediate(conn):
             conn.execute(
-                "UPDATE refunds SET refund_status='APPROVED', updated_at=?, "
-                "version=version+1 WHERE id=?",
-                (utc_iso(now), refund_id),
+                "UPDATE refunds SET refund_status='MANUAL_REVIEW', "
+                "gateway_msg=?, updated_at=?, version=version+1 WHERE id=?",
+                (
+                    _redact(
+                        f"退款结果未知：{type(exc).__name__}",
+                        client.config.key,
+                    ),
+                    utc_iso(now),
+                    refund_id,
+                ),
             )
             _alert_manual_review(
                 conn, refund["order_no"], "REFUND_RESULT_UNKNOWN",
-                {"refund_id": refund_id, "error": str(exc)}, now)
+                {"refund_id": refund_id,
+                 "error": _redact(str(exc), client.config.key)}, now)
         return get_refund(conn, refund_id)  # type: ignore[return-value]
 
     order = orders_mod.get_order(conn, refund["order_no"])
     assert order is not None
+    msg = _redact(result.msg, client.config.key)
     with immediate(conn):
         if result.ok:
             conn.execute(
                 "UPDATE refunds SET refund_status='SUCCEEDED', "
                 "gateway_msg=?, executed_at=?, updated_at=?, "
                 "version=version+1 WHERE id=?",
-                (result.msg, ts, ts, refund_id),
+                (msg, ts, ts, refund_id),
             )
             if refund["kind"] == "ENTITLEMENT":
                 succeeded = conn.execute(
@@ -1400,7 +1841,7 @@ def execute_refund(
             conn.execute(
                 "UPDATE refunds SET refund_status='FAILED', "
                 "gateway_msg=?, updated_at=?, version=version+1 WHERE id=?",
-                (result.msg, ts, refund_id),
+                (msg, ts, refund_id),
             )
             if refund["kind"] == "ENTITLEMENT":
                 conn.execute(

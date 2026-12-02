@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sales_api import claims, orders, verification
+from sales_api import capacity, claims, credentials, orders, verification
 from sales_api.payments import GatewayError, epay_sign
 
 from conftest import NOW, fresh_empty_sync
@@ -12,6 +12,25 @@ from conftest import NOW, fresh_empty_sync
 PID = "2001"
 KEY = "test-merchant-key-0123456789abcdef"
 QUOTA = 20_000_000_000
+BUYER_PASSWORD = "Buyer-Pass-12345"
+
+
+class FakeDisk:
+    def total_bytes(self) -> int:
+        return 2_000_000_000_000
+
+    def used_bytes(self) -> int:
+        return 100_000_000_000
+
+
+def make_inputs(now: datetime = NOW) -> capacity.AdmissionInputs:
+    return capacity.AdmissionInputs(
+        committed_quota_bytes=0,
+        host_ok=True,
+        backup_ok=True,
+        relay_ok=True,
+        observed_at=now,
+    )
 
 
 class FakeGateway:
@@ -78,9 +97,21 @@ def make_unpaid_order(
     now: datetime = NOW,
     deadline_minutes: int = 15,
 ) -> str:
-    """组装待支付订单＋正式锁名（CHECKOUT，绑定订单）。"""
+    """组装真实下单链落点：待支付订单＋正式锁名（CHECKOUT，绑定
+    订单）＋已验证恢复身份＋容量预留（RESERVED，绑定订单）＋凭据
+    预置。支付确认后可直接驱动 SALES-02 开户 Saga，无需夹具再预
+    标任何已付状态（M-02 关闭断言的基座）。"""
     fresh_empty_sync(conn, now)
     customer = verification.create_customer(conn, now)
+    identity = verification.get_or_create_identity(
+        conn, customer, f"recovery-{address}@example.com", now
+    )
+    token = verification.start_verification(conn, identity["id"], now)
+    assert verification.confirm_verification(conn, token, now) == identity["id"]
+    result, rid = capacity.admit_and_reserve(
+        conn, address, QUOTA, FakeDisk(), make_inputs(now), now
+    )
+    assert result.admitted, result.reason
     order_no = orders.create_order(
         conn,
         customer_id=customer,
@@ -92,11 +123,15 @@ def make_unpaid_order(
         currency="CNY",
         quota_bytes=QUOTA,
         idempotency_key=f"idem-{address}-{amount_minor}",
+        recovery_identity_id=identity["id"],
+        capacity_reservation_id=rid,
         now=now,
         payment_deadline=now + timedelta(minutes=deadline_minutes),
     )
     result = claims.create_claim(conn, address, now, order_id=order_no)
     assert result.ok, result
+    phc = credentials.hash_password(BUYER_PASSWORD, "pbkdf2-sha256")
+    credentials.store_preset(conn, order_no, phc, now)
     return order_no
 
 

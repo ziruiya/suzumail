@@ -10,6 +10,7 @@
 - `sales_api/app.py`：落地 `GET|POST /api/v1/payments/cilipay/notify`（商户配置只从环境变量 SALES_CILIPAY_PID/KEY/API_BASE 注入，未配置一律回 fail）。
 - 测试：`tests/test_sales03_payments.py`、`tests/test_sales03_refunds.py`、`tests/payment_fixtures.py`（假网关）。
 - 未做（按批界）：新 pid 未在 cilipay 生产开设（准备清单在部署侧 research/sales-03-pid-prep-20261202.md，待父级确认后执行）；J-02 真金实测不在本批。
+- 返工 R1 附记（接管收尾，GPT R1 裁决 M-01～M-09）：资金事件全程单一写事务（不同交易并发收敛为一应用＋一重复付款）；付款事务内同步锁名转 PAID_PROVISIONING＋容量预留转 PAID、归属异常进人工状态不入队；重复判定全量资金身份核验（收敛包装共用同一函数）＋mapi 登记交易号绑定；退款原子领取执行权、结果未知进 MANUAL_REVIEW 不自动重试、余额事务内重验＋绑原始 APPLIED 事件；关单须全部尝试当场确认未付且不凭查单释放地址/容量（锁名转资金保护）；尝试 UNKNOWN 先对账/禁换号、下单意图预标记、对账覆盖全部未决尝试与已完成订单、每日汇总分列真实收款/重复通知/实际退款；HTTP 入口拒绝重复参数、异常统一回 fail、网关消息脱敏。测试增至 `tests/test_sales03_rework_r1.py`（22 项关闭断言）＋并发三景，全量 215 passed（本机＋UMIDORI 双环境）。
 
 ## SALES-01 批次范围（本目录当前状态）
 

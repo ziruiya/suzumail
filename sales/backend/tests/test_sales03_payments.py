@@ -313,8 +313,16 @@ def test_reconcile_expires_after_deadline_then_late_payment(conn):
     assert outcome == "UNPAID_EXPIRED"
     order = orders.get_order(conn, order_no)
     assert order["order_status"] == "PAYMENT_EXPIRED"
+    # M-06：关单只结束本地窗口——地址不凭查单释放，锁名转资金保护
+    # （funds_unresolved），容量预留同样保留，待生命周期批次处置
     claim = claims.get_claim(conn, "buyer01")
-    assert claim["claim_status"] != "ACTIVE"  # 查单证未付后才释放
+    assert claim["claim_status"] == "ACTIVE"
+    assert claim["funds_unresolved"] == 1
+    reservation = conn.execute(
+        "SELECT status FROM capacity_reservations WHERE id=?",
+        (order["capacity_reservation_id"],),
+    ).fetchone()
+    assert reservation["status"] == "RESERVED"
     # 迟到付款到达：落账进复核，不自动开户、不抢占
     fake.pay(attempt["out_trade_no"])
     trade_no = fake.orders[attempt["out_trade_no"]]["trade_no"]
@@ -368,6 +376,14 @@ def test_notify_endpoint_roundtrip(tmp_path):
     app = create_app(db_path, payment_config=CONFIG)
     conn = db_mod.connect(db_path)
     try:
+        # 与 conftest 同口径备种子（运营已显式开启销售）
+        from sales_api import capacity, pricing, reserved
+
+        pricing.seed_pricing(conn)
+        reserved.seed_reserved(conn, NOW)
+        capacity.seed_plan(conn)
+        capacity.seed_capacity_config(conn)
+        capacity.set_config(conn, "sales_enabled", "true")
         order_no = make_unpaid_order(conn)
     finally:
         conn.close()

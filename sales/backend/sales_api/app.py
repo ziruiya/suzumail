@@ -2,9 +2,11 @@
 
 SALES-01 只提供内部健康检查；业务能力以 Python API 形式由各模块提供。
 SALES-03 落地支付回调端点 /api/v1/payments/cilipay/notify（§D 回调
-口径）：处理成功原样返回字符串 success，其余返回 fail 让网关重试；
-响应只依赖本地落账，远在 10 秒重试门槛内。/api/v1/sales/* 公开业务
-接口随 SALES-04 前端批次落地。
+口径）：处理成功原样返回字符串 success，其余一律返回 fail 让网关
+重试——包括参数集合非法（重复字段/GET-POST 冲突，M-09）与处理
+异常（持久化失败绝不回 success，HTTP 入口不裸抛 500）。响应耗时
+以测试实测为准（见 tests 的端点计时断言），不在注释里预支结论。
+/api/v1/sales/* 公开业务接口随 SALES-04 前端批次落地。
 """
 
 from __future__ import annotations
@@ -54,16 +56,32 @@ def create_app(
         config = payment_config or payment_config_from_env()
         if config is None:
             return PlainTextResponse("fail")
-        params: dict[str, str] = dict(request.query_params)
+        # 原始参数集合严格校验（M-09）：转字典前先查重复字段——同一
+        # 请求出现多个 money/trade_no/pid 等重复参数，或同名字段在
+        # GET 与 POST 冲突，一律拒绝（fail），绝不靠字典覆盖后验签。
+        query_items = request.query_params.multi_items()
+        query_keys = [k for k, _ in query_items]
+        if len(set(query_keys)) != len(query_keys):
+            return PlainTextResponse("fail")
+        params: dict[str, str] = dict(query_items)
         if request.method == "POST":
             form = await request.form()
-            for k, v in form.items():
-                params.setdefault(str(k), str(v))
+            form_items = [(str(k), str(v)) for k, v in form.multi_items()]
+            form_keys = [k for k, _ in form_items]
+            if len(set(form_keys)) != len(form_keys):
+                return PlainTextResponse("fail")
+            if any(k in params for k in form_keys):
+                return PlainTextResponse("fail")
+            params.update(form_items)
         conn = connect(db_path)
         try:
             body, _outcome = handle_notify(
                 conn, config, params, datetime.now(timezone.utc)
             )
+        except Exception:
+            # 持久化失败/处理异常：绝不回 success，统一 fail 让网关
+            # 按重试梯度重发（资金事实未落账前不确认收款）。
+            return PlainTextResponse("fail")
         finally:
             conn.close()
         return PlainTextResponse(body)
