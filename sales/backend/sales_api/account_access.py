@@ -171,6 +171,15 @@ def issue_token(
     token_id = uuid.uuid4().hex
     expires = utc_iso(now + timedelta(seconds=TOKEN_TTL_SECONDS))
     with immediate(conn):
+        account_row = conn.execute(
+            "SELECT credential_generation FROM mail_accounts WHERE id=?",
+            (account_id,),
+        ).fetchone()
+        credential_generation = (
+            int(account_row["credential_generation"])
+            if account_row is not None
+            else 0
+        )
         old = conn.execute(
             "SELECT id FROM account_access_tokens WHERE account_id=? "
             "AND purpose=? AND consumed_at IS NULL",
@@ -185,12 +194,14 @@ def issue_token(
         )
         conn.execute(
             "INSERT INTO account_access_tokens (id, account_id, "
-            "recovery_identity_id, purpose, ownership_epoch, token_hash, "
+            "recovery_identity_id, purpose, ownership_epoch, "
+            "credential_generation, token_hash, "
             "expires_at, consumed_at, failed_attempts, created_at) VALUES "
-            "(?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)",
+            "(?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?)",
             (
                 token_id, account_id, recovery_identity_id, purpose,
-                int(ownership_epoch), _token_hash(token), expires, ts,
+                int(ownership_epoch), credential_generation,
+                _token_hash(token), expires, ts,
             ),
         )
         # Outbox 调度器核验用镜像（状态以本表为准，消费时同事务同步）
@@ -295,6 +306,54 @@ def consume_token(conn: sqlite3.Connection, token_id: str, now: datetime) -> boo
             return False
         _consume_locked(conn, token_id, now)
     return True
+
+
+def claim_for_execution(
+    conn: sqlite3.Connection, token_id: str, now: datetime
+) -> bool:
+    """一次性执行权的原子领取（SALES-04 R3 / M-02-R1）：在同一个
+    immediate 事务内重新核验令牌状态（未消费/未过期/失败未超限）与
+    账户当前绑定（ownership_epoch、当前恢复身份、凭据代次），全过
+    才消费并取得执行权。调用方此前的读取不构成依据——绑定在领取
+    瞬间以库内当前值为准。"""
+    with immediate(conn):
+        token = conn.execute(
+            "SELECT * FROM account_access_tokens WHERE id=?", (token_id,)
+        ).fetchone()
+        if token is None:
+            return False
+        if token_state(dict(token), now) != STATE_VALID:
+            return False
+        account = conn.execute(
+            "SELECT ownership_epoch, recovery_identity_id, "
+            "credential_generation FROM mail_accounts WHERE id=?",
+            (token["account_id"],),
+        ).fetchone()
+        if account is None:
+            return False
+        if int(account["ownership_epoch"]) != int(token["ownership_epoch"]):
+            return False
+        if account["recovery_identity_id"] != token["recovery_identity_id"]:
+            return False
+        if int(account["credential_generation"]) != int(
+            token["credential_generation"]
+        ):
+            return False
+        _consume_locked(conn, token_id, now)
+    return True
+
+
+def bump_credential_generation(
+    conn: sqlite3.Connection, account_id: str, now: datetime
+) -> None:
+    """改密成功后递增凭据代次：此前签发的全部访问令牌随之失效
+    （M-02-R1 的等效凭据失效机制，与 ownership_epoch 分工）。"""
+    with immediate(conn):
+        conn.execute(
+            "UPDATE mail_accounts SET credential_generation="
+            "credential_generation+1, updated_at=? WHERE id=?",
+            (utc_iso(now), account_id),
+        )
 
 
 def account_for_address(

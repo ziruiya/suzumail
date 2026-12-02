@@ -339,7 +339,8 @@ def test_m07_display_state_matrix():
     assert sf._display_state(_order_dict(payment_status="PARTIALLY_REFUNDED")) == "partially_refunded"
     assert sf._display_state(_order_dict(refund_status="REFUNDED")) == "refunded"
     assert sf._display_state(_order_dict(order_status="LATE_PAYMENT_REVIEW")) == "late_payment_review"
-    assert sf._display_state(_order_dict(), "UNKNOWN") == "confirming"
+    assert sf._display_state(_order_dict(), True) == "confirming"
+    assert sf._display_state(_order_dict(payment_status="UNKNOWN")) == "confirming"
     assert sf._display_state(
         _order_dict(order_type="RENEWAL", payment_status="PAID")
     ) == "renewal_pending"

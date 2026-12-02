@@ -424,6 +424,11 @@
   overflow-wrap: anywhere;
   margin-bottom: 12px;
 }
+.qr-img-wrap {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 12px;
+}
 
 /* ---------- 结果页（UI-10） ---------- */
 .result-col {

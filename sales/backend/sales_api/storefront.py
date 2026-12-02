@@ -27,6 +27,7 @@ from . import availability as availability_mod
 from . import capacity as capacity_mod
 from . import claims as claims_mod
 from . import credentials as credentials_mod
+from . import inventory as inventory_mod
 from . import orders as orders_mod
 from . import payments as payments_mod
 from . import pricing as pricing_mod
@@ -141,6 +142,9 @@ def availability_view(
             and not claim.get("funds_unresolved")
             and claim["expires_at"] is not None
             and parse_iso(claim["expires_at"]) > now
+            # 本人预锁只豁免该锁自身造成的占用：库存投影已过期等
+            # 其他硬门不被覆盖（M-05-R1）——投影不新鲜时不放行
+            and inventory_mod.is_fresh(conn, now)
         ):
             status = availability_mod.AVAILABLE
     if status == availability_mod.INVALID:
@@ -185,8 +189,17 @@ def start_preclaim(
     if name is None:
         raise StorefrontError(ERR_INVALID_NAME)
     # 释放旧锁＋建新锁＋保存会话在同一事务内原子编排（M-05）：同会话
-    # 并发请求不得产生多个有效预锁或互相覆盖会话记录。
+    # 并发请求不得产生多个有效预锁或互相覆盖会话记录。事务内先重读
+    # 库内最新会话再决策，不用事务外传入的旧快照（M-05-R1）。
     with immediate(conn):
+        fresh = get_session(conn, session["_id"], now)
+        if fresh is not None:
+            for key in list(session.keys()):
+                if key != "_id":
+                    session.pop(key, None)
+            session.update(
+                {k: v for k, v in fresh.items() if k != "_id"}
+            )
         held = session.get("preclaim")
         if held and held["name"] != name:
             row = claims_mod.get_claim(conn, held["name"])
@@ -247,6 +260,8 @@ def start_recovery_verification(
         session["customer_id"] = customer_id
     identity = verification_mod.get_or_create_identity(conn, customer_id, email_norm, now)
     session["recovery_identity_id"] = identity["id"]
+    if verification_mod.is_verified(identity):
+        session["customer_verified"] = True
     save_session(conn, session, now)
     if verification_mod.is_verified(identity):
         return {"identity_id": identity["id"], "verified": True}
@@ -269,6 +284,8 @@ def confirm_recovery_verification(
     identity = verification_mod.get_identity(conn, identity_id)
     if identity is not None:
         session["customer_id"] = identity["customer_id"]
+        # 已验证身份才构成订单授权的客户绑定（M-01-R1）
+        session["customer_verified"] = True
     save_session(conn, session, now)
     return {"identity_id": identity_id, "verified": True}
 
@@ -404,6 +421,7 @@ def create_purchase_order(
         )
         credentials_mod.store_preset(conn, order_no, phc, now)
         session["customer_id"] = customer_id
+        session["customer_verified"] = True
         session.pop("preclaim", None)
         save_session(conn, session, now)
     return order_view(conn, order_no, now, session=session)
@@ -412,7 +430,7 @@ def create_purchase_order(
 # ----------------------------------------------------------------- 订单视图
 
 
-def _display_state(order: dict, latest_attempt_status: str | None = None) -> str:
+def _display_state(order: dict, attempt_unresolved: bool = False) -> str:
     """四组状态 → 页面状态（SALES-04 返工 M-07：按 SALES-03 实际枚举
     建矩阵，如实折叠不掩盖）。
 
@@ -448,8 +466,9 @@ def _display_state(order: dict, latest_attempt_status: str | None = None) -> str
         if order["order_type"] == "RENEWAL" and order["fulfillment_status"] == "NOT_STARTED":
             return "renewal_pending"
         return "provisioning"
-    if latest_attempt_status == "UNKNOWN":
-        # 资金结果未确认：冻结文案，禁止诱导重复支付（M-07）
+    if attempt_unresolved or order["payment_status"] == "UNKNOWN":
+        # 资金结果未确认（任一尝试 UNKNOWN/SUBMITTING 或订单级
+        # UNKNOWN，M-07-R1）：冻结文案，禁止诱导重复支付
         return "confirming"
     if order["order_status"] in ("PAYMENT_EXPIRED",):
         return "expired"
@@ -458,9 +477,13 @@ def _display_state(order: dict, latest_attempt_status: str | None = None) -> str
     return "unpaid"
 
 
-def _session_owns_order(session: dict | None, order: dict) -> bool:
-    """订单访问授权（M-01）：会话须以建单会话、客户或续租账户绑定
-    之一命中订单归属；session=None 是内部调用（不受限）。"""
+def _session_owns_order(
+    session: dict | None, order: dict, now: datetime | None = None
+) -> bool:
+    """订单访问授权（M-01／M-01-R1）：会话须以建单会话、已验证客户
+    或有效期内续租授权绑定之一命中订单归属；session=None 是内部
+    调用（不受限）。仅登记过未验证恢复身份的 customer_id 不构成
+    授权——customer 分支要求会话带 customer_verified 标记。"""
     if session is None:
         return True
     if (
@@ -468,14 +491,23 @@ def _session_owns_order(session: dict | None, order: dict) -> bool:
         and order["checkout_session_id"] == session.get("_id")
     ):
         return True
-    if session.get("customer_id") and order.get("customer_id") == session["customer_id"]:
+    if (
+        session.get("customer_verified")
+        and session.get("customer_id")
+        and order.get("customer_id") == session["customer_id"]
+    ):
         return True
     if (
         session.get("renewal_account_id")
         and order.get("account_id")
         and order["account_id"] == session["renewal_account_id"]
     ):
-        return True
+        # 续租授权分支执行 30 分钟有效期（M-01-R1）：过期即不授权
+        grant = session.get("renewal_grant_expires_at")
+        if grant and now is not None and parse_iso(grant) > now:
+            return True
+        if grant and now is None:
+            return True
     return False
 
 
@@ -486,11 +518,13 @@ def order_view(
     session: dict | None = None,
 ) -> dict:
     order = orders_mod.get_order(conn, order_no)
-    if order is None or not _session_owns_order(session, order):
+    if order is None or not _session_owns_order(session, order, now):
         # 未归属一律按不存在处理，不泄露订单存在性（M-01）
         raise StorefrontError(ERR_NOT_FOUND)
     attempts = payments_mod.list_attempts(conn, order_no)
-    latest_attempt_status = attempts[-1]["attempt_status"] if attempts else None
+    attempt_unresolved = any(
+        a["attempt_status"] in ("UNKNOWN", "SUBMITTING") for a in attempts
+    )
     view = {
         "order_no": order["order_no"],
         "order_type": order["order_type"],
@@ -499,7 +533,7 @@ def order_view(
         "amount_minor": int(order["amount_minor"]),
         "currency": order["currency"],
         "duration_months": int(order["duration_months"]),
-        "state": _display_state(order, latest_attempt_status),
+        "state": _display_state(order, attempt_unresolved),
         "order_status": order["order_status"],
         "payment_status": order["payment_status"],
         "fulfillment_status": order["fulfillment_status"],
@@ -553,19 +587,35 @@ def start_payment_attempt(
     （容量预留/凭据预置/锁名绑定缺一）的订单不得向网关发起支付。
     """
     order = orders_mod.get_order(conn, order_no)
-    if order is None or not _session_owns_order(session, order):
+    if order is None or not _session_owns_order(session, order, now):
         raise StorefrontError(ERR_NOT_FOUND)
     if order["order_type"] == "PURCHASE":
+        # 核真实行状态而非引用字段（M-03-R1）：预留行须真实存在且
+        # RESERVED、凭据预置须仍 STORED 未销毁、锁名须 ACTIVE 且在
+        # 有效期内并绑定本单
+        reservation = None
+        if order.get("capacity_reservation_id"):
+            reservation = conn.execute(
+                "SELECT status FROM capacity_reservations WHERE id=?",
+                (order["capacity_reservation_id"],),
+            ).fetchone()
         preset = conn.execute(
-            "SELECT 1 FROM credential_presets WHERE order_id=?",
+            "SELECT state FROM credential_presets WHERE order_id=?",
             (order_no,),
         ).fetchone()
         claim = claims_mod.get_claim(conn, order["normalized_address"])
         complete = bool(
-            order.get("capacity_reservation_id")
+            reservation is not None
+            and reservation["status"] == "RESERVED"
             and preset is not None
+            and preset["state"] == "STORED"
             and claim is not None
             and claim.get("order_id") == order_no
+            and claim["claim_status"] == "ACTIVE"
+            and (
+                claim["expires_at"] is None
+                or parse_iso(claim["expires_at"]) > now
+            )
         )
         if not complete:
             raise StorefrontError(ERR_STATE)
@@ -620,39 +670,78 @@ def _email_bucket_subject(found, name: str) -> str:
     return f"addr:{digest}"
 
 
+def _access_request(
+    conn: sqlite3.Connection,
+    *,
+    prefix: str,
+    purpose: str,
+    raw_address: str,
+    client_ip: str,
+    now: datetime,
+) -> str:
+    """找回/续租统一受理编排（M-06／M-06-R1）：单一事务内完成限流
+    核查、记账与令牌签发。
+
+    - 公开额度（地址桶、IP 桶）决定对外结果：超限回 'rate_limited'。
+    - 隐藏恢复邮箱额度与重发冷却只决定内部是否真发，绝不改变对外
+      受理结果——跨地址请求无法从 429 差异推断账户/邮箱关联。
+    """
+    name = _local_part(raw_address) or ""
+    found = _account_and_identity(conn, raw_address)
+    public_checks = [
+        (f"{prefix}_addr", name, access_mod.RESET_LIMITS_ADDR),
+        (f"{prefix}_ip", client_ip, access_mod.RESET_LIMITS_IP),
+    ]
+    email_subject = _email_bucket_subject(found, name)
+    with immediate(conn):
+        for bucket, subject, limits in public_checks:
+            if not access_mod.within_limits(conn, bucket, subject, limits, now):
+                return "rate_limited"
+        may_issue = access_mod.within_limits(
+            conn, f"{prefix}_email", email_subject,
+            access_mod.RESET_LIMITS_EMAIL, now,
+        )
+        if may_issue:
+            last = access_mod.last_event_at(conn, f"{prefix}_addr", name)
+            if (
+                last is not None
+                and (now - last).total_seconds()
+                < access_mod.RESEND_COOLDOWN_SECONDS
+            ):
+                may_issue = False
+        for bucket, subject, _limits in public_checks:
+            access_mod.record_event(conn, bucket, subject, now)
+        if found is not None and may_issue:
+            account, identity = found
+            access_mod.issue_token(
+                conn,
+                account_id=account["id"],
+                recovery_identity_id=identity["id"],
+                ownership_epoch=int(account["ownership_epoch"]),
+                purpose=purpose,
+                recipient_email=identity["email"],
+                address=f"{name}@{DOMAIN}",
+                now=now,
+            )
+            access_mod.record_event(
+                conn, f"{prefix}_email", email_subject, now
+            )
+    return "accepted"
+
+
 def request_renewal_access(
     conn: sqlite3.Connection, raw_address: str, client_ip: str, now: datetime
 ) -> str:
-    """续租身份确认请求：统一受理（不披露账户是否存在）；超限回
-    'rate_limited'，其余一律 'accepted'。限流原子获取（M-06），续租
-    同样执行恢复邮箱额度保护。"""
-    name = _local_part(raw_address) or ""
-    found = _account_and_identity(conn, raw_address)
-    checks = [
-        ("renewal_addr", name, access_mod.RESET_LIMITS_ADDR),
-        ("renewal_email", _email_bucket_subject(found, name),
-         access_mod.RESET_LIMITS_EMAIL),
-        ("renewal_ip", client_ip, access_mod.RESET_LIMITS_IP),
-    ]
-    acquired, may_issue = access_mod.try_acquire_limits(
-        conn, checks, now,
-        cooldown_bucket="renewal_addr", cooldown_subject=name,
+    """续租身份确认请求：统一受理（不披露账户是否存在）；公开额度
+    超限回 'rate_limited'，其余一律 'accepted'。"""
+    return _access_request(
+        conn,
+        prefix="renewal",
+        purpose=access_mod.PURPOSE_RENEWAL_ACCESS,
+        raw_address=raw_address,
+        client_ip=client_ip,
+        now=now,
     )
-    if not acquired:
-        return "rate_limited"
-    if found is not None and may_issue:
-        account, identity = found
-        access_mod.issue_token(
-            conn,
-            account_id=account["id"],
-            recovery_identity_id=identity["id"],
-            ownership_epoch=int(account["ownership_epoch"]),
-            purpose=access_mod.PURPOSE_RENEWAL_ACCESS,
-            recipient_email=identity["email"],
-            address=f"{name}@{DOMAIN}",
-            now=now,
-        )
-    return "accepted"
 
 
 def bind_renewal_token(
@@ -670,8 +759,9 @@ def bind_renewal_token(
     if account["recovery_identity_id"] != row["recovery_identity_id"]:
         # 令牌绑定的恢复身份已不是账户当前恢复身份（M-02）
         raise StorefrontError(ERR_STATE)
-    # 先原子消费取得一次性执行权，消费失败者不得建立续租授权（M-02）
-    if not access_mod.consume_token(conn, row["id"], now):
+    # 原子领取一次性执行权：领取事务内重新核验令牌状态与账户当前
+    # 绑定（epoch/恢复身份/凭据代次），失败者不得建立续租授权（M-02-R1）
+    if not access_mod.claim_for_execution(conn, row["id"], now):
         raise StorefrontError(ERR_STATE)
     session["renewal_account_id"] = row["account_id"]
     session["renewal_grant_expires_at"] = utc_iso(now + timedelta(minutes=30))
@@ -750,44 +840,59 @@ def create_renewal_order(
         quote = pricing_mod.quote(conn, info["name"], term_code, now)
     except (pricing_mod.NotQuotable, pricing_mod.BelowMinimumTerm, ValueError):
         raise StorefrontError(ERR_TERM)
-    prior = conn.execute(
-        "SELECT * FROM orders WHERE idempotency_key=?",
-        (idempotency_key,),
-    ).fetchone()
-    if prior is not None:
-        prior = dict(prior)
+    # 幂等核验、建单与账户绑定在同一事务内完成（M-01-R1）：并发同键
+    # 不得由两个账户先后取得同一订单并覆盖 account_id
+    with immediate(conn):
+        prior = conn.execute(
+            "SELECT * FROM orders WHERE idempotency_key=?",
+            (idempotency_key,),
+        ).fetchone()
+        if prior is not None:
+            prior = dict(prior)
+            if (
+                prior["order_type"] != "RENEWAL"
+                or prior.get("account_id") != account["id"]
+                or prior["normalized_address"] != info["name"]
+                or int(prior["duration_months"]) != int(quote.term_months)
+            ):
+                # 同键跨业务/跨账户复用：拒绝，绝不改动他人订单（M-01）
+                raise StorefrontError(ERR_STATE)
+            return order_view(conn, prior["order_no"], now, session=session)
+        order_no = orders_mod.create_order(
+            conn,
+            customer_id=account["customer_id"],
+            normalized_address=info["name"],
+            plan_code=quote.plan_code,
+            plan_version=quote.plan_version,
+            duration_months=quote.term_months,
+            amount_minor=quote.quoted_amount_minor,
+            currency=quote.currency,
+            quota_bytes=quote.quota_bytes,
+            idempotency_key=idempotency_key,
+            now=now,
+            order_type="RENEWAL",
+            checkout_session_id=session["_id"],
+            recovery_identity_id=account["recovery_identity_id"],
+            terms_version=TERMS_VERSION,
+            privacy_version=PRIVACY_VERSION,
+            payment_deadline=now + timedelta(seconds=claims_mod.CHECKOUT_TTL_SECONDS),
+        )
+        created = orders_mod.get_order(conn, order_no)
         if (
-            prior["order_type"] != "RENEWAL"
-            or prior.get("account_id") != account["id"]
-            or prior["normalized_address"] != info["name"]
-            or int(prior["duration_months"]) != int(quote.term_months)
+            created is None
+            or created["normalized_address"] != info["name"]
+            or created["order_type"] != "RENEWAL"
+            or (
+                created.get("account_id")
+                and created["account_id"] != account["id"]
+            )
         ):
-            # 同键跨业务/跨账户复用：拒绝，绝不改动他人订单（M-01）
+            # 建单原语按同键返回了他人订单：拒绝绑定（M-01-R1）
             raise StorefrontError(ERR_STATE)
-        return order_view(conn, prior["order_no"], now, session=session)
-    order_no = orders_mod.create_order(
-        conn,
-        customer_id=account["customer_id"],
-        normalized_address=info["name"],
-        plan_code=quote.plan_code,
-        plan_version=quote.plan_version,
-        duration_months=quote.term_months,
-        amount_minor=quote.quoted_amount_minor,
-        currency=quote.currency,
-        quota_bytes=quote.quota_bytes,
-        idempotency_key=idempotency_key,
-        now=now,
-        order_type="RENEWAL",
-        checkout_session_id=session["_id"],
-        recovery_identity_id=account["recovery_identity_id"],
-        terms_version=TERMS_VERSION,
-        privacy_version=PRIVACY_VERSION,
-        payment_deadline=now + timedelta(seconds=claims_mod.CHECKOUT_TTL_SECONDS),
-    )
-    conn.execute(
-        "UPDATE orders SET account_id=? WHERE order_no=?",
-        (account["id"], order_no),
-    )
+        conn.execute(
+            "UPDATE orders SET account_id=? WHERE order_no=?",
+            (account["id"], order_no),
+        )
     return order_view(conn, order_no, now, session=session)
 
 
@@ -797,38 +902,19 @@ def create_renewal_order(
 def request_password_reset(
     conn: sqlite3.Connection, raw_address: str, client_ip: str, now: datetime
 ) -> str:
-    """找回密码请求（§G）：统一受理；超限回 'rate_limited'。
+    """找回密码请求（§G）：统一受理；公开额度超限回 'rate_limited'。
 
     令牌只发给「账户存在且有已验证恢复邮箱」的情况；三种场景对
     外同一文案（页面统一返回语）。
     """
-    name = _local_part(raw_address) or ""
-    found = _account_and_identity(conn, raw_address)
-    checks = [
-        ("reset_addr", name, access_mod.RESET_LIMITS_ADDR),
-        ("reset_email", _email_bucket_subject(found, name),
-         access_mod.RESET_LIMITS_EMAIL),
-        ("reset_ip", client_ip, access_mod.RESET_LIMITS_IP),
-    ]
-    acquired, may_issue = access_mod.try_acquire_limits(
-        conn, checks, now,
-        cooldown_bucket="reset_addr", cooldown_subject=name,
+    return _access_request(
+        conn,
+        prefix="reset",
+        purpose=access_mod.PURPOSE_PASSWORD_RESET,
+        raw_address=raw_address,
+        client_ip=client_ip,
+        now=now,
     )
-    if not acquired:
-        return "rate_limited"
-    if found is not None and may_issue:
-        account, identity = found
-        access_mod.issue_token(
-            conn,
-            account_id=account["id"],
-            recovery_identity_id=identity["id"],
-            ownership_epoch=int(account["ownership_epoch"]),
-            purpose=access_mod.PURPOSE_PASSWORD_RESET,
-            recipient_email=identity["email"],
-            address=f"{name}@{DOMAIN}",
-            now=now,
-        )
-    return "accepted"
 
 
 def reset_token_view(conn: sqlite3.Connection, token: str, now: datetime) -> dict:
@@ -883,12 +969,34 @@ def confirm_password_reset(
         access_mod.register_failed_attempt(conn, row["id"], now)
         raise StorefrontError(ERR_PASSWORD_POLICY)
     phc = credentials_mod.hash_password(password)
-    if not access_mod.consume_token(conn, row["id"], now):
+    # 原子领取一次性执行权：领取事务内重新核验令牌状态与账户当前
+    # 绑定（epoch/恢复身份/凭据代次），哈希期间发生的绑定变化不会
+    # 被旧读取放行（M-02-R1）
+    if not access_mod.claim_for_execution(conn, row["id"], now):
         raise StorefrontError(ERR_STATE)
     try:
         changer(account["stalwart_principal_id"], phc)
     except Exception as exc:
+        # 远端结果未知：单独审计留痕（PASSWORD_RESET_EXECUTION_UNKNOWN），
+        # 与普通无效链接严格区分责任（M-02-R1）；令牌已消费不重演
+        with immediate(conn):
+            conn.execute(
+                "INSERT INTO audit_events (id, actor, event_type, "
+                "subject_ref, detail_json, created_at) VALUES (?, "
+                "'storefront', 'PASSWORD_RESET_EXECUTION_UNKNOWN', ?, ?, ?)",
+                (
+                    uuid.uuid4().hex,
+                    account["id"],
+                    json.dumps(
+                        {"address": account["normalized_address"],
+                         "error": type(exc).__name__}
+                    ),
+                    utc_iso(now),
+                ),
+            )
         raise StorefrontError(ERR_STATE) from exc
+    # 改密成功：递增凭据代次，使此前签发的全部访问令牌失效（M-02-R1）
+    access_mod.bump_credential_generation(conn, account["id"], now)
     with immediate(conn):
         conn.execute(
             "INSERT INTO audit_events (id, actor, event_type, subject_ref, "

@@ -137,6 +137,14 @@ async function main() {
     await page.fill("#pw1", "correct-horse-42");
     await page.fill("#pw2", "correct-horse-42");
     await page.click(".agree-row input");
+    // 付款按钮须处于可付款状态才作「可付款」实证（R2 抽查意见）
+    await page.waitForFunction(
+      () =>
+        [...document.querySelectorAll("button")].some(
+          (b) => b.textContent.includes("确认并支付") && !b.disabled
+        ),
+      { timeout: 15000 }
+    );
     await shot(page, `checkout-ready-${suffix}`);
 
     // ---- 提交建单 → 支付页

@@ -1,8 +1,25 @@
 import React, { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import { api, navigate } from "../api.js";
 import { useI18n, formatMoney } from "../i18n.jsx";
 import { Spinner } from "../components/common.jsx";
 import "./pages.css";
+
+// 支付目标协议白名单（UI-03）：跳转与二维码打开链接共用
+function safeTarget(kind, target) {
+  if (!target) return null;
+  let url;
+  try {
+    url = new URL(target, window.location.origin);
+  } catch {
+    return null;
+  }
+  const allowed =
+    kind === "urlscheme"
+      ? ["https:", "alipays:", "alipay:", "weixin:"]
+      : ["https:", "http:"];
+  return allowed.includes(url.protocol) ? target : null;
+}
 
 export default function Payment() {
   const { t } = useI18n();
@@ -14,7 +31,28 @@ export default function Payment() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [qr, setQr] = useState(null);
+  const [qrImg, setQrImg] = useState("");
   const [confirming, setConfirming] = useState(false);
+
+  // 二维码内容 → 本地渲染可扫描图形（UI-03-R1：qrcode 库本地生成，
+  // 不把内容发往任何第三方服务）
+  useEffect(() => {
+    if (!qr) {
+      setQrImg("");
+      return;
+    }
+    let alive = true;
+    QRCode.toDataURL(qr, { width: 220, margin: 1 })
+      .then((dataUrl) => {
+        if (alive) setQrImg(dataUrl);
+      })
+      .catch(() => {
+        if (alive) setQrImg("");
+      });
+    return () => {
+      alive = false;
+    };
+  }, [qr]);
 
   const load = () => {
     if (!orderNo) return;
@@ -38,19 +76,9 @@ export default function Payment() {
 
   // 支付目标按 pay_kind 分流（UI-03）：跳转类先校验协议白名单
   const goTarget = (kind, target) => {
-    if (!target) return false;
-    let url;
-    try {
-      url = new URL(target, window.location.origin);
-    } catch {
-      return false;
-    }
-    const allowed =
-      kind === "urlscheme"
-        ? ["https:", "alipays:", "alipay:", "weixin:"]
-        : ["https:", "http:"];
-    if (!allowed.includes(url.protocol)) return false;
-    window.location.href = target;
+    const safe = safeTarget(kind, target);
+    if (!safe) return false;
+    window.location.href = safe;
     return true;
   };
 
@@ -158,15 +186,22 @@ export default function Payment() {
             ) : qr ? (
               <>
                 <div className="notice neutral">{t("payment.qrcodeHint")}</div>
+                {qrImg ? (
+                  <div className="qr-img-wrap">
+                    <img src={qrImg} alt={t("payment.qrcodeHint")} width={220} height={220} />
+                  </div>
+                ) : null}
                 <div className="qr-box num">{qr}</div>
-                <a
-                  className="btn btn-secondary btn-block"
-                  href={qr}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {t("payment.qrcodeOpen")}
-                </a>
+                {safeTarget("payurl", qr) ? (
+                  <a
+                    className="btn btn-secondary btn-block"
+                    href={qr}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {t("payment.qrcodeOpen")}
+                  </a>
+                ) : null}
                 <button
                   className="btn btn-primary btn-large btn-block"
                   style={{ marginTop: 12 }}

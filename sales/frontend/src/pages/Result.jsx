@@ -47,6 +47,9 @@ export default function Result() {
       if (stopped) return;
       const elapsed = Date.now() - startedRef.current;
       if (elapsed > 5 * 60 * 1000) {
+        // 硬停止（UI-03-R1）：置停止标记，恢复可见/上线也不再自动
+        // 轮询，只保留手动刷新入口
+        stopped = true;
         setLongWait(true);
         return;
       }
