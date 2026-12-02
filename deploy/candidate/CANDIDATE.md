@@ -27,7 +27,7 @@ on top of the BRAND-01 + BRAND-04a manifests.
 
 | Field | Value |
 |---|---|
-| Source tree | ziruiya/suzumail @ `433b84c5` + BRAND-01 branding diff + BRAND-04a table-F diff + BRAND-04c greeting-family diff (all uncommitted — parent records the final commit after push; temporary source identity = changed-file sha256 manifests kept with the build evidence on the build host, `logs/brand01-source-manifest.sha256` + `logs/brand04a-source-manifest.sha256` + `logs/brand04c-source-manifest.sha256`) |
+| Source tree | ziruiya/suzumail @ `79295dc49f25d923b909542b7a2b118d10cbac8f` (main; baseline `433b84c5` + BRAND-01 branding diff + BRAND-04a table-F diff + BRAND-04c greeting-family diff, pushed 2026-12-03 as commits `ee528b13` + `79295dc4`; changed-file sha256 manifests kept with the build evidence on the build host, `logs/brand01-source-manifest.sha256` + `logs/brand04a-source-manifest.sha256` + `logs/brand04c-source-manifest.sha256`) |
 | Binary | `stalwart-brand04c-community`, sha256 `91e7abb4682074cb96f1d2411072782df7285b6f4316a88b9c90382c227def70` |
 | Image | `suzumail/stalwart:1.2.0-suzu.2`, id sha256 `0d78c3eea50a84a99d0d7fc51491afefdd067fc0d9ac9bd705c9fed5e5e4177d` (local-only, `CANDIDATE_DEPLOYABLE=false` — no registry push) |
 | Layout base | upstream image `stalwartlabs/stalwart@sha256:79ea09d2…` with `/usr/local/bin/stalwart` replaced by the tree-built binary |
