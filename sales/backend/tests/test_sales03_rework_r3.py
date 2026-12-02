@@ -76,7 +76,8 @@ def test_m04r2_fence_blocks_recovered_executor(conn):
     payments.adjudicate_refund(
         conn, refund["id"], outcome="CONFIRMED_NOT_REFUNDED",
         evidence_ref="gateway-console-no-refund",
-        operator_id="operator:ops", now=NOW)
+        operator_id="operator:ops", now=NOW,
+        executor_termination_evidence_ref="ops-kill-record-003")
     # A 恢复运行：栅栏失败（代次已推进），不得发起远端退款
     assert not payments._refund_execution_fence(
         conn, refund["id"], claimed_a)

@@ -155,6 +155,7 @@ def test_refund_transport_unknown_goes_manual_review(conn):
         conn, refund["id"], outcome="CONFIRMED_NOT_REFUNDED",
         evidence_ref="gateway-console-check-001",
         operator_id="operator:ops", now=NOW,
+        executor_termination_evidence_ref="ops-kill-record-001",
     )
     done = payments.execute_refund(conn, CilipayClient(CONFIG, transport=fake), refund["id"], NOW)
     assert done["refund_status"] == "SUCCEEDED"

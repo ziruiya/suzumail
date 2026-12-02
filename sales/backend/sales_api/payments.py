@@ -297,13 +297,14 @@ class CilipayClient:
         return self.config.api_base.rstrip("/") + "/" + path
 
     def _call_transport(self, method: str, url: str, params: dict) -> dict:
-        """transport 统一出口（M-09-R1-R1）：注入 transport 若抛出
-        非 GatewayError 异常（其文本可能回带含密钥的请求信息），
-        一律转成脱敏后的 GatewayError 且不保留原始异常链。"""
+        """transport 统一出口（M-09-R1-R1＋M-09-R1-R1-R1）：一切
+        transport 异常一律经过同一安全转换——包括自定义 transport
+        直接抛出的 GatewayError，不得原样透传：其消息文本与原始
+        异常链都可能回带含密钥的请求信息。转换后只保留脱敏文本，
+        且以 from None 切断异常链，保证最终异常消息与标准完整
+        traceback 格式化均不含密钥。"""
         try:
             return self._transport(method, url, params)
-        except GatewayError:
-            raise
         except Exception as exc:
             raise GatewayError(
                 _redact(
@@ -416,14 +417,26 @@ class CilipayClient:
             # 绝不直接归为确定 FAILED（M-04-R1-R1）。
             raise GatewayError("退款应答 code 类型非法，结果未知")
         # 退款成功码是 0，与下单/查单的 1 相反（经典协议逐字口径）。
-        return RefundResult(code == 0, str(data.get("msg") or ""))
+        if code == 0:
+            return RefundResult(True, str(data.get("msg") or ""))
+        if code < 0:
+            # 协议结构化错误码（负整数，与查单 -3＝商户/订单不存在
+            # 同一口径）：网关明确失败（M-04-R1-R1-R1）。
+            return RefundResult(False, str(data.get("msg") or ""))
+        # 正整数属退款端点未定义码（该端点只定义 0＝成功与负整数
+        # ＝结构化错误）：无法判定成败，结果未知进人工复核，
+        # 绝不直接归 FAILED（M-04-R1-R1-R1）。
+        raise GatewayError("退款应答 code 未定义，结果未知")
 
 
 # ---------------------------------------------------------------- 支付尝试
 
 
-#: SUBMITTING 在途超过该时长视为执行者已终止（mapi 超时 10 秒，
-#: 5 分钟留足余量）：可安全收敛回 UNKNOWN 交对账/重提路径恢复。
+#: SUBMITTING 在途超过该时长可收敛回 UNKNOWN 交对账/重提路径
+#: 恢复（mapi 超时 10 秒，5 分钟留足余量）。注意：超时只说明执行
+#: 权可被重新领取，绝不证明旧执行者已经终止——旧执行者迟到的
+#: 发起与回写由执行代次（submit_generation）栅栏拦截
+#: （M-07-R1-R1-R1）。
 SUBMITTING_STALE_MINUTES = 5
 
 
@@ -432,11 +445,12 @@ def recover_stale_submitting(
     now: datetime,
     stale_after_minutes: int = SUBMITTING_STALE_MINUTES,
 ) -> int:
-    """SUBMITTING 崩溃遗留恢复（M-07-R1-R1）：领取下单执行权后在
-    远端调用前/中崩溃的尝试，超时后收敛回 UNKNOWN（保留原
-    out_trade_no），由对账查单或重提路径继续处理；旧执行者的
-    结果回写带 SUBMITTING 状态条件，状态已变即不生效。返回
-    收敛条数。"""
+    """SUBMITTING 崩溃遗留恢复（M-07-R1-R1＋M-07-R1-R1-R1）：领取
+    下单执行权后在远端调用前/中崩溃的尝试，超时后收敛回 UNKNOWN
+    （保留原 out_trade_no），由对账查单或重提路径继续处理。超时
+    回收不推定旧执行者已经终止：旧执行者的结果回写带 SUBMITTING
+    状态＋执行代次条件，被回收/被他人重新领取后即不生效，其在
+    mapi 前也会被执行代次栅栏拦截。返回收敛条数。"""
     cutoff = now - timedelta(minutes=stale_after_minutes)
     ts = utc_iso(now)
     with immediate(conn):
@@ -456,6 +470,65 @@ def recover_stale_submitting(
             )
             recovered += cur.rowcount
         return recovered
+
+
+def _claim_submit_execution(
+    conn: sqlite3.Connection,
+    attempt_id: str,
+    from_status: str,
+    now: datetime,
+    *,
+    expected_version: int | None = None,
+) -> int | None:
+    """领取下单执行权（M-07-R1-R1-R1）：把尝试从 from_status 原子
+    转入 SUBMITTING 并递增独立执行代次 submit_generation，返回
+    本次执行代次（本次执行的代次凭证）；领取失败（状态/版本已被
+    他人推进）返回 None。执行代次独立于 version：查单等普通更新
+    推进 version 不误伤执行权。调用方须在 immediate() 事务内
+    调用。"""
+    ts = utc_iso(now)
+    if expected_version is None:
+        cur = conn.execute(
+            "UPDATE payment_attempts SET attempt_status='SUBMITTING', "
+            "submit_generation=submit_generation+1, updated_at=?, "
+            "version=version+1 WHERE id=? AND attempt_status=?",
+            (ts, attempt_id, from_status),
+        )
+    else:
+        cur = conn.execute(
+            "UPDATE payment_attempts SET attempt_status='SUBMITTING', "
+            "submit_generation=submit_generation+1, updated_at=?, "
+            "version=version+1 WHERE id=? AND attempt_status=? "
+            "AND version=?",
+            (ts, attempt_id, from_status, expected_version),
+        )
+    if cur.rowcount != 1:
+        return None
+    row = conn.execute(
+        "SELECT submit_generation FROM payment_attempts WHERE id=?",
+        (attempt_id,),
+    ).fetchone()
+    return int(row["submit_generation"])
+
+
+def _submit_execution_fence(
+    conn: sqlite3.Connection, attempt_id: str, generation: int
+) -> bool:
+    """mapi 前最后一道执行权栅栏（M-07-R1-R1-R1）：当前仍为
+    SUBMITTING 且执行代次仍等于本次领取代次，才允许发起远端
+    请求。执行者停顿期间被超时回收且被他人重新领取时，代次
+    必然已推进：旧执行者恢复运行先过栅栏、校验失败即绝不发起
+    mapi。"""
+    row = conn.execute(
+        "SELECT attempt_status, submit_generation FROM "
+        "payment_attempts WHERE id=?",
+        (attempt_id,),
+    ).fetchone()
+    return bool(
+        row
+        and row["attempt_status"] == "SUBMITTING"
+        and int(row["submit_generation"]) == generation
+    )
 
 
 def get_attempt(conn: sqlite3.Connection, attempt_id: str) -> dict | None:
@@ -558,6 +631,11 @@ def submit_attempt(
       的条件更新即领取凭证；领取失败/已在 SUBMITTING 说明已有
       执行者在下单，直接返回现状，绝不并发发起第二次 mapi。
       关闭断言：20 并发提交同一尝试最多一次远端下单。
+    - 执行代次全链保护（M-07-R1-R1-R1）：领取时递增并保存独立
+      执行代次 submit_generation；mapi 前最后一道栅栏复核执行
+      权仍属本次领取；成功/失败/传输异常/资格拦截四种结果回写
+      均绑定本次代次——被超时回收并被他人重新领取后，旧执行者
+      不得新发起 mapi，其迟到响应也不得覆盖新执行者的状态。
     - UNKNOWN 尝试先查单对账：已付→按资金事件处理（且核对返回
       商户订单号与被查尝试一致）；网关结构化未创建证明
       （not_found）→同号重提；网关已有未付订单→不重提（重提幂等
@@ -603,6 +681,7 @@ def submit_attempt(
     if attempt["attempt_status"] == "SUBMITTED":
         return attempt  # 已下单成功，复用原 out_trade_no 与支付目标
     ts = utc_iso(now)
+    exec_generation: int | None = None  # 本次领取的执行代次（M-07-R1-R1-R1）
 
     if attempt["attempt_status"] == "UNKNOWN":
         # 先对账：绝不带着未决状态盲目重提。
@@ -637,16 +716,13 @@ def submit_attempt(
             return get_attempt(conn, attempt_id)  # type: ignore[return-value]
         if probe.not_found:
             # 可信未创建证明：领取重提执行权（转 SUBMITTING 在途态，
-            # 状态＋代次条件；他人已领取则直接返回现状）。
+            # 状态＋代次条件并递增执行代次；他人已领取则返回现状）。
             with immediate(conn):
-                cur = conn.execute(
-                    "UPDATE payment_attempts SET "
-                    "attempt_status='SUBMITTING', updated_at=?, "
-                    "version=version+1 WHERE id=? AND "
-                    "attempt_status='UNKNOWN' AND version=?",
-                    (ts, attempt_id, int(attempt["version"])),
+                exec_generation = _claim_submit_execution(
+                    conn, attempt_id, "UNKNOWN", now,
+                    expected_version=int(attempt["version"]),
                 )
-                if cur.rowcount != 1:
+                if exec_generation is None:
                     return get_attempt(conn, attempt_id)  # type: ignore[return-value]
         elif probe.ok:
             # 网关已有该订单且未付：订单在网关侧存活，付款仍可经
@@ -660,29 +736,30 @@ def submit_attempt(
             return attempt  # 查单不可用/应答异常：保持 UNKNOWN
 
     if attempt["attempt_status"] == "CREATED":
-        # 下单意图落账＋执行权领取合一：转 SUBMITTING 在途态，
-        # 条件更新行数不为 1 即他人已领取（并发提交），返回现状。
+        # 下单意图落账＋执行权领取合一：转 SUBMITTING 在途态并
+        # 递增执行代次，领取失败即他人已领取（并发提交），返回
+        # 现状。
         with immediate(conn):
-            cur = conn.execute(
-                "UPDATE payment_attempts SET "
-                "attempt_status='SUBMITTING', updated_at=?, "
-                "version=version+1 WHERE id=? AND "
-                "attempt_status='CREATED'",
-                (ts, attempt_id),
-            )
-            if cur.rowcount != 1:
+            exec_generation = _claim_submit_execution(
+                conn, attempt_id, "CREATED", now)
+            if exec_generation is None:
                 return get_attempt(conn, attempt_id)  # type: ignore[return-value]
-    # 远端调用前最终复核（M-07-R1-R1）：领取执行权/查单对账期间，
-    # 订单可能已被关单、已付款或支付期限已经届满——重新读取订单，
-    # 并以「入口时刻＋本函数真实流逝时间」为当前时刻复核支付
-    # 资格；不合格则把在途态收敛回 UNKNOWN 交对账，绝不发起 mapi。
+    assert exec_generation is not None
+    # 远端调用前最终复核（M-07-R1-R1＋M-07-R1-R1-R1）：领取执行权
+    # /查单对账期间，订单可能已被关单、已付款或支付期限已经
+    # 届满，且本执行权可能已被超时回收并被他人重新领取——重新
+    # 读取订单与执行代次，并以「入口时刻＋本函数真实流逝时间」
+    # 为当前时刻复核支付资格与执行权归属；任一不合格则把在途态
+    # （仅限仍属本次代次时）收敛回 UNKNOWN 交对账，绝不发起
+    # mapi。
     fresh_order = orders_mod.get_order(conn, attempt["order_no"])
     effective_now = now + timedelta(seconds=time.monotonic() - _started)
     fresh_deadline = (
         fresh_order.get("payment_deadline") if fresh_order else None
     )
     if (
-        fresh_order is None
+        not _submit_execution_fence(conn, attempt_id, exec_generation)
+        or fresh_order is None
         or fresh_order["order_status"] != "PENDING_PAYMENT"
         or (fresh_deadline and parse_iso(fresh_deadline) <= effective_now)
     ):
@@ -690,8 +767,8 @@ def submit_attempt(
             conn.execute(
                 "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
                 "updated_at=?, version=version+1 WHERE id=? AND "
-                "attempt_status='SUBMITTING'",
-                (utc_iso(now), attempt_id),
+                "attempt_status='SUBMITTING' AND submit_generation=?",
+                (utc_iso(now), attempt_id, exec_generation),
             )
             _audit(conn, "PAYMENT_SUBMIT_FENCE_BLOCKED",
                    attempt["order_no"], {"attempt_id": attempt_id}, now)
@@ -706,12 +783,13 @@ def submit_attempt(
         )
     except GatewayError as exc:
         with immediate(conn):
-            # 传输未知：在途态收敛回 UNKNOWN 交对账接管。
+            # 传输未知：在途态收敛回 UNKNOWN 交对账接管（仅限仍属
+            # 本次执行代次时，他人状态不覆盖）。
             conn.execute(
                 "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
                 "updated_at=?, version=version+1 WHERE id=? AND "
-                "attempt_status='SUBMITTING'",
-                (utc_iso(now), attempt_id),
+                "attempt_status='SUBMITTING' AND submit_generation=?",
+                (utc_iso(now), attempt_id, exec_generation),
             )
             _audit(conn, "PAYMENT_SUBMIT_UNKNOWN", attempt["order_no"],
                    {"attempt_id": attempt_id,
@@ -723,17 +801,17 @@ def submit_attempt(
                 "UPDATE payment_attempts SET attempt_status='SUBMITTED', "
                 "gateway_trade_no=?, pay_kind=?, pay_target=?, "
                 "submitted_at=?, updated_at=?, version=version+1 WHERE id=? "
-                "AND attempt_status='SUBMITTING'",
+                "AND attempt_status='SUBMITTING' AND submit_generation=?",
                 (result.trade_no, result.pay_kind, result.pay_target, ts, ts,
-                 attempt_id),
+                 attempt_id, exec_generation),
             )
         elif result.incomplete:
             conn.execute(
                 "UPDATE payment_attempts SET attempt_status='UNKNOWN', "
                 "gateway_trade_no=COALESCE(?, gateway_trade_no), "
                 "updated_at=?, version=version+1 WHERE id=? AND "
-                "attempt_status='SUBMITTING'",
-                (result.trade_no, ts, attempt_id),
+                "attempt_status='SUBMITTING' AND submit_generation=?",
+                (result.trade_no, ts, attempt_id, exec_generation),
             )
             _audit(conn, "PAYMENT_SUBMIT_INCOMPLETE", attempt["order_no"],
                    {"attempt_id": attempt_id,
@@ -742,8 +820,8 @@ def submit_attempt(
             conn.execute(
                 "UPDATE payment_attempts SET attempt_status='FAILED', "
                 "updated_at=?, version=version+1 WHERE id=? AND "
-                "attempt_status='SUBMITTING'",
-                (ts, attempt_id),
+                "attempt_status='SUBMITTING' AND submit_generation=?",
+                (ts, attempt_id, exec_generation),
             )
             _audit(conn, "PAYMENT_SUBMIT_FAILED", attempt["order_no"],
                    {"attempt_id": attempt_id,
@@ -2178,8 +2256,11 @@ def _refund_execution_fence(
     仍为 EXECUTING 且代次仍等于领取代次，才允许发起远端请求。
     执行者长时间停顿期间，若退款已被超时回收→对账裁决→重新
     批准并被他人领取，代次必然已推进：旧执行者恢复运行先过
-    栅栏、校验失败即绝不发起第二次远端退款。裁决「确认未退款」
-    后重批的安全性正建立在这道栅栏上，不靠超时推定。"""
+    栅栏、校验失败即绝不发起第二次远端退款。注意栅栏只能拦住
+    尚未通过检查的执行者：已经通过栅栏、停顿在远端调用之前的
+    执行者靠对账裁决的旧执行者终止证明硬门处置（重新批准前
+    必须证明其已终止或已可靠隔离，M-04-R1-R1-R1），不靠超时
+    推定。"""
     row = conn.execute(
         "SELECT refund_status, version FROM refunds WHERE id=?",
         (refund_id,),
@@ -2298,20 +2379,39 @@ def adjudicate_refund(
     operator_id: str,
     now: datetime,
     note: str | None = None,
+    executor_termination_evidence_ref: str | None = None,
 ) -> dict:
-    """退款对账裁决（M-04-R1）：结果未知退款（MANUAL_REVIEW）的
-    唯一收敛入口。裁决本身持久化落账（结论＋证据引用＋操作员，
-    见 refund_adjudications 表）：CONFIRMED_REFUNDED → 收敛为
-    SUCCEEDED（按已退款卷积订单状态）；CONFIRMED_NOT_REFUNDED →
-    重新批准（此后才可再次执行）；STILL_UNKNOWN → 保持保护。
-    网关不提供退款查询接口，核实走受控人工证据（网关后台记录
-    等），本原语只负责把结论变成不可绕过的持久化状态迁移。"""
+    """退款对账裁决（M-04-R1＋M-04-R1-R1-R1）：结果未知退款
+    （MANUAL_REVIEW）的唯一收敛入口。裁决本身持久化落账（结论＋
+    证据引用＋操作员，见 refund_adjudications 表）：
+    CONFIRMED_REFUNDED → 收敛为 SUCCEEDED（按已退款卷积订单
+    状态）；CONFIRMED_NOT_REFUNDED → 重新批准（此后才可再次
+    执行）；STILL_UNKNOWN → 保持保护。网关不提供退款查询接口，
+    核实走受控人工证据（网关后台记录等），本原语只负责把结论
+    变成不可绕过的持久化状态迁移。
+
+    重新批准的额外硬门（M-04-R1-R1-R1）：CONFIRMED_NOT_REFUNDED
+    除网关未退款证据外，必须同时具备旧执行者已终止或已可靠
+    隔离的证明引用（executor_termination_evidence_ref，如受控
+    人工终止执行进程的处置记录）——数据库栅栏拦不住已经通过
+    栅栏、正停顿在远端调用之前的旧执行者；仅凭网关当前未退款
+    不能证明它不会恢复后重复退款。无此证明时拒绝裁决，退款单
+    继续 MANUAL_REVIEW，禁止重新执行。"""
     if outcome not in (
         "CONFIRMED_REFUNDED", "CONFIRMED_NOT_REFUNDED", "STILL_UNKNOWN",
     ):
         raise ValueError(f"非法裁决结论：{outcome}")
     if not evidence_ref or not evidence_ref.strip():
         raise ValueError("对账裁决必须附核实证据引用")
+    if outcome == "CONFIRMED_NOT_REFUNDED" and not (
+        executor_termination_evidence_ref
+        and executor_termination_evidence_ref.strip()
+    ):
+        raise ValueError(
+            "确认未退款并重新批准必须同时具备旧执行者已终止或已"
+            "可靠隔离的证明引用（executor_termination_evidence_ref）；"
+            "仅有网关未退款证据不足以重新批准，退款单继续人工复核"
+        )
     ts = utc_iso(now)
     with immediate(conn):
         refund = get_refund(conn, refund_id)
@@ -2324,10 +2424,11 @@ def adjudicate_refund(
             )
         conn.execute(
             "INSERT INTO refund_adjudications (id, refund_id, outcome, "
-            "evidence_ref, operator_id, note, created_at) VALUES "
-            "(?, ?, ?, ?, ?, ?, ?)",
+            "evidence_ref, operator_id, note, "
+            "executor_termination_evidence_ref, created_at) VALUES "
+            "(?, ?, ?, ?, ?, ?, ?, ?)",
             (uuid.uuid4().hex, refund_id, outcome, evidence_ref,
-             operator_id, note, ts),
+             operator_id, note, executor_termination_evidence_ref, ts),
         )
         if outcome == "CONFIRMED_REFUNDED":
             cur = conn.execute(

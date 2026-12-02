@@ -118,7 +118,8 @@ def test_m04r1_adjudicated_not_refunded_can_execute_again(conn):
     back = payments.adjudicate_refund(
         conn, refund["id"], outcome="CONFIRMED_NOT_REFUNDED",
         evidence_ref="gateway-console-no-refund-row",
-        operator_id="operator:ops", now=NOW)
+        operator_id="operator:ops", now=NOW,
+        executor_termination_evidence_ref="ops-kill-record-002")
     assert back["refund_status"] == "APPROVED"
     ok_fake = FakeGateway()
     done = payments.execute_refund(conn, client(ok_fake), refund["id"], NOW)
@@ -516,7 +517,10 @@ class KeyEchoRefundGateway(FakeGateway):
     def __call__(self, method, url, params):
         if "act=refund" in url:
             self.refund_calls.append(dict(params))
-            return {"code": 1, "msg": f"余额不足 key={KEY}"}
+            # 协议明确失败码（负整数，M-04-R1-R1-R1 口径）：原 code=1
+            # 属退款端点未定义码、应归未知，与 R5 新口径冲突，故改 -1；
+            # 本用例的验收点（FAILED 路径消息/审计脱敏）不变。
+            return {"code": -1, "msg": f"余额不足 key={KEY}"}
         return super().__call__(method, url, params)
 
 
