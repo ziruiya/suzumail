@@ -1371,16 +1371,41 @@ def release_revocation_unknown(
     operator_id: str,
     resolution: str,
     now: datetime,
+    expected_executor: str | None = None,
+    executor_termination_evidence_ref: str | None = None,
+    revocation_evidence_ref: str | None = None,
 ) -> bool:
-    """UNKNOWN 撤销责任的运营核实释放（M-01-R1-R1，复用
-    SALES-03 未知执行保护的释放纪律）：运营先在服务器侧核实
-    旧执行者的实际结果，再按核实结论释放——
+    """UNKNOWN 撤销责任的运营核实释放（M-01-R1-R1；R5 证据硬门
+    M-01-R1-R1-R1）：运营先在服务器侧核实旧执行者的实际结果，
+    再按核实结论释放——
     REQUEUE＝撤销未完成，责任回 PENDING 由后续领取重新执行
     （领取时仍有代次核验与键快照保护）；
     DONE＝核实撤销已实际完成（结算 DONE 并同事务关案）；
     SUPERSEDED＝核实该责任已被更新代次覆盖（案件保持
     AWAITING 待覆盖关案，不在此冒报完成）。
-    非 UNKNOWN 状态不得释放。"""
+    非 UNKNOWN 状态不得释放。
+
+    释放硬门（与 SALES-03 的 release_resubmit_guard /
+    adjudicate_refund 及改密执行锁的终止记录机制同源）：
+    - expected_executor 必须与当前失联执行者（claimed_by）一致，
+      不符即拒绝——释放只能针对那一个已核实的失联执行者；
+    - REQUEUE 的证明必须是经 account_access.
+      record_revocation_termination 登记的终止/隔离记录 id
+      （executor_termination_evidence_ref 传记录 id）：记录须绑
+      定本责任、本账户与该失联执行者且未被消费，释放同事务
+      消费——未登记的字符串、错绑他人的记录、已消费的记录都
+      不构成证明，无证明不得把责任放回可执行态（旧执行者可
+      能仍停在远端调用之前）；
+    - DONE 必须关联撤销范围的读回核验证据引用
+      （revocation_evidence_ref），无读回证据不得冒报完成；
+      读回证据引用落 revocation_release_evidence 消费登记，
+      同一引用只许用于一次释放。
+    任一硬门不满足抛 ValueError 且状态不变。
+
+    detail 合并纪律：释放信息写入 detail 的 release 子对象，
+    原 detail_json（含首次尝试冻结的 secondary_keys 快照与
+    失败记录）整体保留——人工释放不得覆盖原始撤销范围，
+    REQUEUE 后重跑仍只删快照内的键。"""
     if not operator_id or not operator_id.strip():
         raise ValueError("operator_id is required")
     if resolution not in ("REQUEUE", "DONE", "SUPERSEDED"):
@@ -1394,7 +1419,107 @@ def release_revocation_unknown(
         ).fetchone()
         if row is None or row["status"] != "UNKNOWN":
             return False
-        detail = {"released_by": operator_id, "resolution": resolution}
+        # ---- 执行身份绑定：释放只针对当前这名失联执行者 ----
+        lost_executor = row["claimed_by"]
+        if not expected_executor or expected_executor != lost_executor:
+            raise ValueError(
+                "expected_executor 与当前失联执行者不符，拒绝释放："
+                "释放必须针对已核实的失联执行者本人"
+            )
+        # ---- 证据硬门：按结论分别核验证明/读回证据 ----
+        evidence_ref: str | None = None
+        termination_record = None
+        if resolution == "REQUEUE":
+            if not (
+                executor_termination_evidence_ref
+                and executor_termination_evidence_ref.strip()
+            ):
+                raise ValueError(
+                    "REQUEUE 必须绑定旧执行者已终止或已可靠隔离的"
+                    "证明（executor_termination_evidence_ref 须为"
+                    "已登记的终止/隔离记录 id）；无证明时责任保持"
+                    " UNKNOWN，不得放回可执行态"
+                )
+            evidence_ref = executor_termination_evidence_ref.strip()
+            termination_record = conn.execute(
+                "SELECT id, kind FROM revocation_termination_records "
+                "WHERE id=? AND obligation_id=? AND account_id=? "
+                "AND executor=? AND consumed_at IS NULL",
+                (evidence_ref, obligation_id, row["account_id"],
+                 lost_executor),
+            ).fetchone()
+            if termination_record is None:
+                raise ValueError(
+                    "终止/隔离证明不成立：记录不存在、未绑定本责"
+                    "任/失联执行者，或已被消费，拒绝释放"
+                )
+        elif resolution == "DONE":
+            if not (
+                revocation_evidence_ref
+                and revocation_evidence_ref.strip()
+            ):
+                raise ValueError(
+                    "DONE 必须关联撤销范围的读回核验证据引用"
+                    "（revocation_evidence_ref）；无读回证据不得"
+                    "结算撤销完成"
+                )
+            evidence_ref = revocation_evidence_ref.strip()
+        elif revocation_evidence_ref and revocation_evidence_ref.strip():
+            # SUPERSEDED 不强制证据；如附带证据同样登记消费
+            evidence_ref = revocation_evidence_ref.strip()
+        if resolution != "REQUEUE" and evidence_ref is not None:
+            consumed = conn.execute(
+                "SELECT 1 FROM revocation_release_evidence "
+                "WHERE evidence_ref=?",
+                (evidence_ref,),
+            ).fetchone()
+            if consumed is not None:
+                raise ValueError(
+                    "该证据引用已被消费，拒绝以同一证明重复释放"
+                )
+        # ---- detail 合并：保留原始快照，只追加 release 子对象 ----
+        prev_detail: dict = {}
+        if row["detail_json"]:
+            try:
+                prev_detail = json.loads(row["detail_json"]) or {}
+            except ValueError:
+                prev_detail = {}
+        release_info: dict = {
+            "released_by": operator_id,
+            "resolution": resolution,
+            "executor": lost_executor,
+            "released_at": utc_iso(now),
+        }
+        if resolution == "REQUEUE":
+            release_info["executor_termination_evidence_ref"] = (
+                evidence_ref
+            )
+            release_info["executor_termination_kind"] = (
+                termination_record["kind"]
+            )
+        if revocation_evidence_ref and revocation_evidence_ref.strip():
+            release_info["revocation_evidence_ref"] = (
+                revocation_evidence_ref.strip()
+            )
+        detail = {**prev_detail, "release": release_info}
+        if resolution == "REQUEUE":
+            # 消费终止/隔离记录：同事务落 consumed_at，该记录
+            # 不得再用于任何释放
+            conn.execute(
+                "UPDATE revocation_termination_records SET "
+                "consumed_at=? WHERE id=? AND consumed_at IS NULL",
+                (utc_iso(now), evidence_ref),
+            )
+        elif evidence_ref is not None:
+            conn.execute(
+                "INSERT INTO revocation_release_evidence "
+                "(evidence_ref, obligation_id, account_id, executor, "
+                "resolution, operator_id, consumed_at) VALUES "
+                "(?, ?, ?, ?, ?, ?, ?)",
+                (evidence_ref, obligation_id, row["account_id"],
+                 lost_executor, resolution, operator_id,
+                 utc_iso(now)),
+            )
         if resolution == "REQUEUE":
             conn.execute(
                 "UPDATE password_reset_revocations SET "
@@ -1428,7 +1553,9 @@ def release_revocation_unknown(
         _write_audit(
             conn, operator_id, "PASSWORD_RESET_REVOCATION_RELEASED",
             row["account_id"],
-            {"obligation_id": obligation_id, "resolution": resolution},
+            {"obligation_id": obligation_id, "resolution": resolution,
+             "executor": lost_executor,
+             "evidence_ref": evidence_ref},
             now,
         )
     return True

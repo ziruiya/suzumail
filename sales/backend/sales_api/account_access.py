@@ -747,6 +747,68 @@ def unknown_revocations(
     return [dict(r) for r in rows]
 
 
+def record_revocation_termination(
+    conn: sqlite3.Connection,
+    obligation_id: str,
+    *,
+    kind: str,
+    detail: str,
+    recorded_by: str,
+    expected_executor: str,
+    now: datetime,
+) -> str:
+    """登记一条撤销责任失联执行者的终止/隔离记录（SALES-05 R5 /
+    M-01-R1-R1-R1，与改密执行锁的 executor_termination_records
+    同构）：UNKNOWN 释放 REQUEUE 的唯一有效证明——记录必须绑
+    定责任、账户与运营实际核实的失联执行者；登记事务内重新
+    核对责任仍为 UNKNOWN 且 claimed_by 与 expected_executor
+    一致才落记录，执行者已更替/责任不在保护态时拒绝登记。
+    kind ∈ {TERMINATED, ISOLATED}，detail 与登记人非空。返回
+    记录 id；参数不合法或核对失败抛 ValueError——没有真实终
+    止/隔离处置就不存在可登记的记录，任意字符串不构成证明。"""
+    if kind not in ("TERMINATED", "ISOLATED"):
+        raise ValueError("kind must be TERMINATED or ISOLATED")
+    if not detail or not detail.strip():
+        raise ValueError("detail is required")
+    if not recorded_by or not recorded_by.strip():
+        raise ValueError("recorded_by is required")
+    if not expected_executor:
+        raise ValueError("expected_executor is required")
+    record_id = uuid.uuid4().hex
+    with immediate(conn):
+        row = conn.execute(
+            "SELECT account_id, status, claimed_by FROM "
+            "password_reset_revocations WHERE id=?",
+            (obligation_id,),
+        ).fetchone()
+        if row is None:
+            raise ValueError("revocation obligation not found")
+        if row["status"] != "UNKNOWN":
+            raise ValueError(
+                "obligation is not in UNKNOWN protected state"
+            )
+        if row["claimed_by"] != expected_executor:
+            raise ValueError(
+                "current executor does not match the verified executor"
+            )
+        conn.execute(
+            "INSERT INTO revocation_termination_records (id, "
+            "account_id, obligation_id, executor, kind, detail, "
+            "recorded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                record_id,
+                row["account_id"],
+                obligation_id,
+                expected_executor,
+                kind,
+                detail.strip(),
+                recorded_by.strip(),
+                utc_iso(now),
+            ),
+        )
+    return record_id
+
+
 def account_for_address(
     conn: sqlite3.Connection, normalized_address: str
 ) -> dict | None:

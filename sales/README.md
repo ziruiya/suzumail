@@ -498,3 +498,28 @@ CONSTRUCTION: AUTHORIZED**（cilipay 订单/支付验签/通知/查单
   R4 送审包已备好（research/sales05-review-r4-package-
   20261203.md），**未发送，挂起待恢复**；本批不取 GPT 签收，
   SALES05 关账以 GPT 恢复后送审裁决为准。
+
+## SALES-05 R5 返工（GPT R4 裁决封顶两项，2026-12-03）
+
+- M-01-R1-R1-R1：UNKNOWN 释放加证据硬门——release_revocation_unknown
+  新增 expected_executor（须与失联领取者 claimed_by 一致）、REQUEUE
+  须绑定经 record_revocation_termination 登记的终止/隔离记录 id
+  （迁移 0019 新表 revocation_termination_records，与改密执行锁的
+  executor_termination_records 同构：绑定责任/账户/失联执行者，
+  释放同事务消费，未登记/错绑/已消费均拒绝）；DONE 须关联撤销
+  范围读回证据引用并落 revocation_release_evidence 消费登记（同
+  一引用只许用一次）。释放 detail 改为合并写入 release 子对象，
+  原 detail_json（含 secondary_keys 快照）整体保留——REQUEUE 后
+  重跑仍只删快照内的键。既有 R3/R4 测试的两处释放调用随新签名
+  补齐执行者与证据参数（原断言不变）。
+- M-04-R1-R1-R1：complete_covered_cases_in_txn 关案前逐案核验——
+  覆盖责任须真实存在、同账户、状态 DONE；案件与自身责任所有权
+  代次一致，覆盖责任所有权/凭据代次不低于被覆盖责任且登记不
+  早于之；覆盖范围按覆盖责任的实际执行形态判定：无键枚举的
+  全量撤销或唯一一次尝试的新鲜全枚举＝全量覆盖，多次尝试后
+  的受限重执行＝其冻结快照键集，人工核实 DONE 只能以其落盘
+  快照为据。旧范围须为覆盖范围子集才关案，证不了保留
+  AWAITING_REVOCATION（GPT 反例 {1,2} 对 {3} 已入测试）。
+- 测试：新增 tests/test_sales05_rework_r5.py 16 项；全量
+  388 passed（372＋16，本机 venv 与 UMIDORI 隔离容器双环境
+  一致），零回归。

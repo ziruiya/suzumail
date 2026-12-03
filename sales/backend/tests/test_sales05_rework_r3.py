@@ -232,10 +232,16 @@ def test_expired_running_becomes_unknown_then_release(tmp_path):
     try:
         assert access_mod.pending_revocations(conn) == []
         assert len(access_mod.unknown_revocations(conn)) == 1
-        # 运营核实后释放 REQUEUE → 回到 PENDING
+        # 运营核实后释放 REQUEUE → 回到 PENDING（R5 起须绑定失联
+        # 执行者身份与已登记的终止/隔离记录，M-01-R1-R1-R1）
+        record_id = access_mod.record_revocation_termination(
+            conn, oid, kind="TERMINATED", detail="受控终止已核实",
+            recorded_by="ops-1", expected_executor="exec-A",
+            now=later)
         assert sf.release_revocation_unknown(
             conn, oid, operator_id="ops-1", resolution="REQUEUE",
-            now=later)
+            now=later, expected_executor="exec-A",
+            executor_termination_evidence_ref=record_id)
     finally:
         conn.close()
     results = sf.run_pending_revocations(_conn(stack), revoker, later)

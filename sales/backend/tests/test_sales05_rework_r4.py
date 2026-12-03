@@ -181,11 +181,14 @@ def test_unknown_release_done_completes_case(tmp_path):
     assert [r["status"] for r in results] == ["UNKNOWN"]
     assert _case(stack, case_id)["status"] == "AWAITING_REVOCATION"
     # 运营核实「撤销已实际完成」→ 释放 DONE → 案件同事务关案
+    # （R5 起须绑定失联执行者身份与撤销范围读回证据，
+    # M-01-R1-R1-R1）
     conn = _conn(stack)
     try:
         assert sf.release_revocation_unknown(
             conn, oid, operator_id="ops-1", resolution="DONE",
-            now=later)
+            now=later, expected_executor="exec-lost",
+            revocation_evidence_ref="ops-readback-1")
         # 非 UNKNOWN 不得重复释放
         assert not sf.release_revocation_unknown(
             conn, oid, operator_id="ops-1", resolution="DONE",

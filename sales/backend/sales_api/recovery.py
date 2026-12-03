@@ -308,6 +308,44 @@ def get_case(conn: sqlite3.Connection, case_id: str) -> dict | None:
     return dict(row) if row is not None else None
 
 
+def _obligation_detail(row) -> dict:
+    raw = row["detail_json"] if not isinstance(row, dict) else row.get(
+        "detail_json")
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw) or {}
+    except ValueError:
+        return {}
+
+
+def _coverage_scope(covering: dict) -> set | None:
+    """覆盖责任实际完成的撤销范围（M-04-R1-R1-R1）：
+    - 返回 None＝全量覆盖：执行型 DONE 且其撤销是全量枚举——
+      无键枚举能力的 revoker 全量删除，或唯一一次尝试内新鲜
+      枚举的完整当前键表（旧责任目标键或已在枚举内被删、或
+      此前已不存在，两者都不再构成未完范围）；
+    - 返回键集＝受限覆盖：多次尝试后以冻结快照受限重执行，
+      实际只删除了快照内的键，覆盖范围以该键集为限；
+    - 人工核实 DONE（detail 含 release 子对象）：其读回证据只
+      证明该责任自身范围，覆盖其他案件只能以落盘快照为据，
+      无快照即空集（证不了不关案）。"""
+    detail = _obligation_detail(covering)
+    keys = detail.get("secondary_keys")
+    if "release" in detail:
+        return set(keys) if isinstance(keys, list) else set()
+    if "secondary_deletion_verified" in detail and not detail.get(
+        "secondary_deletion_verified"
+    ):
+        # DONE 结算与其删除核验记录矛盾——不作为覆盖依据
+        return set()
+    if not isinstance(keys, list):
+        return None
+    if int(covering.get("attempts") or 0) <= 1:
+        return None
+    return set(keys)
+
+
 def complete_covered_cases_in_txn(
     conn: sqlite3.Connection,
     *,
@@ -315,14 +353,37 @@ def complete_covered_cases_in_txn(
     covered_by_obligation_id: str,
     now: datetime,
 ) -> int:
-    """被覆盖案件的关案（M-04-R1-R1）：某案件的撤销责任已被更
-    新的改密 SUPERSEDED 时，案件保持 AWAITING_REVOCATION 不
-    直接关案；只有当后续有效责任实际 DONE 后，才把这些等待中
-    的案件随同事务一并 COMPLETED，结果如实记录
-    covered_by_obligation（覆盖来源），不冒报其自身责任已
-    执行。事务由调用方持有。返回关案数。"""
+    """被覆盖案件的关案（M-04-R1-R1；R5 范围核验 M-04-R1-R1-R1）：
+    某案件的撤销责任已被更新的改密 SUPERSEDED 时，案件保持
+    AWAITING_REVOCATION 不直接关案；后续责任 DONE 后随同事务
+    关案，但关案前必须逐案核验覆盖成立：
+    - 覆盖责任真实存在、确属本账户、状态为 DONE；
+    - 案件与自身责任的所有权代次一致，覆盖责任的所有权/凭据
+      代次不低于被覆盖责任（代次关系成立、非旧责任冒充）；
+    - 覆盖责任的实际撤销范围证明覆盖被覆盖责任尚未完成的
+      范围：受限覆盖时旧责任落盘快照键集必须为其子集；旧范围
+      未落盘且覆盖受限时视为不可证明。
+    任一核验不成立即保留该案件 AWAITING_REVOCATION 不关案。
+    结果如实记录 covered_by_obligation（覆盖来源），不冒报其
+    自身责任已执行。事务由调用方持有。返回关案数。"""
+    covering_row = conn.execute(
+        "SELECT * FROM password_reset_revocations WHERE id=?",
+        (covered_by_obligation_id,),
+    ).fetchone()
+    if covering_row is None:
+        return 0
+    covering = dict(covering_row)
+    if covering["account_id"] != account_id \
+            or covering["status"] != "DONE":
+        return 0
+    scope = _coverage_scope(covering)
     rows = conn.execute(
-        "SELECT c.case_id AS case_id FROM recovery_cases c "
+        "SELECT c.case_id AS case_id, "
+        "c.ownership_epoch AS case_epoch, o.id AS ob_id, "
+        "o.ownership_epoch AS ob_epoch, "
+        "o.credential_generation AS ob_gen, "
+        "o.detail_json AS ob_detail, o.created_at AS ob_created "
+        "FROM recovery_cases c "
         "JOIN password_reset_revocations o ON o.token_id = c.token_id "
         "WHERE c.account_id=? AND c.status='AWAITING_REVOCATION' "
         "AND o.status='SUPERSEDED'",
@@ -330,7 +391,32 @@ def complete_covered_cases_in_txn(
     ).fetchall()
     result = {"status": "DONE",
               "covered_by_obligation": covered_by_obligation_id}
+    closed = 0
+    closed_cases: set = set()
     for row in rows:
+        if row["case_id"] in closed_cases:
+            continue
+        # ---- 代次与归属核验 ----
+        if int(row["case_epoch"]) != int(row["ob_epoch"]):
+            continue
+        if covering["id"] == row["ob_id"]:
+            continue
+        if int(covering["ownership_epoch"]) < int(row["ob_epoch"]):
+            continue
+        if int(covering["credential_generation"]) < int(row["ob_gen"]):
+            continue
+        if covering["created_at"] < row["ob_created"]:
+            continue
+        # ---- 范围覆盖证明 ----
+        if scope is not None:
+            old_detail = _obligation_detail(
+                {"detail_json": row["ob_detail"]})
+            old_keys = old_detail.get("secondary_keys")
+            if not isinstance(old_keys, list):
+                # 旧范围未落盘且覆盖受限——不可证明，不关案
+                continue
+            if not set(old_keys) <= scope:
+                continue
         conn.execute(
             "UPDATE recovery_cases SET session_revocation_result=?, "
             "status='COMPLETED', updated_at=? WHERE case_id=?",
@@ -342,4 +428,6 @@ def complete_covered_cases_in_txn(
              "session_revocation_result": result},
             now,
         )
-    return len(rows)
+        closed_cases.add(row["case_id"])
+        closed += 1
+    return closed
