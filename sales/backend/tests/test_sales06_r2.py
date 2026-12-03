@@ -35,9 +35,16 @@ def test_all_credentials_and_independent_permissions(conn, active, permission_ty
     assert not account_restrictions(raw, now)["any_secondary_expired"]
     now, _ = _advance(conn, active, 10)
     assert client.classify_user_login(ADDRESS, PASSWORD) == "AUTH_FAILED"
-    assert all(db.parse_iso(cred["expiresAt"]) <= now for cred in raw["credentials"].values())
+    # SALES-06 R3 / M-01+M-09: the freeze expires ONLY the main password
+    # credential (the account-level freeze marker); secondary credentials
+    # keep their own independent expiry state, never rewritten.
+    passwords = [c for c in raw["credentials"].values() if c["@type"] == "Password"]
+    secondaries = [c for c in raw["credentials"].values() if c["@type"] != "Password"]
+    assert len(passwords) == 1 and db.parse_iso(passwords[0]["expiresAt"]) <= now
+    assert all("expiresAt" not in cred for cred in secondaries)
     assert lifecycle.SUSPENDED_PERMISSIONS <= raw["permissions"]["disabledPermissions"].keys()
-    assert account_restrictions(raw, now)["any_secondary_expired"]
+    assert account_restrictions(raw, now)["login_expired"]
+    assert not account_restrictions(raw, now)["any_secondary_expired"]
     _apply(conn, active, now)
     assert all("expiresAt" not in cred for cred in raw["credentials"].values())
     assert raw["permissions"] == independent
@@ -87,7 +94,8 @@ def test_0021_migrates_existing_owner_and_restores_principal_uniqueness(tmp_path
     )
     before = dict(conn.execute("SELECT * FROM mail_accounts").fetchone())
     monkeypatch.setattr(db, "MIGRATIONS_DIR", original)
-    assert db.migrate(conn) == ["0021_sales06_r2"]
+    # R3: 0022 (deletion execution_state widening) applies in the same pass.
+    assert db.migrate(conn) == ["0021_sales06_r2", "0022_sales06_r3"]
     assert dict(conn.execute("SELECT * FROM mail_accounts").fetchone()) == before
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert lifecycle.list_deletion_manifest(conn)[0]["former_principal_id"] == "principal"
@@ -168,6 +176,12 @@ def test_deletion_crash_after_remote_purge_is_settled_once(conn, active, monkeyp
 
 
 def test_unchanged_deletion_waits_for_lease_then_can_retry(conn, active, monkeypatch):
+    # SALES-06 R3 / M-04-R1: rewritten — the R2 ending (lease expiry
+    # reopens the case for re-execution) is exactly what the R2 verdict
+    # rejected. A still-existing principal after lease expiry does NOT
+    # prove the old delete request terminated, so the case stays in
+    # protected UNKNOWN: no re-execution, no renewal binding. The only
+    # automatic exit is a principal-gone readback confirming deletion.
     _, client, account = active
     now, case = _case(conn, active)
     assert lifecycle.approve_deletion(conn, case["id"], "operator", now)
@@ -181,8 +195,14 @@ def test_unchanged_deletion_waits_for_lease_then_can_retry(conn, active, monkeyp
     assert lifecycle.settle_deletion(conn, client, case["id"], now)["blocked_reason"] == "CASE_IN_EXECUTION"
     later = now + timedelta(seconds=300)
     assert lifecycle.settle_deletion(conn, client, case["id"], later)["blocked_reason"] == "PURGE_NOT_APPLIED"
+    settled = lifecycle.list_deletion_cases(conn)[0]
+    assert settled["execution_state"] == "UNKNOWN"
+    assert lifecycle.execute_deletion(conn, client, case["id"], later)["blocked_reason"] == "CASE_IN_EXECUTION"
+    assert remote_ops.deletion_in_execution(conn, account["id"])
     monkeypatch.setattr(client, "delete_account", delete)
-    assert lifecycle.execute_deletion(conn, client, case["id"], later)["ok"]
+    client.delete_account(account["stalwart_principal_id"])
+    assert lifecycle.settle_deletion(conn, client, case["id"], later)["ok"]
+    assert lifecycle.list_deletion_cases(conn)[0]["execution_state"] == "CONFIRMED"
     assert client.get_account(account["stalwart_principal_id"]) is None
 
 

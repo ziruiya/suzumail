@@ -406,6 +406,24 @@ class StalwartClient:
             for key in credentials
         })
 
+    def set_credentials_expiry_map(self, principal_id: str, expiry_by_key: dict) -> None:
+        """逐凭据设置 expiresAt（SALES-06 R3 / M-09）：只 patch 映射内的
+        凭据键，未列入的凭据一律不动；值 None＝清除该键的过期时间。
+        键必须是现存的过期相关凭据（Password/AppPassword/ApiKey）。"""
+        credentials = expiry_credentials(self.get_account_credentials(principal_id))
+        unknown = set(expiry_by_key) - set(credentials)
+        if unknown:
+            raise StalwartMethodError(f"凭据键不存在：{sorted(unknown)}")
+        patch = {}
+        for key, value in expiry_by_key.items():
+            expiry = (
+                value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+                if value is not None else None
+            )
+            patch[f"credentials/{key.replace('~', '~0').replace('/', '~1')}/expiresAt"] = expiry
+        if patch:
+            self._account_patch(principal_id, patch)
+
     def set_account_permissions(self, principal_id: str, permissions: dict) -> None:
         self._account_patch(principal_id, {"permissions": permissions})
 

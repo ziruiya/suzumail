@@ -11,7 +11,7 @@ use super::{
 use crate::{Server, auth::AccessToken};
 use registry::schema::{enums::Permission, structs};
 use std::net::IpAddr;
-use store::dispatch::lookup::KeyValue;
+use store::{dispatch::lookup::KeyValue, write::now};
 
 pub enum PasskeySignIn {
     Authenticated(AccessToken),
@@ -152,6 +152,29 @@ impl Server {
                 .ctx(trc::Key::AccountId, account_id)
                 .ctx(trc::Key::Id, credential_id)
                 .ctx(trc::Key::SpanId, session_id));
+        }
+
+        // SuzuMail SALES-06 M-01 (R3): account-level freeze marker.
+        // Passkey credentials carry no expires_at of their own, so a
+        // frozen account (main password credential expired) must be
+        // rejected here, after the account has been identified and
+        // before any session token is issued.
+        if let Some(main_credential) = account.password_credential()
+            && main_credential
+                .expires_at
+                .as_ref()
+                .is_some_and(|exp| exp.timestamp() < now() as i64)
+        {
+            return Err(trc::AuthEvent::CredentialExpired
+                .into_err()
+                .ctx(trc::Key::AccountName, account.name.clone())
+                .ctx(trc::Key::AccountId, account_id)
+                .ctx(
+                    trc::Key::Id,
+                    main_credential.credential_id.document_id(),
+                )
+                .ctx(trc::Key::SpanId, session_id)
+                .reason("Main credential has expired"));
         }
 
         trc::event!(

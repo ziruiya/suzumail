@@ -406,13 +406,19 @@ def quote(
 def _record_quote(
     conn, normalized_name, term_code, now, pricing_version, plan_code,
     plan_version, quota_bytes, months, discount_bps, base_out, mult_bps,
-    kind, monthly_minor,
+    kind, monthly_minor, valid_until=None,
 ) -> Quote:
     total_minor = round_half_up_div(monthly_minor * months * discount_bps, 10000)
     if total_minor <= 0:
         raise ValueError("报价金额非法（须为正）")
     created = utc_iso(now)
-    expires = utc_iso(now + timedelta(minutes=QUOTE_TTL_MINUTES))
+    expires_at = now + timedelta(minutes=QUOTE_TTL_MINUTES)
+    if valid_until is not None and valid_until < expires_at:
+        # SALES-06 R3 / M-08-R1: a quote that has not yet entered payment
+        # must not stay valid across an applicable price-lock or
+        # continuity boundary; cap its expiry at the boundary.
+        expires_at = valid_until
+    expires = utc_iso(expires_at)
     q = Quote(
         quote_id=uuid.uuid4().hex,
         normalized_address=normalized_name,
@@ -561,9 +567,12 @@ def term_discount_map(conn: sqlite3.Connection, version: str) -> dict[str, tuple
 def quote_locked(
     conn, normalized_name, term_code, now, *,
     locked_monthly_minor, locked_base_monthly_minor, locked_multiplier_bps,
-    lock_pricing_version, plan_code=DEFAULT_PLAN_CODE,
+    lock_pricing_version, plan_code=DEFAULT_PLAN_CODE, valid_until=None,
 ) -> Quote:
-    """固化续租锁价报价，套餐与地址库存策略使用现行配置。"""
+    """固化续租锁价报价，套餐与地址库存策略使用现行配置。
+
+    valid_until（R3 / M-08-R1）：调用方给出的锁价/连续性边界，
+    报价有效期不得跨越该边界（见 _record_quote）。"""
     term = term_discount_map(conn, lock_pricing_version).get(term_code)
     if term is None or locked_monthly_minor <= 0:
         raise ValueError("锁价金额或租期非法")
@@ -580,16 +589,21 @@ def quote_locked(
         conn, normalized_name, term_code, now, lock_pricing_version, plan_code,
         plan["version"], plan["quota_bytes"], months, discount_bps,
         locked_base_monthly_minor, locked_multiplier_bps, "locked", locked_monthly_minor,
+        valid_until=valid_until,
     )
 
 
 
 def locked_minimum_term(conn: sqlite3.Connection, normalized_name: str) -> int:
-    """锁价仅沿用现行的单地址库存策略。"""
+    """现租户续租的最低租期（SALES-06 R3 / M-06-R1）。
+
+    续租资格与公开销售库存策略分离：premium_inventory 的
+    RESERVED / PREMIUM_INQUIRY 只决定公开销售可见性（公开报价路径
+    quote()/compute_monthly() 仍拒绝），不得挡住合法现租户对自有
+    地址的续租。单地址 minimum_term_months 是租期条件、不是可见性
+    策略，仍按现行配置沿用。"""
     premium = conn.execute(
         "SELECT inventory_policy, minimum_term_months FROM premium_inventory "
         "WHERE normalized_address=?", (normalized_name,),
     ).fetchone()
-    if premium is not None and premium["inventory_policy"] in ("RESERVED", "PREMIUM_INQUIRY"):
-        raise NotQuotable(f"地址不在公开报价范围：{normalized_name}")
     return _minimum_term(conn, classify_tier(normalized_name), CURRENT_PRICING_VERSION, premium)

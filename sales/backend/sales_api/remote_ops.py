@@ -9,7 +9,11 @@ from datetime import timedelta
 from .db import immediate, utc_iso
 
 LEASE_SECONDS = 300
-PENDING = "('INTENT', 'RUNNING', 'UNKNOWN')"
+# SALES-06 R3 / M-03-R1: MANUAL joins the mutual-exclusion set. An
+# unresolved MANUAL op means a remote outcome is still undetermined, so
+# it must keep blocking conflicting remote operations on the account
+# until an operator resolves it; it may not silently release the lock.
+PENDING = "('INTENT', 'RUNNING', 'UNKNOWN', 'MANUAL')"
 
 
 class LostExecution(Exception):
@@ -79,9 +83,12 @@ def owns(conn, op, now):
 
 
 def deletion_in_execution(conn, account_id):
+    # R3 / M-04-R1 + M-08-R1: a MANUAL deletion case is still an
+    # unresolved irreversible operation, so it keeps blocking renewal
+    # binding and payment application exactly like EXECUTING/UNKNOWN.
     return conn.execute(
         "SELECT 1 FROM deletion_cases WHERE account_id=? "
-        "AND execution_state IN ('EXECUTING', 'UNKNOWN')",
+        "AND execution_state IN ('EXECUTING', 'UNKNOWN', 'MANUAL')",
         (account_id,),
     ).fetchone() is not None
 

@@ -15,7 +15,7 @@ use registry::{
     schema::{
         enums::OAuthClientKind,
         prelude::{Object, ObjectInner, ObjectType, Property},
-        structs::OAuthGrant,
+        structs::{Account, OAuthGrant},
     },
     types::{datetime::UTCDateTime, id::ObjectId, ipaddr::IpAddr},
 };
@@ -207,12 +207,50 @@ impl Server {
         }
     }
 
+    /// SuzuMail SALES-06 M-01 (R3): account-level freeze marker.
+    ///
+    /// Returns `CredentialExpired` when the account's main password
+    /// credential has an `expires_at` in the past. Freezing an account
+    /// only expires that one credential; every authentication entry
+    /// point and every session-renewal path consults this marker so
+    /// the freeze takes effect across the whole surface. Accounts
+    /// without a user object or without a password credential (for
+    /// example the recovery admin) are not affected.
+    pub async fn assert_main_credential_not_expired(
+        &self,
+        account_id: u32,
+    ) -> trc::Result<()> {
+        if let Some(account) = self
+            .registry()
+            .object::<Account>(account_id.into())
+            .await?
+            .and_then(|account| account.into_user())
+            && let Some(credential) = account.password_credential()
+            && credential
+                .expires_at
+                .as_ref()
+                .is_some_and(|exp| exp.timestamp() < now() as i64)
+        {
+            return Err(trc::AuthEvent::CredentialExpired
+                .into_err()
+                .ctx(trc::Key::AccountName, account.name.clone())
+                .ctx(trc::Key::AccountId, account_id)
+                .ctx(trc::Key::Id, credential.credential_id.document_id())
+                .reason("Main credential has expired"));
+        }
+        Ok(())
+    }
+
     pub async fn renew_access_token(
         &self,
         access_token: &AccessToken,
         remote_ip: StdIpAddr,
     ) -> trc::Result<AccessToken> {
         let account_id = access_token.account_id();
+        // SuzuMail SALES-06 M-01 (R3): existing sessions are re-checked
+        // against the freeze marker on every renewal, so a session
+        // established before the freeze cannot keep renewing.
+        self.assert_main_credential_not_expired(account_id).await?;
         let inner = self.access_token(account_id).await?;
         let token_scope = match access_token.token_scope() {
             Some(TokenScope::Grant { grant_id, .. }) => {
@@ -228,6 +266,12 @@ impl Server {
         access_token: &AccessToken,
         remote_ip: StdIpAddr,
     ) -> trc::Result<Option<AccessToken>> {
+        // SuzuMail SALES-06 M-01 (R3): freeze marker re-check; this is
+        // the path behind assert_session_access (IMAP/POP3/ManageSieve
+        // session revalidation and JMAP event-source/websocket
+        // refresh), so frozen accounts lose their live sessions here.
+        self.assert_main_credential_not_expired(access_token.account_id())
+            .await?;
         let inner = self.access_token(access_token.account_id()).await?;
         if access_token.is_built_from(&inner) {
             Ok(None)

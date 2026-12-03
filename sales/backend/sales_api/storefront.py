@@ -872,12 +872,20 @@ def create_renewal_order(
         try:
             if lifecycle.lock_applies(conn, account_id, sub, now):
                 lock = lifecycle.get_price_lock(conn, account_id)
+                # SALES-06 R3 / M-08-R1: the locked quote's validity must
+                # not cross the lock expiry or the continuity (grace)
+                # boundary, whichever comes first.
+                valid_until = min(
+                    parse_iso(lock["price_lock_expires_at"]),
+                    parse_iso(sub["expires_at"]) + timedelta(days=lifecycle.GRACE_DAYS),
+                )
                 quote = pricing_mod.quote_locked(
                     conn, name, term_code, now,
                     locked_monthly_minor=lock["locked_monthly_minor"],
                     locked_base_monthly_minor=lock["locked_base_monthly_minor"],
                     locked_multiplier_bps=lock["locked_feature_multiplier_bps"],
                     lock_pricing_version=lock["original_pricing_version"],
+                    valid_until=valid_until,
                 )
             else:
                 quote = pricing_mod.quote(conn, name, term_code, now)

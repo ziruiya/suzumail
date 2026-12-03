@@ -614,6 +614,31 @@ impl Server {
             .await?
             .and_then(|account| account.into_user())
         {
+            // SuzuMail SALES-06 M-01 (R3): account-level freeze marker.
+            // A secondary credential (app password / API key) must not
+            // authenticate while the account's main password credential
+            // is expired, even when the secondary credential itself has
+            // not expired. Freezing an account only expires the main
+            // password credential; this check makes that single marker
+            // effective on every secondary-credential login.
+            if let Some(main_credential) = account.password_credential()
+                && main_credential
+                    .expires_at
+                    .as_ref()
+                    .is_some_and(|exp| exp.timestamp() < now() as i64)
+            {
+                return Err(trc::AuthEvent::CredentialExpired
+                    .into_err()
+                    .ctx(trc::Key::AccountName, account.name.clone())
+                    .ctx(trc::Key::AccountId, account_id)
+                    .ctx(
+                        trc::Key::Id,
+                        main_credential.credential_id.document_id(),
+                    )
+                    .ctx(trc::Key::SpanId, span_id)
+                    .reason("Main credential has expired"));
+            }
+
             // Find credential by credential_id
             let mut authenticated = false;
             for (credential, credential_type) in

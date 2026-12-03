@@ -422,6 +422,29 @@ def _apply_renewal(conn, client, job, now, domain):
             }, now)
             return False
 
+        lock = get_price_lock(conn, account_id)
+        if lock and lock["price_lock_status"] == "ACTIVE":
+            quote = _order_quote(conn, order)
+            paid_at = parse_iso(order["paid_at"])
+            if (
+                quote is not None and quote["feature_kind"] == "locked"
+                and (
+                    paid_at >= parse_iso(lock["price_lock_expires_at"])
+                    or phase_of(sub, paid_at) not in ("ACTIVE", "GRACE")
+                )
+            ):
+                # R3 / M-08-R1: payment on an old locked quote that
+                # arrives across the lock-expiry or continuity (grace)
+                # boundary keeps its PAID fact, but the old snapshot
+                # must not silently found a new 36-month lock and the
+                # price must not be raised retroactively either:
+                # fulfillment is decided manually.
+                _manual_review(conn, job, "LOCKED_QUOTE_BOUNDARY_CROSSED", now)
+                _audit(conn, job["lease_owner"], "RENEWAL_BOUNDARY_MANUAL", account_id, {
+                    "order_id": job["order_id"], "paid_at": order["paid_at"],
+                }, now)
+                return False
+
         if conn.execute("SELECT 1 FROM subscriptions WHERE order_id=?", (job["order_id"],)).fetchone():
             orders.set_fulfillment(conn, job["order_id"], "COMPLETED", now,
                                    order_status="COMPLETED", account_id=account_id)
@@ -605,11 +628,32 @@ def _restriction_plan(conn, account, target, remote):
     if permission_type != "Inherit":
         after = {**permissions, "@type": permission_type,
                  "disabledPermissions": {name: True for name in sorted(desired)}}
+    credentials = expiry_credentials(remote.get("credentials") or {})
+    password_key = next(
+        key for key, cred in credentials.items() if cred["@type"] == "Password"
+    )
+    # R3 / M-09-R1(B): restoring may only undo exactly what the lifecycle
+    # itself applied. If the remote disabled set no longer equals the
+    # set recorded at apply time, an independent decision has touched
+    # the account during the freeze; auto-restore would risk lifting
+    # that independent restriction, so the plan is marked conflicted
+    # and the caller routes the op to MANUAL with everything preserved.
+    diverged = (
+        target == "ACTIVE"
+        and record.get("disabled_after") is not None
+        and set(record["disabled_after"]) != current
+    )
     return {
         "permissions_before": permissions, "permissions_after": after,
         "required": sorted(required), "owned_before": sorted(owned), "owned": sorted(next_owned),
         "inherited": inherited,
         "expiry_before": _expiry_snapshot(remote) if target != "GRACE" else None,
+        # R3 / M-01+M-09: the freeze marker is the main password
+        # credential's expiresAt; ACTIVE restores that one key from the
+        # snapshot taken before the freeze, nothing else is rewritten.
+        "password_key": password_key,
+        "expiry_restore": record.get("expiry_before") if target == "ACTIVE" else None,
+        "conflict": "RESTRICTION_DIVERGED" if diverged else None,
     }
 
 
@@ -623,9 +667,19 @@ def _restriction_reached(remote, plan, target, now):
     if target == "GRACE":
         return True
     if target == "ACTIVE":
+        restore = plan.get("expiry_restore")
+        if restore is not None:
+            # R3 / M-09-R1(A): restore is complete only when the main
+            # credential's expiry is back at its pre-freeze snapshot
+            # value (which may itself be an independent expiry).
+            snapshot = _expiry_snapshot(remote)
+            return snapshot.get(plan["password_key"]) == restore.get(plan["password_key"])
         return all(expiry is None for expiry in _expiry_snapshot(remote).values())
+    # R3 / M-01: the account-level freeze marker is the main password
+    # credential's expiry; the server enforces it at every entry point,
+    # so secondary credentials no longer need to be expired as well.
     restrictions = account_restrictions(remote, now)
-    return restrictions["login_expired"] and restrictions["any_secondary_expired"]
+    return restrictions["login_expired"]
 
 
 def reconcile_remote_ops(conn, client, op, now):
@@ -651,11 +705,30 @@ def reconcile_remote_ops(conn, client, op, now):
         unchanged = False
     if not expired:
         return "WAIT"
+    if plan is None:
+        # No plan was ever committed, and remote writes are only issued
+        # after the plan is stored, so no write can be in flight: the
+        # intent may safely pass to a new executor (epoch-fenced).
+        with immediate(conn):
+            remote_ops.update(conn, op, "INTENT", now, detail)
+        return "RETRY"
+    if op["state"] == "MANUAL":
+        return "MANUAL"
     with immediate(conn):
         if unchanged:
-            detail.pop("plan", None)
-            remote_ops.update(conn, op, "INTENT", now, detail)
-            return "RETRY"
+            # R3 / M-03-R1: an unchanged readback proves only that no
+            # change was observed at read time; it does NOT prove the
+            # earlier write has terminated, so the op must not return
+            # to INTENT for a new executor (the old write could still
+            # land late and interleave). The op stays in UNKNOWN —
+            # inside the account mutual-exclusion set — until a
+            # target-state readback converges it (READY above) or an
+            # operator resolves it with termination evidence.
+            if op["state"] != "UNKNOWN":
+                remote_ops.update(conn, op, "UNKNOWN", now)
+            _audit(conn, op["executor"], "REMOTE_OP_UNKNOWN", op["id"],
+                   {"reason": "RESTRICTION_OUTCOME_UNOBSERVED"}, now)
+            return "WAIT"
         remote_ops.update(conn, op, "MANUAL", now)
         _audit(conn, op["executor"], "REMOTE_OP_MANUAL", op["id"],
                {"reason": "RESTRICTION_OUTCOME_UNCERTAIN"}, now)
@@ -711,9 +784,32 @@ def _claim_restriction_op(conn, client, account, sub, kind, ref, executor, now, 
             if not remote_ops.owns(conn, op, _worker_time(now, started)):
                 raise remote_ops.LostExecution()
             op = remote_ops.update(conn, op, "RUNNING", now, detail)
-        if target != "GRACE":
+        if plan.get("conflict"):
+            # R3 / M-09-R1(B): remote restriction state diverged from
+            # what the lifecycle applied; do not write anything, keep
+            # every restriction in place and let an operator resolve.
+            with immediate(conn):
+                if not remote_ops.owns(conn, op, _worker_time(now, started)):
+                    raise remote_ops.LostExecution()
+                remote_ops.update(conn, op, "MANUAL", now)
+                _audit(conn, executor, "REMOTE_OP_MANUAL", op["id"],
+                       {"reason": plan["conflict"]}, now)
+            return None, "MANUAL"
+        if target == "SUSPENDED":
+            # R3 / M-01+M-09: freeze = expire ONLY the main password
+            # credential (the server-side account freeze marker).
+            # Secondary credentials keep their own independent expiry
+            # settings; they are never rewritten by the lifecycle.
             # Stalwart compares integer epoch seconds using a strict inequality.
-            client.set_credentials_expiry(pid, now - timedelta(seconds=1) if target == "SUSPENDED" else None)
+            client.set_credentials_expiry_map(
+                pid, {plan["password_key"]: now - timedelta(seconds=1)})
+        elif target == "ACTIVE":
+            # Restore the main credential's own pre-freeze expiry from
+            # the snapshot (None clears it only if it had none before).
+            restore = plan.get("expiry_restore") or {}
+            original = restore.get(plan["password_key"])
+            client.set_credentials_expiry_map(
+                pid, {plan["password_key"]: parse_iso(original) if original else None})
         if not remote_ops.owns(conn, op, _worker_time(now, started)):
             raise remote_ops.LostExecution()
         if plan["permissions_before"] != plan["permissions_after"]:
@@ -740,6 +836,12 @@ def _finish_restriction_op(conn, op, now):
     else:
         plan = detail["plan"]
         applied = {key: plan[key] for key in ("owned", "required", "inherited")}
+        # R3 / M-09: persist what restore will need later — the exact
+        # disabled set applied (divergence check), the pre-freeze
+        # credential expiry snapshot and the main credential's key.
+        applied["disabled_after"] = sorted(_disabled(plan["permissions_after"]))
+        applied["expiry_before"] = plan.get("expiry_before")
+        applied["password_key"] = plan.get("password_key")
         conn.execute(
             "INSERT INTO account_lifecycle_restrictions VALUES (?, ?, ?) "
             "ON CONFLICT(account_id) DO UPDATE SET applied_json=excluded.applied_json, "
@@ -914,7 +1016,7 @@ def execute_deletion(conn, client, case_id, now, *, executor=None) -> dict:
     started = time.monotonic()
     with immediate(conn):
         case = conn.execute("SELECT * FROM deletion_cases WHERE id=?", (case_id,)).fetchone()
-        if case and case["execution_state"] in ("EXECUTING", "UNKNOWN"):
+        if case and case["execution_state"] in ("EXECUTING", "UNKNOWN", "MANUAL"):
             return {"ok": False, "blocked_reason": "CASE_IN_EXECUTION"}
         if (not case or case["status"] != "APPROVED"
                 or not (case["decided_by"] or "").strip() or not case["decided_at"]):
@@ -999,7 +1101,11 @@ def _deletion_unknown(conn, case, op, reason, now):
 
 def _deletion_manual(conn, case, op, reason, now):
     remote_ops.update(conn, op, "MANUAL", now)
-    conn.execute("UPDATE deletion_cases SET execution_state='NONE' WHERE id=?", (case["id"],))
+    # R3 / M-04-R1: MANUAL must not release the deletion protection.
+    # The case keeps a protected execution_state so renewal binding and
+    # re-execution stay blocked until an operator resolves the case
+    # with evidence that the old delete request has terminated.
+    conn.execute("UPDATE deletion_cases SET execution_state='MANUAL' WHERE id=?", (case["id"],))
     _audit(conn, op["executor"], "REMOTE_OP_MANUAL", op["id"], {"reason": reason}, now)
     return _block_deletion(conn, case, reason, now)
 
@@ -1036,10 +1142,19 @@ def settle_deletion(conn, client, case_id, now):
             return _confirm_deletion(conn, case, account, sub, op, now)
         if not expired:
             return {"ok": False, "blocked_reason": "CASE_IN_EXECUTION"}
-        remote_ops.update(conn, op, "INTENT", now)
+        # R3 / M-04-R1: the principal still existing does not prove the
+        # earlier delete request will not land late, so the case must
+        # not reopen as re-executable or renewable. Keep the op and the
+        # case in UNKNOWN (protected); only a principal-gone readback
+        # (above) or an operator resolution backed by termination
+        # evidence may lift the protection.
+        if op["state"] != "UNKNOWN":
+            remote_ops.update(conn, op, "UNKNOWN", now)
         conn.execute(
-            "UPDATE deletion_cases SET status='APPROVED', execution_state='NONE' WHERE id=?", (case_id,),
+            "UPDATE deletion_cases SET execution_state='UNKNOWN' WHERE id=?", (case_id,),
         )
+        _audit(conn, op["executor"], "REMOTE_OP_UNKNOWN", op["id"],
+               {"reason": "PURGE_NOT_APPLIED"}, now)
         return {"ok": False, "blocked_reason": "PURGE_NOT_APPLIED"}
 
 

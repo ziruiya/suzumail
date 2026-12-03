@@ -432,6 +432,26 @@ impl TokenHandler for Server {
             }
         };
 
+        // SuzuMail SALES-06 M-01 (R3): explicit freeze rejection point
+        // for the refresh-token exchange. The check below based on
+        // token_info.credential_expired is scope-dependent (grants
+        // whose scopes allow an expired credential, e.g. first-party
+        // FULL grants, would pass it) and is skipped when the token
+        // carries no credential version, so the account's main
+        // password credential is consulted directly here: while it is
+        // expired, no new access token is issued for this grant.
+        if let Err(err) = self
+            .assert_main_credential_not_expired(token_info.account_id)
+            .await
+        {
+            trc::error!(
+                err.caused_by(trc::location!())
+                    .details("Refresh token exchange rejected: main credential expired")
+                    .span_id(session_id)
+            );
+            return Ok(TokenResponse::error(ErrorType::InvalidGrant));
+        }
+
         let Some(presented) = token_info.grant else {
             return Ok(TokenResponse::error(ErrorType::InvalidGrant));
         };
