@@ -28,3 +28,21 @@ master-favicon-small.svg 源几何／master-favicon-normal-1024）、生成脚�
 `~/workspace/suzumail-deploy/research/brand04b-pwa-icons/`。
 Bulwark 覆盖层副本在 `deploy/bulwark-custom-overlay/branding/`
 （maskable 明/暗两名同内容＝规格的单变体口径）。
+
+---
+
+## ⚠️ 2026-12-03 图标统一修复批（icon-fix）——本节以下口径取代上文 04b 定版
+
+用户裁定 04b 的玻璃砖底「太丑」且与网站图标不匹配。上文 §6.2 产物表与
+母版口径**作废**，现行定版：
+
+- 唯一母图＝品牌正本 `~/workspace/your_files/logo/v2/bell-mark-transparent.png`。
+- 全部图标面统一构图：**纯白底（#FFFFFF）＋正本铃铛居中**；标准铃铛高
+  76%（favicon-16 光学版 85%）；maskable 铃铛高 55%、实测最远半径
+  36.4–37.2%（≤40% 安全区）。
+- favicon.svg 改为白底＋正本铃铛真实矢量路径（现行路径几何）。
+- SVG 标识（suzu-bell / Bulwark_Logo_* / 字标 lockup / SPA logo.svg）此前为
+  手工重绘的近似铃铛（圆顶＋独立圆点），本批全部换成正本铃铛真实几何。
+- 生成脚本与审计存档：`~/workspace/suzumail-deploy/research/icon-fix-20261203/`
+  （generate_icons.py、AUDIT.md）。
+- manifest 的 background_color 仍 #C9D6E4（页面底色，非图标底色，不动）。
