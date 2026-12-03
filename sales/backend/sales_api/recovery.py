@@ -320,30 +320,35 @@ def _obligation_detail(row) -> dict:
 
 
 def _coverage_scope(covering: dict) -> set | None:
-    """覆盖责任实际完成的撤销范围（M-04-R1-R1-R1）：
-    - 返回 None＝全量覆盖：执行型 DONE 且其撤销是全量枚举——
-      无键枚举能力的 revoker 全量删除，或唯一一次尝试内新鲜
-      枚举的完整当前键表（旧责任目标键或已在枚举内被删、或
-      此前已不存在，两者都不再构成未完范围）；
-    - 返回键集＝受限覆盖：多次尝试后以冻结快照受限重执行，
-      实际只删除了快照内的键，覆盖范围以该键集为限；
+    """覆盖责任实际完成的撤销范围（M-04-R1-R1-R1；R6 证据判定
+    修正 M-04-R1-R1-R1-R1）：
+    - 返回 None＝全量覆盖：仅当存在正向全量核验证据——执行型
+      DONE、无冻结键快照（revoker 无键枚举、未按快照受限执行）
+      且 detail 明确记录 secondary_deletion_verified 为真，
+      即无过滤全量删除已读回核验；
+    - 返回键集＝受限覆盖：存在冻结键快照时一律只承认该键集
+      ——快照可能在首次执行未结算时即已落盘（其后 UNKNOWN→
+      REQUEUE 按快照受限重跑），不得由 attempts（结算次数）
+      推断快照是本次新鲜全枚举；
     - 人工核实 DONE（detail 含 release 子对象）：其读回证据只
       证明该责任自身范围，覆盖其他案件只能以落盘快照为据，
-      无快照即空集（证不了不关案）。"""
+      无快照即空集（证不了不关案）；
+    - 删除核验记录缺失或与 DONE 矛盾时一律空集：缺失证据不
+      得被解释为完整覆盖证据。"""
     detail = _obligation_detail(covering)
     keys = detail.get("secondary_keys")
-    if "release" in detail:
-        return set(keys) if isinstance(keys, list) else set()
     if "secondary_deletion_verified" in detail and not detail.get(
         "secondary_deletion_verified"
     ):
         # DONE 结算与其删除核验记录矛盾——不作为覆盖依据
         return set()
-    if not isinstance(keys, list):
+    if "release" in detail:
+        return set(keys) if isinstance(keys, list) else set()
+    if isinstance(keys, list):
+        return set(keys)
+    if detail.get("secondary_deletion_verified") is True:
         return None
-    if int(covering.get("attempts") or 0) <= 1:
-        return None
-    return set(keys)
+    return set()
 
 
 def complete_covered_cases_in_txn(
@@ -361,8 +366,10 @@ def complete_covered_cases_in_txn(
     - 案件与自身责任的所有权代次一致，覆盖责任的所有权/凭据
       代次不低于被覆盖责任（代次关系成立、非旧责任冒充）；
     - 覆盖责任的实际撤销范围证明覆盖被覆盖责任尚未完成的
-      范围：受限覆盖时旧责任落盘快照键集必须为其子集；旧范围
-      未落盘且覆盖受限时视为不可证明。
+      范围：有正向全量核验证据（无快照的无过滤全量删除已读
+      回核验）时视为全量覆盖；存在冻结快照时只承认该键集，
+      旧责任落盘快照键集必须为其子集；旧范围未落盘且覆盖受
+      限时视为不可证明。
     任一核验不成立即保留该案件 AWAITING_REVOCATION 不关案。
     结果如实记录 covered_by_obligation（覆盖来源），不冒报其
     自身责任已执行。事务由调用方持有。返回关案数。"""
