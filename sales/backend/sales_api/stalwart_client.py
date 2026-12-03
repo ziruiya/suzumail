@@ -395,33 +395,18 @@ class StalwartClient:
             principal_id, {f"credentials/{password_keys[0]}/secret": phc_hash}
         )
 
-    def set_credential_expiry(self, principal_id: str, expires_at: datetime | None) -> None:
-        """契约 §F / SALES-06：只更新唯一 Password 凭据的过期时间。"""
-        password_keys = [
-            key for key, cred in self.get_account_credentials(principal_id).items()
-            if isinstance(cred, dict) and cred.get("@type") == "Password"
-        ]
-        if len(password_keys) != 1:
-            raise StalwartMethodError(f"Password 凭据数量异常：{len(password_keys)}")
+    def set_credentials_expiry(self, principal_id: str, expires_at: datetime | None) -> None:
+        credentials = expiry_credentials(self.get_account_credentials(principal_id))
         expiry = (
             expires_at.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
             if expires_at is not None else None
         )
-        self._account_patch(principal_id, {f"credentials/{password_keys[0]}/expiresAt": expiry})
+        self._account_patch(principal_id, {
+            f"credentials/{key.replace('~', '~0').replace('/', '~1')}/expiresAt": expiry
+            for key in credentials
+        })
 
-    def set_restriction_permissions(
-        self, principal_id: str, *, block_send: bool, block_receive: bool
-    ) -> None:
-        """叠加生命周期限制，恢复时继承角色权限。"""
-        disabled = {
-            key: True for key, blocked in (
-                ("emailSend", block_send), ("emailReceive", block_receive)
-            ) if blocked
-        }
-        permissions = (
-            {"@type": "Merge", "disabledPermissions": disabled}
-            if disabled else {"@type": "Inherit"}
-        )
+    def set_account_permissions(self, principal_id: str, permissions: dict) -> None:
         self._account_patch(principal_id, {"permissions": permissions})
 
     def revoke_secondary_credentials(
@@ -497,24 +482,41 @@ class StalwartClient:
             raise StalwartRejected("删户被拒", detail=not_destroyed[principal_id])
 
 
+SECONDARY_CREDENTIALS = frozenset({"AppPassword", "ApiKey"})
+
+
+def expiry_credentials(credentials: dict) -> dict:
+    if any(not isinstance(cred, dict) for cred in credentials.values()):
+        raise StalwartMethodError("凭据结构非法")
+    relevant = {
+        key: cred for key, cred in credentials.items()
+        if cred.get("@type") in SECONDARY_CREDENTIALS | {"Password"}
+    }
+    passwords = sum(cred["@type"] == "Password" for cred in relevant.values())
+    if passwords != 1:
+        raise StalwartMethodError(f"Password 凭据数量异常：{passwords}")
+    return relevant
+
+
 def account_restrictions(account: dict, now: datetime) -> dict:
-    """契约 §F / SALES-06：解析主体的登录及收发限制。"""
+    credentials = expiry_credentials(account.get("credentials") or {})
     try:
-        login_expired = any(
-            datetime.fromisoformat(cred["expiresAt"]) <= now
-            for cred in (account.get("credentials") or {}).values()
-            if isinstance(cred, dict) and cred.get("@type") == "Password"
-            and cred.get("expiresAt")
-        )
+        expired = {
+            key: bool(cred.get("expiresAt")) and datetime.fromisoformat(cred["expiresAt"]) <= now
+            for key, cred in credentials.items()
+        }
     except (ValueError, TypeError) as exc:
-        raise StalwartMethodError("Password 凭据过期时间非法") from exc
+        raise StalwartMethodError("凭据过期时间非法") from exc
     permissions = account.get("permissions") or {}
     disabled = (
         permissions.get("disabledPermissions") or {}
         if permissions.get("@type") in ("Merge", "Replace") else {}
     )
     return {
-        "login_expired": login_expired,
+        "login_expired": next(expired[key] for key, cred in credentials.items()
+                              if cred["@type"] == "Password"),
+        "any_secondary_expired": all(expired[key] for key, cred in credentials.items()
+                                     if cred["@type"] in SECONDARY_CREDENTIALS),
         "send_blocked": "emailSend" in disabled,
         "receive_blocked": "emailReceive" in disabled,
     }

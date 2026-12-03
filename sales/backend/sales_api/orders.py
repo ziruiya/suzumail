@@ -34,6 +34,7 @@ def create_order(
     now: datetime,
     order_type: str = "PURCHASE",
     quote_id: str | None = None,
+    term_code: str | None = None,
     checkout_session_id: str | None = None,
     recovery_identity_id: str | None = None,
     capacity_reservation_id: str | None = None,
@@ -58,9 +59,9 @@ def create_order(
             "order_status, payment_status, fulfillment_status, refund_status, "
             "idempotency_key, checkout_session_id, recovery_identity_id, "
             "capacity_reservation_id, terms_version, privacy_version, "
-            "terms_accepted_at, payment_deadline, created_at, updated_at, quote_id) "
+            "terms_accepted_at, payment_deadline, created_at, updated_at, quote_id, term_code) "
             "VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT', "
-            "'UNPAID', 'NOT_STARTED', 'NONE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "'UNPAID', 'NOT_STARTED', 'NONE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 order_no,
                 order_type,
@@ -83,6 +84,7 @@ def create_order(
                 ts,
                 ts,
                 quote_id,
+                term_code,
             ),
         )
         if capacity_reservation_id:

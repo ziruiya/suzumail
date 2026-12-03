@@ -306,6 +306,20 @@ def _feature_for(
     raise AssertionError("unreachable")
 
 
+def _minimum_term(conn, tier_code, pricing_version, prem):
+    policy = conn.execute(
+        "SELECT minimum_term_months FROM pricing_tier_policies "
+        "WHERE pricing_version=? AND tier_code=?",
+        (pricing_version, tier_code),
+    ).fetchone()
+    if policy is None:
+        raise ValueError(f"价表缺档位策略：{tier_code}")
+    effective_min = int(policy["minimum_term_months"])
+    if prem is not None:
+        effective_min = max(effective_min, int(prem["minimum_term_months"]))
+    return effective_min
+
+
 def quote(
     conn: sqlite3.Connection,
     normalized_name: str,
@@ -360,17 +374,7 @@ def quote(
     if base_minor <= 0:
         raise ValueError(f"价表档位价格非法（须为正）：{tier_code}={base_minor}")
 
-    policy = conn.execute(
-        "SELECT minimum_term_months FROM pricing_tier_policies "
-        "WHERE pricing_version=? AND tier_code=?",
-        (pricing_version, tier_code),
-    ).fetchone()
-    if policy is None:
-        raise ValueError(f"价表缺档位策略：{tier_code}")
-    # 最低租期取更严者：档位策略 vs 单地址策略（M-05-R1）
-    effective_min = int(policy["minimum_term_months"])
-    if prem is not None:
-        effective_min = max(effective_min, int(prem["minimum_term_months"]))
+    effective_min = _minimum_term(conn, tier_code, pricing_version, prem)
     if months < effective_min:
         raise BelowMinimumTerm(
             f"地址 {normalized_name} 最低租期 {effective_min} 个月，所选 {months} 个月"
@@ -493,16 +497,7 @@ def compute_monthly(
     if base_minor <= 0:
         raise ValueError(f"价表档位价格非法（须为正）：{tier_code}={base_minor}")
 
-    policy = conn.execute(
-        "SELECT minimum_term_months FROM pricing_tier_policies "
-        "WHERE pricing_version=? AND tier_code=?",
-        (pricing_version, tier_code),
-    ).fetchone()
-    if policy is None:
-        raise ValueError(f"价表缺档位策略：{tier_code}")
-    effective_min = int(policy["minimum_term_months"])
-    if prem is not None:
-        effective_min = max(effective_min, int(prem["minimum_term_months"]))
+    effective_min = _minimum_term(conn, tier_code, pricing_version, prem)
 
     if prem is not None and prem["manual_monthly_minor"] is not None:
         if prem["pricing_version"] != pricing_version:
@@ -558,10 +553,8 @@ def list_terms(
 
 
 def term_discount_map(conn: sqlite3.Connection, version: str) -> dict[str, tuple[int, int]]:
-    """契约 §F / SALES-06：优先使用锁价版本，逐档补齐现行租期折扣。"""
+    """续租的租期和折扣统一使用现行价表。"""
     terms = list_terms(conn)
-    if version != CURRENT_PRICING_VERSION:
-        terms += list_terms(conn, version)
     return {term["term_code"]: (term["months"], term["discount_bps"]) for term in terms}
 
 
@@ -597,8 +590,6 @@ def locked_minimum_term(conn: sqlite3.Connection, normalized_name: str) -> int:
         "SELECT inventory_policy, minimum_term_months FROM premium_inventory "
         "WHERE normalized_address=?", (normalized_name,),
     ).fetchone()
-    if premium is None:
-        return 1
-    if premium["inventory_policy"] in ("RESERVED", "PREMIUM_INQUIRY"):
+    if premium is not None and premium["inventory_policy"] in ("RESERVED", "PREMIUM_INQUIRY"):
         raise NotQuotable(f"地址不在公开报价范围：{normalized_name}")
-    return premium["minimum_term_months"]
+    return _minimum_term(conn, classify_tier(normalized_name), CURRENT_PRICING_VERSION, premium)

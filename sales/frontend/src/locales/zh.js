@@ -129,6 +129,7 @@ export default {
   "renew.retentionNotice": "服务已冻结。续租后可恢复登录和收发邮件。",
   "renew.deletionNotice": "邮箱正在等待删除审批。删除前续租可恢复服务。",
   "renew.deletedNotice": "此邮箱已删除。",
+  "renew.pricePending": "锁价待核验，按现行价格续租",
   "renew.priceNow": "按现行价表",
   "renew.monthly": "适用月租",
   "renew.newExpiry": "续租后到期日（预览）",

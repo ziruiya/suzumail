@@ -29,7 +29,7 @@ from . import capacity as capacity_mod
 from . import claims as claims_mod
 from . import credentials as credentials_mod
 from . import inventory as inventory_mod
-from . import lifecycle
+from . import lifecycle, remote_ops
 from . import orders as orders_mod
 from . import payments as payments_mod
 from . import pricing as pricing_mod
@@ -375,6 +375,7 @@ def create_purchase_order(
             plan_version=quote.plan_version,
             duration_months=quote.term_months,
             quote_id=quote.quote_id,
+            term_code=quote.term_code,
             amount_minor=quote.quoted_amount_minor,
             currency=quote.currency,
             quota_bytes=quote.quota_bytes,
@@ -584,6 +585,13 @@ def start_payment_attempt(
     order = orders_mod.get_order(conn, order_no)
     if order is None or not _session_owns_order(session, order, now):
         raise StorefrontError(ERR_NOT_FOUND)
+    if order["order_type"] == "RENEWAL":
+        binding_error = remote_ops.renewal_binding_error(conn, order)
+        if binding_error == "ACCOUNT_BINDING_MISMATCH":
+            raise StorefrontError(ERR_NOT_FOUND)
+        deadline = order.get("payment_deadline")
+        if binding_error or (deadline and parse_iso(deadline) <= now):
+            raise StorefrontError(ERR_STATE)
     if order["order_type"] == "PURCHASE":
         # 核真实行状态与完整归属绑定（M-03-R1／M-03-R1-R1）：预留行须
         # 真实存在、RESERVED，且 order_id/地址/配额与本单逐项一致；
@@ -801,6 +809,8 @@ def renewal_info(conn: sqlite3.Connection, session: dict, now: datetime) -> dict
         lock_status = "locked"
     elif lock and lock["price_lock_status"] == "ACTIVE" and now >= parse_iso(lock["price_lock_expires_at"]):
         lock_status = "expired"
+    elif lock and lock["price_lock_status"] == "PENDING_VERIFICATION":
+        lock_status = "pending_verification"
     elif lock:
         lock_status = "broken"
     else:
@@ -896,6 +906,7 @@ def create_renewal_order(
             plan_version=quote.plan_version,
             duration_months=quote.term_months,
             quote_id=quote.quote_id,
+            term_code=quote.term_code,
             amount_minor=quote.quoted_amount_minor,
             currency=quote.currency,
             quota_bytes=quote.quota_bytes,

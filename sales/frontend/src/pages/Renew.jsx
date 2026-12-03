@@ -164,7 +164,7 @@ export default function Renew() {
               <div className="summary-row">
                 <span className="muted">{t("renew.monthly")}</span>
                 <span className="num">
-                  {formatMoney(info.monthly_minor, t)}（{t(info.price_lock_status === "locked" ? "renew.priceLocked" : "renew.priceNow")}）
+                  {formatMoney(info.monthly_minor, t)}（{t({ locked: "renew.priceLocked", pending_verification: "renew.pricePending" }[info.price_lock_status] ?? "renew.priceNow")}）
                 </span>
               </div>
             </div>

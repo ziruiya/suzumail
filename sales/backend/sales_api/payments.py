@@ -41,7 +41,7 @@ from decimal import Decimal, InvalidOperation
 
 from . import capacity as capacity_mod
 from . import claims as claims_mod
-from . import lifecycle
+from . import lifecycle, remote_ops
 from . import orders as orders_mod
 from .db import immediate, parse_iso, utc_iso
 from .provisioning import enqueue_provisioning
@@ -660,6 +660,8 @@ def create_attempt(
         order = orders_mod.get_order(conn, order_no)
         if order is None:
             raise ValueError("订单不存在")
+        if order["order_type"] == "RENEWAL" and remote_ops.renewal_binding_error(conn, order):
+            raise ValueError("续租账户当前不可交付")
         if order["order_status"] != "PENDING_PAYMENT" or order["payment_status"] not in (
             "UNPAID",
             "UNKNOWN",
@@ -865,6 +867,8 @@ def submit_attempt(
         or fresh_order is None
         or fresh_order["order_status"] != "PENDING_PAYMENT"
         or (fresh_deadline and parse_iso(fresh_deadline) <= effective_now)
+        or (fresh_order["order_type"] == "RENEWAL"
+            and remote_ops.renewal_binding_error(conn, fresh_order))
     ):
         with immediate(conn):
             conn.execute(
@@ -1071,6 +1075,15 @@ def process_paid_event(
             pid=pid, gateway_status=gateway_status, payload=payload,
             now=now,
         )
+
+
+def _review_undeliverable_renewal(conn, order, now):
+    reason = remote_ops.renewal_binding_error(conn, order)
+    if not reason:
+        return False
+    orders_mod.set_fulfillment(conn, order["order_no"], "MANUAL_REVIEW", now)
+    _audit(conn, "RENEWAL_PAID_UNDELIVERABLE", order["order_no"], {"reason": reason}, now)
+    return True
 
 
 def _process_paid_event_txn(
@@ -1312,6 +1325,8 @@ def _process_paid_event_txn(
                 "updated_at=?, version=version+1 WHERE order_no=?",
                 (ts, ts, order_no),
             )
+            if order["order_type"] == "RENEWAL":
+                _review_undeliverable_renewal(conn, order, now)
             _alert_manual_review(
                 conn, order_no, "LATE_PAYMENT",
                 {"gateway_trade_no": gateway_trade_no,
@@ -1358,7 +1373,8 @@ def _process_paid_event_txn(
     if not orders_mod.mark_paid(conn, order_no, now):
         raise RuntimeError("mark_paid 推进失败，整体回滚")
     if order["order_type"] == "RENEWAL":
-        lifecycle.enqueue_renewal(conn, order_no, now)
+        if not _review_undeliverable_renewal(conn, order, now):
+            lifecycle.enqueue_renewal(conn, order_no, now)
         return ProcessOutcome("APPLIED", order_no)
     # 归属交接（M-02）：锁名转 PAID_PROVISIONING＋容量预留转 PAID
     # 必须与资金确认同一事务完成；任一归属异常时资金事实照常入账

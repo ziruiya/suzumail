@@ -278,6 +278,20 @@ impl Server {
                         .reason("Password credential not found for account"));
                 };
 
+                if credential
+                    .expires_at
+                    .as_ref()
+                    .is_some_and(|exp| exp.timestamp() < now() as i64)
+                {
+                    return Err(trc::AuthEvent::CredentialExpired
+                        .into_err()
+                        .ctx(trc::Key::AccountName, account.name.clone())
+                        .ctx(trc::Key::AccountId, account_id)
+                        .ctx(trc::Key::Id, credential.credential_id.document_id())
+                        .ctx(trc::Key::SpanId, req.session_id)
+                        .reason("Credential has expired"));
+                }
+
                 match verify_mfa_secret_hash(
                     &self.inner.data.password_verifier,
                     credential.otp_url.as_deref(),
@@ -531,6 +545,25 @@ impl Server {
         };
         let inner = self.access_token(token_info.account_id).await?;
         assert_credential_version(token_info.credential_version, inner.credential_version())?;
+        if let Some(account) = self
+            .registry()
+            .object::<structs::Account>(token_info.account_id.into())
+            .await?
+            .and_then(|account| account.into_user())
+            && let Some(credential) = account.password_credential()
+            && credential
+                .expires_at
+                .as_ref()
+                .is_some_and(|exp| exp.timestamp() < now() as i64)
+        {
+            return Err(trc::AuthEvent::CredentialExpired
+                .into_err()
+                .ctx(trc::Key::AccountName, account.name.clone())
+                .ctx(trc::Key::AccountId, token_info.account_id)
+                .ctx(trc::Key::Id, credential.credential_id.document_id())
+                .ctx(trc::Key::SpanId, req.session_id)
+                .reason("Credential has expired"));
+        }
         let token_scope = self
             .oauth_grant_scope(grant.id, token_info.account_id)
             .await?;

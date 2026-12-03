@@ -97,7 +97,8 @@ def test_lifecycle_notices_and_remote_restrictions(conn, active):
     now, counts = _advance(conn, active, 10)
     assert counts["suspended"] == 1
     assert account_restrictions(emulator.raw_account(pid), now) == {
-        "login_expired": True, "send_blocked": True, "receive_blocked": True,
+        "login_expired": True, "any_secondary_expired": True,
+        "send_blocked": True, "receive_blocked": True,
     }
     assert client.classify_user_login(ADDRESS, PASSWORD) == "AUTH_FAILED"
     assert conn.execute("SELECT status FROM mail_accounts WHERE id=?", (account["id"],)).fetchone()["status"] == "SUSPENDED"
@@ -247,7 +248,8 @@ def test_unknown_renewal_retries_without_extending_twice(conn, active):
     assert lifecycle._latest_subscription(conn, account["id"])["order_id"] == account["order_id"]
     emulator.down = False
     assert lifecycle.run_due_renewals(conn, client, "sales06", now, DOMAIN) == 0
-    retry = now + timedelta(seconds=30)
+    assert lifecycle.run_due_renewals(conn, client, "sales06", now + timedelta(seconds=30), DOMAIN) == 0
+    retry = now + timedelta(seconds=300)
     assert lifecycle.run_due_renewals(conn, client, "sales06", retry, DOMAIN) == 1
     assert lifecycle.run_due_renewals(conn, client, "sales06", retry, DOMAIN) == 0
     assert lifecycle._latest_subscription(conn, account["id"])["order_id"] == order

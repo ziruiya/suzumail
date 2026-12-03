@@ -129,6 +129,7 @@ export default {
   "renew.retentionNotice": "Service is suspended. Renew to restore login and mail service.",
   "renew.deletionNotice": "The mailbox is awaiting deletion approval. Renew before deletion to restore service.",
   "renew.deletedNotice": "This mailbox has been deleted.",
+  "renew.pricePending": "Price lock pending verification. Renew at current prices",
   "renew.priceNow": "At current price list",
   "renew.monthly": "Applicable monthly rent",
   "renew.newExpiry": "Expiry after renewal (preview)",

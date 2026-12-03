@@ -129,6 +129,7 @@ export default {
   "renew.retentionNotice": "サービスは停止中です。更新するとログインとメールの送受信が再開します。",
   "renew.deletionNotice": "メールボックスは削除承認待ちです。削除前に更新するとサービスが再開します。",
   "renew.deletedNotice": "このメールボックスは削除されました。",
+  "renew.pricePending": "価格固定の確認待ち。現行料金で更新",
   "renew.priceNow": "現行料金表による",
   "renew.monthly": "適用月額",
   "renew.newExpiry": "更新後の有効期限（プレビュー）",

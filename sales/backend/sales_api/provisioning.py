@@ -738,10 +738,10 @@ def _step_record(
         else:
             account_id = uuid.uuid4().hex
             tombstone = conn.execute(
-                "SELECT ownership_epoch FROM tombstones WHERE normalized_address=?",
+                "SELECT MAX(ownership_epoch) AS ownership_epoch FROM tombstones WHERE normalized_address=?",
                 (order["normalized_address"],),
             ).fetchone()
-            epoch_for_address = tombstone["ownership_epoch"] + 1 if tombstone else 1
+            epoch_for_address = (tombstone["ownership_epoch"] or 0) + 1
             conn.execute(
                 "INSERT INTO mail_accounts (id, normalized_address, "
                 "stalwart_principal_id, customer_id, order_id, "

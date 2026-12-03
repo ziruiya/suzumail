@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import calendar
 import json
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import claims, orders, pricing, verification
+from . import claims, orders, pricing, remote_ops, verification
 from .db import immediate, parse_iso, utc_iso
 from .stalwart_client import (
     StalwartError,
@@ -16,7 +17,132 @@ from .stalwart_client import (
     StalwartRejected,
     StalwartUnavailable,
     account_restrictions,
+    expiry_credentials,
 )
+
+GRACE_PERMISSIONS = frozenset({"emailSend"})
+# Serialized Permission names from crates/registry/src/schema/enums.rs.
+SUSPENDED_PERMISSIONS = GRACE_PERMISSIONS | frozenset({
+    "emailReceive",
+    "jmapPushSubscriptionGet",
+    "jmapPushSubscriptionCreate",
+    "jmapPushSubscriptionUpdate",
+    "jmapPushSubscriptionDestroy",
+    "jmapMailboxGet",
+    "jmapMailboxChanges",
+    "jmapMailboxQuery",
+    "jmapMailboxQueryChanges",
+    "jmapMailboxCreate",
+    "jmapMailboxUpdate",
+    "jmapMailboxDestroy",
+    "jmapThreadGet",
+    "jmapThreadChanges",
+    "jmapEmailGet",
+    "jmapEmailChanges",
+    "jmapEmailQuery",
+    "jmapEmailQueryChanges",
+    "jmapEmailCreate",
+    "jmapEmailUpdate",
+    "jmapEmailDestroy",
+    "jmapEmailCopy",
+    "jmapEmailImport",
+    "jmapEmailParse",
+    "jmapSearchSnippetGet",
+    "jmapIdentityGet",
+    "jmapIdentityChanges",
+    "jmapIdentityCreate",
+    "jmapIdentityUpdate",
+    "jmapIdentityDestroy",
+    "jmapEmailSubmissionGet",
+    "jmapEmailSubmissionChanges",
+    "jmapEmailSubmissionQuery",
+    "jmapEmailSubmissionQueryChanges",
+    "jmapEmailSubmissionCreate",
+    "jmapEmailSubmissionUpdate",
+    "jmapEmailSubmissionDestroy",
+    "jmapVacationResponseGet",
+    "jmapVacationResponseCreate",
+    "jmapVacationResponseUpdate",
+    "jmapVacationResponseDestroy",
+    "jmapSieveScriptGet",
+    "jmapSieveScriptQuery",
+    "jmapSieveScriptValidate",
+    "jmapSieveScriptCreate",
+    "jmapSieveScriptUpdate",
+    "jmapSieveScriptDestroy",
+    "jmapPrincipalGet",
+    "jmapPrincipalQuery",
+    "jmapPrincipalChanges",
+    "jmapPrincipalQueryChanges",
+    "jmapPrincipalGetAvailability",
+    "jmapQuotaGet",
+    "jmapQuotaChanges",
+    "jmapQuotaQuery",
+    "jmapQuotaQueryChanges",
+    "jmapBlobGet",
+    "jmapBlobCopy",
+    "jmapBlobLookup",
+    "jmapBlobUpload",
+    "jmapAddressBookGet",
+    "jmapAddressBookChanges",
+    "jmapAddressBookCreate",
+    "jmapAddressBookUpdate",
+    "jmapAddressBookDestroy",
+    "jmapContactCardGet",
+    "jmapContactCardChanges",
+    "jmapContactCardQuery",
+    "jmapContactCardQueryChanges",
+    "jmapContactCardCreate",
+    "jmapContactCardUpdate",
+    "jmapContactCardDestroy",
+    "jmapContactCardCopy",
+    "jmapContactCardParse",
+    "jmapFileNodeGet",
+    "jmapFileNodeChanges",
+    "jmapFileNodeQuery",
+    "jmapFileNodeQueryChanges",
+    "jmapFileNodeCreate",
+    "jmapFileNodeUpdate",
+    "jmapFileNodeDestroy",
+    "jmapFileNodeCopy",
+    "jmapShareNotificationGet",
+    "jmapShareNotificationChanges",
+    "jmapShareNotificationQuery",
+    "jmapShareNotificationQueryChanges",
+    "jmapShareNotificationCreate",
+    "jmapShareNotificationUpdate",
+    "jmapShareNotificationDestroy",
+    "jmapCalendarGet",
+    "jmapCalendarChanges",
+    "jmapCalendarCreate",
+    "jmapCalendarUpdate",
+    "jmapCalendarDestroy",
+    "jmapCalendarEventGet",
+    "jmapCalendarEventChanges",
+    "jmapCalendarEventQuery",
+    "jmapCalendarEventQueryChanges",
+    "jmapCalendarEventCreate",
+    "jmapCalendarEventUpdate",
+    "jmapCalendarEventDestroy",
+    "jmapCalendarEventCopy",
+    "jmapCalendarEventParse",
+    "jmapCalendarEventNotificationGet",
+    "jmapCalendarEventNotificationChanges",
+    "jmapCalendarEventNotificationQuery",
+    "jmapCalendarEventNotificationQueryChanges",
+    "jmapCalendarEventNotificationCreate",
+    "jmapCalendarEventNotificationUpdate",
+    "jmapCalendarEventNotificationDestroy",
+    "jmapParticipantIdentityGet",
+    "jmapParticipantIdentityChanges",
+    "jmapParticipantIdentityCreate",
+    "jmapParticipantIdentityUpdate",
+    "jmapParticipantIdentityDestroy",
+    "jmapCoreEcho",
+    "jmapMetadataGet",
+    "jmapMetadataSet",
+    "jmapMetadataPrivate",
+})
 
 GRACE_DAYS = 7
 DELETION_DAYS = 30
@@ -47,12 +173,7 @@ def _add_months_anchored(anchor: datetime, base: datetime, months: int) -> datet
     return _add_months(anchor, offset + months)
 
 
-def _audit(conn, actor, event_type, subject_ref, detail, now):
-    conn.execute(
-        "INSERT INTO audit_events (id, actor, event_type, subject_ref, detail_json, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (uuid.uuid4().hex, actor, event_type, subject_ref, json.dumps(detail), utc_iso(now)),
-    )
+_audit = remote_ops.audit
 
 
 def _latest_subscription(conn, account_id) -> dict | None:
@@ -85,18 +206,50 @@ def _order_quote(conn, order):
     ).fetchone()
 
 
-def _lock_snapshot_for_order(conn, order) -> tuple[str, int, int, int]:
+def _lock_snapshot_for_order(conn, order) -> tuple[str, int, int, int] | None:
     snapshot = _order_quote(conn, order)
-    if snapshot:
-        return (
-            snapshot["pricing_version"], snapshot["base_monthly_minor"],
-            snapshot["feature_multiplier_bps"], snapshot["monthly_minor"],
+    if not order.get("quote_id"):
+        term_code = order.get("term_code")
+        if term_code is None:
+            terms = conn.execute(
+                "SELECT DISTINCT term_code FROM term_discounts WHERE months=? LIMIT 2",
+                (order["duration_months"],),
+            ).fetchall()
+            term_code = terms[0]["term_code"] if len(terms) == 1 else None
+        candidates = conn.execute(
+            "SELECT * FROM pricing_quotes WHERE normalized_address=? AND term_code=? "
+            "AND quoted_amount_minor=? AND term_months=?",
+            (order["normalized_address"], term_code, order["amount_minor"], order["duration_months"]),
         )
-    current = pricing.compute_monthly(conn, order["normalized_address"])
+        created = parse_iso(order["created_at"])
+        matches = [row for row in candidates
+                   if abs((parse_iso(row["created_at"]) - created).total_seconds()) <= 600]
+        snapshot = matches[0] if len(matches) == 1 else None
+    if snapshot is None:
+        return None
     return (
-        pricing.CURRENT_PRICING_VERSION, current.base_monthly_minor,
-        current.feature_multiplier_bps, current.monthly_minor,
+        snapshot["pricing_version"], snapshot["base_monthly_minor"],
+        snapshot["feature_multiplier_bps"], snapshot["monthly_minor"],
     )
+
+
+def _lock_history(conn, account_id, event, order, now, snapshot=None, detail=None):
+    conn.execute(
+        "INSERT INTO price_lock_history (id, account_id, event, pricing_version, "
+        "base_monthly_minor, feature_multiplier_bps, monthly_minor, order_id, detail_json, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (uuid.uuid4().hex, account_id, event, *(snapshot or (None,) * 4),
+         order["order_no"], json.dumps(detail or {}), utc_iso(now)),
+    )
+
+
+def _saved_snapshot(lock):
+    if not lock or lock["price_lock_status"] == "PENDING_VERIFICATION":
+        return None
+    return tuple(lock[name] for name in (
+        "original_pricing_version", "locked_base_monthly_minor",
+        "locked_feature_multiplier_bps", "locked_monthly_minor",
+    ))
 
 
 def get_price_lock(conn, account_id) -> dict | None:
@@ -104,9 +257,11 @@ def get_price_lock(conn, account_id) -> dict | None:
     return dict(row) if row else None
 
 
-def start_price_lock(conn, account_id, order, starts_at, now) -> dict:
+def start_price_lock(conn, account_id, order, starts_at, now, *, event="STARTED") -> dict:
     with immediate(conn):
         snapshot = _lock_snapshot_for_order(conn, order)
+        status = "ACTIVE" if snapshot else "PENDING_VERIFICATION"
+        source = ("quote" if order.get("quote_id") else "historical_match") if snapshot else "unverified"
         start = utc_iso(starts_at)
         expiry = utc_iso(_add_months(starts_at, LOCK_MONTHS))
         conn.execute(
@@ -114,12 +269,15 @@ def start_price_lock(conn, account_id, order, starts_at, now) -> dict:
             "locked_base_monthly_minor, locked_feature_multiplier_bps, locked_monthly_minor, "
             "price_lock_started_at, price_lock_expires_at, continuous_since, price_lock_status, "
             "renewal_quote_version, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'ACTIVE', 0, ?, ?)",
-            (account_id, *snapshot, start, expiry, start, utc_iso(now), utc_iso(now)),
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+            (account_id, *(snapshot or ("", 0, 0, 0)), start, expiry, start, status,
+             utc_iso(now), utc_iso(now)),
         )
-        _audit(conn, "system", "PRICE_LOCK_STARTED", account_id, {
+        recorded_event = event if snapshot else status
+        _lock_history(conn, account_id, recorded_event, order, now, snapshot, {"source": source})
+        _audit(conn, "system", "PRICE_LOCK_" + recorded_event, account_id, {
             "order_id": order["order_no"],
-            "snapshot_source": "quote" if _order_quote(conn, order) else "fallback_compute",
+            "snapshot_source": source,
             "price_lock_expires_at": expiry,
         }, now)
         return get_price_lock(conn, account_id)
@@ -213,23 +371,34 @@ def _manual_review(conn, job, error, now, status="MANUAL_REVIEW"):
     _audit(conn, job["lease_owner"], "RENEWAL_" + status, job["order_id"], {"reason": error}, now)
 
 
+def _defer_job(conn, job, now, reason):
+    conn.execute("UPDATE renewal_jobs SET attempt_count=attempt_count-1 WHERE job_id=?",
+                 (job["job_id"],))
+    status = "UNKNOWN" if reason == "REMOTE_OP_PENDING" else "RETRY_WAIT"
+    _finish_job(conn, job, status, now, reason, now + timedelta(seconds=RETRY_BACKOFF_SECONDS[0]))
+
+
 def _fail_or_retry(conn, job, exc, now):
     with immediate(conn):
         _guard(conn, job, now)
         error = type(exc).__name__
-        if isinstance(exc, StalwartRejected):
+        op = remote_ops.pending(conn, job["account_id"])
+        uncertain = op and op["op_ref"] == job["order_id"] and op["state"] == "UNKNOWN"
+        if not uncertain and isinstance(exc, StalwartRejected):
             _manual_review(conn, job, error, now)
-        elif job["attempt_count"] >= MAX_ATTEMPTS:
+        elif not uncertain and job["attempt_count"] >= MAX_ATTEMPTS:
             _manual_review(conn, job, error, now, "FAILED")
         else:
-            retry_at = now + timedelta(seconds=RETRY_BACKOFF_SECONDS[job["attempt_count"] - 1])
-            status = "UNKNOWN" if isinstance(exc, StalwartUnavailable) else "RETRY_WAIT"
+            # Reconcile an uncertain final attempt before settling the job.
+            step = min(job["attempt_count"], MAX_ATTEMPTS) - 1
+            retry_at = now + timedelta(seconds=RETRY_BACKOFF_SECONDS[step])
+            status = "UNKNOWN" if uncertain else "RETRY_WAIT"
             _finish_job(conn, job, status, now, error, retry_at)
-            _audit(conn, job["lease_owner"], "RENEWAL_" + status, job["order_id"], {"reason": error}, now)
+            _audit(conn, job["lease_owner"], "RENEWAL_" + status, job["order_id"],
+                   {"reason": error}, now)
 
 
 def _apply_renewal(conn, client, job, now, domain):
-    # 远端限制与本地落账共用写锁，防止删户、冻结和续租交错修改主体。
     with immediate(conn):
         _guard(conn, job, now)
         order = orders.get_order(conn, job["order_id"])
@@ -259,7 +428,31 @@ def _apply_renewal(conn, client, job, now, domain):
             _finish_job(conn, job, "SUCCEEDED", now)
             return True
 
-        phase = phase_of(sub, parse_iso(order["paid_at"]))
+        if remote_ops.deletion_in_execution(conn, account_id):
+            _defer_job(conn, job, now, "DELETION_IN_EXECUTION")
+            _audit(conn, job["lease_owner"], "REMOTE_OP_SKIPPED", account_id,
+                   {"reason": "DELETION_IN_EXECUTION"}, now)
+            return False
+
+        address = f"{account['normalized_address']}@{domain}"
+    op, result = _claim_restriction_op(
+        conn, client, account, sub, "RENEWAL_APPLY", job["order_id"], job["lease_owner"],
+        now, address, "ACTIVE", allow_write=job["attempt_count"] <= MAX_ATTEMPTS,
+    )
+    if result != "READY":
+        with immediate(conn):
+            _guard(conn, job, now)
+            if result == "MANUAL":
+                _manual_review(conn, job, "REMOTE_OP_MANUAL", now)
+            else:
+                _defer_job(conn, job, now, "REMOTE_OP_PENDING")
+        return False
+
+    with immediate(conn):
+        _guard(conn, job, now)
+        _finish_restriction_op(conn, op, now)
+        paid_at = parse_iso(order["paid_at"])
+        phase = phase_of(sub, paid_at)
         continuity = phase in ("ACTIVE", "GRACE")
         months = order["duration_months"]
         if continuity:
@@ -270,15 +463,6 @@ def _apply_renewal(conn, client, job, now, domain):
             starts = now
             anchor = starts.astimezone(JST).isoformat()
             expires = _add_months(starts, months)
-
-        pid = account["stalwart_principal_id"]
-        address = f"{account['normalized_address']}@{domain}"
-        if sub["lifecycle_status"] != "ACTIVE":
-            _check_principal(client, pid, address)
-            client.set_credential_expiry(pid, None)
-            client.set_restriction_permissions(pid, block_send=False, block_receive=False)
-            if any(account_restrictions(_check_principal(client, pid, address), now).values()):
-                raise StalwartMethodError("续租恢复读回未通过")
 
         ts = utc_iso(now)
         start_ts, expiry_ts = utc_iso(starts), utc_iso(expires)
@@ -302,16 +486,21 @@ def _apply_renewal(conn, client, job, now, domain):
              order["plan_version"], order["quota_bytes"], start_ts, expiry_ts, ts, anchor, ts),
         )
         conn.execute("UPDATE mail_accounts SET status='ACTIVE', updated_at=? WHERE id=?", (ts, account_id))
-        if continuity:
-            _audit(conn, job["lease_owner"], "RENEWAL_LOCK_PRESERVED", account_id, {}, now)
+        lock = get_price_lock(conn, account_id)
+        if continuity and lock and lock["price_lock_status"] == "ACTIVE":
+            if paid_at < parse_iso(lock["price_lock_expires_at"]):
+                _lock_history(conn, account_id, "PRESERVED", order, now, _saved_snapshot(lock))
+                _audit(conn, job["lease_owner"], "RENEWAL_LOCK_PRESERVED", account_id, {}, now)
+            else:
+                _lock_history(conn, account_id, "EXPIRED", order, now, _saved_snapshot(lock))
+                start_price_lock(conn, account_id, order, paid_at, now, event="RELOCKED")
+                _audit(conn, job["lease_owner"], "RENEWAL_LOCK_RELOCKED", account_id, {}, now)
         else:
-            broken = conn.execute(
-                "UPDATE price_locks SET price_lock_status='BROKEN', updated_at=? WHERE account_id=?",
-                (ts, account_id),
-            )
-            if broken.rowcount:
+            if lock and not continuity:
+                _lock_history(conn, account_id, "BROKEN", order, now, _saved_snapshot(lock))
                 _audit(conn, job["lease_owner"], "PRICE_LOCK_BROKEN", account_id, {}, now)
-            start_price_lock(conn, account_id, order, starts, now)
+            if not continuity or not lock:
+                start_price_lock(conn, account_id, order, starts, now)
 
         cancelled = conn.execute(
             "UPDATE deletion_cases SET status='CANCELLED' WHERE account_id=? "
@@ -335,6 +524,7 @@ def _apply_renewal(conn, client, job, now, domain):
 
 
 def run_due_renewals(conn, client, worker_id, now, domain="nopei.com") -> int:
+    started = time.monotonic()
     jobs = conn.execute(
         "SELECT j.job_id FROM renewal_jobs j JOIN orders o ON o.order_no=j.order_id "
         "WHERE j.job_status IN ('PENDING', 'RETRY_WAIT', 'UNKNOWN', 'RUNNING') "
@@ -342,19 +532,20 @@ def run_due_renewals(conn, client, worker_id, now, domain="nopei.com") -> int:
     ).fetchall()
     succeeded = 0
     for ref in jobs:
-        job = _claim_job(conn, ref["job_id"], worker_id, now)
+        tick = _worker_time(now, started)
+        job = _claim_job(conn, ref["job_id"], worker_id, tick)
         if job is None:
             continue
         try:
             try:
-                succeeded += _apply_renewal(conn, client, job, now, domain)
+                succeeded += _apply_renewal(conn, client, job, tick, domain)
             except StalwartError as exc:
-                _fail_or_retry(conn, job, exc, now)
+                _fail_or_retry(conn, job, exc, tick)
             except (ValueError, pricing.NotQuotable):
                 with immediate(conn):
-                    _guard(conn, job, now)
-                    _manual_review(conn, job, "INVALID_RENEWAL_CONFIGURATION", now)
-        except _LostExecution:
+                    _guard(conn, job, tick)
+                    _manual_review(conn, job, "INVALID_RENEWAL_CONFIGURATION", tick)
+        except (_LostExecution, remote_ops.LostExecution):
             continue
     return succeeded
 
@@ -368,25 +559,213 @@ def _check_principal(client, pid, address):
     return remote
 
 
+def _restriction_record(conn, account_id):
+    row = conn.execute(
+        "SELECT applied_json FROM account_lifecycle_restrictions WHERE account_id=?", (account_id,),
+    ).fetchone()
+    return json.loads(row["applied_json"]) if row else {"owned": [], "inherited": False}
+
+
+def _permissions(remote):
+    return remote.get("permissions") or {"@type": "Inherit"}
+
+
+def _disabled(permissions):
+    return {name for name, enabled in (permissions.get("disabledPermissions") or {}).items() if enabled}
+
+
+def _expiry_snapshot(remote):
+    credentials = expiry_credentials(remote.get("credentials") or {})
+    try:
+        return {
+            key: utc_iso(parse_iso(cred["expiresAt"])) if cred.get("expiresAt") else None
+            for key, cred in credentials.items()
+        }
+    except (ValueError, TypeError) as exc:
+        raise StalwartMethodError("凭据过期时间非法") from exc
+
+
+def _restriction_plan(conn, account, target, remote):
+    permissions = _permissions(remote)
+    current = _disabled(permissions)
+    record = _restriction_record(conn, account["id"])
+    owned = set(record["owned"])
+    required = {"ACTIVE": frozenset(), "GRACE": GRACE_PERMISSIONS,
+                "SUSPENDED": SUSPENDED_PERMISSIONS}[target]
+    next_owned = required - (current - owned)
+    desired = (current - owned) | required
+    permission_type = permissions["@type"]
+    inherited = permission_type == "Inherit" or record["inherited"]
+    if permission_type == "Inherit" and desired:
+        permission_type = "Merge"
+    elif permission_type == "Merge" and inherited and not desired:
+        permission_type = "Inherit"
+
+    after = {"@type": permission_type}
+    if permission_type != "Inherit":
+        after = {**permissions, "@type": permission_type,
+                 "disabledPermissions": {name: True for name in sorted(desired)}}
+    return {
+        "permissions_before": permissions, "permissions_after": after,
+        "required": sorted(required), "owned_before": sorted(owned), "owned": sorted(next_owned),
+        "inherited": inherited,
+        "expiry_before": _expiry_snapshot(remote) if target != "GRACE" else None,
+    }
+
+
+def _restriction_reached(remote, plan, target, now):
+    observed = _permissions(remote)
+    disabled = _disabled(observed)
+    desired = plan["permissions_after"]
+    if (observed["@type"] != desired["@type"] or disabled != _disabled(desired)
+            or (observed.get("enabledPermissions") or {}) != (desired.get("enabledPermissions") or {})):
+        return False
+    if target == "GRACE":
+        return True
+    if target == "ACTIVE":
+        return all(expiry is None for expiry in _expiry_snapshot(remote).values())
+    restrictions = account_restrictions(remote, now)
+    return restrictions["login_expired"] and restrictions["any_secondary_expired"]
+
+
+def reconcile_remote_ops(conn, client, op, now):
+    """Read the intended postcondition before allowing replacement of an uncertain write."""
+    if op["op_kind"] == "DELETION_EXECUTE":
+        return settle_deletion(conn, client, op["op_ref"], now)
+    detail = json.loads(op["detail_json"])
+    plan = detail.get("plan")
+    expired = op["lease_expires_at"] <= utc_iso(now)
+    if op["state"] == "RUNNING" and not expired:
+        return "WAIT"
+    try:
+        if plan:
+            remote = _check_principal(client, detail["pid"], detail["address"])
+            if _restriction_reached(remote, plan, detail["target"], now):
+                return "READY"
+            unchanged = _permissions(remote) == plan["permissions_before"] and (
+                plan["expiry_before"] is None or _expiry_snapshot(remote) == plan["expiry_before"]
+            )
+        else:
+            unchanged = True  # No write can start before the plan commits.
+    except (StalwartError, ValueError, TypeError):
+        unchanged = False
+    if not expired:
+        return "WAIT"
+    with immediate(conn):
+        if unchanged:
+            detail.pop("plan", None)
+            remote_ops.update(conn, op, "INTENT", now, detail)
+            return "RETRY"
+        remote_ops.update(conn, op, "MANUAL", now)
+        _audit(conn, op["executor"], "REMOTE_OP_MANUAL", op["id"],
+               {"reason": "RESTRICTION_OUTCOME_UNCERTAIN"}, now)
+    return "MANUAL"
+
+
+def _claim_restriction_op(conn, client, account, sub, kind, ref, executor, now, address, target,
+                          *, allow_write=True):
+    aid = account["id"]
+    pid = account["stalwart_principal_id"]
+    detail = {"pid": pid, "address": address, "target": target}
+    started = time.monotonic()
+    existing = remote_ops.pending(conn, aid)
+    if existing and (existing["op_kind"], existing["op_ref"]) == (kind, ref):
+        if existing["state"] in ("UNKNOWN", "RUNNING"):
+            outcome = reconcile_remote_ops(conn, client, existing, now)
+            if outcome == "READY":
+                return existing, outcome
+            if outcome == "MANUAL":
+                return None, outcome
+    with immediate(conn):
+        latest = _latest_subscription(conn, aid)
+        if (not latest or latest["id"] != sub["id"]
+                or latest["lifecycle_status"] != sub["lifecycle_status"]
+                or remote_ops.deletion_in_execution(conn, aid)):
+            _audit(conn, executor, "REMOTE_OP_SKIPPED", aid,
+                   {"kind": kind, "ref": ref, "reason": "STATE_CHANGED"}, now)
+            return None, "WAIT"
+        if conn.execute(
+            "SELECT 1 FROM account_remote_ops WHERE account_id=? AND op_kind=? AND op_ref=? "
+            "AND state='MANUAL'", (aid, kind, ref),
+        ).fetchone():
+            return None, "MANUAL"
+        if not allow_write:
+            pending = remote_ops.pending(conn, aid)
+            if pending and pending["op_ref"] == ref:
+                if pending["state"] != "INTENT":
+                    return None, "WAIT"
+                remote_ops.update(conn, pending, "MANUAL", now)
+                _audit(conn, executor, "REMOTE_OP_MANUAL", pending["id"],
+                       {"reason": "RENEWAL_WRITE_ATTEMPTS_EXHAUSTED"}, now)
+            return None, "MANUAL"
+        op = remote_ops.claim(conn, aid, kind, ref, executor, now, detail)
+    if not op:
+        return None, "WAIT"
+    if target == "DELETION_PENDING" or (target == "ACTIVE" and sub["lifecycle_status"] == "ACTIVE"):
+        return op, "READY"
+    try:
+        remote = _check_principal(client, pid, address)
+        plan = _restriction_plan(conn, account, target, remote)
+        detail["plan"] = plan
+        with immediate(conn):
+            if not remote_ops.owns(conn, op, _worker_time(now, started)):
+                raise remote_ops.LostExecution()
+            op = remote_ops.update(conn, op, "RUNNING", now, detail)
+        if target != "GRACE":
+            # Stalwart compares integer epoch seconds using a strict inequality.
+            client.set_credentials_expiry(pid, now - timedelta(seconds=1) if target == "SUSPENDED" else None)
+        if not remote_ops.owns(conn, op, _worker_time(now, started)):
+            raise remote_ops.LostExecution()
+        if plan["permissions_before"] != plan["permissions_after"]:
+            client.set_account_permissions(pid, plan["permissions_after"])
+        if not _restriction_reached(_check_principal(client, pid, address), plan, target, now):
+            raise StalwartMethodError("生命周期限制读回未通过")
+    except StalwartError as exc:
+        with immediate(conn):
+            state = "UNKNOWN" if isinstance(exc, StalwartUnavailable) or "plan" in detail else "FAILED"
+            remote_ops.update(conn, op, state, now)
+            _audit(conn, executor, "REMOTE_OP_" + state, op["id"],
+                   {"reason": type(exc).__name__}, now)
+        raise
+    return op, "READY"
+
+
+def _finish_restriction_op(conn, op, now):
+    remote_ops.update(conn, op, "DONE", now)
+    detail = json.loads(op["detail_json"])
+    if "plan" not in detail:
+        return
+    if detail["target"] == "ACTIVE":
+        conn.execute("DELETE FROM account_lifecycle_restrictions WHERE account_id=?", (op["account_id"],))
+    else:
+        plan = detail["plan"]
+        applied = {key: plan[key] for key in ("owned", "required", "inherited")}
+        conn.execute(
+            "INSERT INTO account_lifecycle_restrictions VALUES (?, ?, ?) "
+            "ON CONFLICT(account_id) DO UPDATE SET applied_json=excluded.applied_json, "
+            "updated_at=excluded.updated_at",
+            (op["account_id"], json.dumps(applied), utc_iso(now)),
+        )
+
+
 def _advance(conn, client, account, sub, target, now, domain):
     pid = account["stalwart_principal_id"]
     address = f"{account['normalized_address']}@{domain}"
+    op, result = _claim_restriction_op(
+        conn, client, account, sub, "LIFECYCLE_ADVANCE", f"{sub['id']}:{target}",
+        "lifecycle", now, address, target,
+    )
+    if result != "READY":
+        return False
+    with immediate(conn):
+        _finish_restriction_op(conn, op, now)
+        return _record_advance(conn, account, sub, target, now, pid, address)
+
+
+def _record_advance(conn, account, sub, target, now, pid, address):
     expires = parse_iso(sub["expires_at"])
     ts = utc_iso(now)
     payload = {"address": address, "expires_at": sub["expires_at"]}
-    if target != "DELETION_PENDING":
-        _check_principal(client, pid, address)
-        suspended = target == "SUSPENDED"
-        if suspended:
-            client.set_credential_expiry(pid, now)
-        client.set_restriction_permissions(pid, block_send=True, block_receive=suspended)
-        observed = account_restrictions(_check_principal(client, pid, address), now)
-        if (
-            not observed["send_blocked"] or observed["receive_blocked"] != suspended
-            or (suspended and not observed["login_expired"])
-        ):
-            raise StalwartMethodError("生命周期限制读回未通过")
-
     changed = conn.execute(
         "UPDATE subscriptions SET lifecycle_status=?, lifecycle_changed_at=? "
         "WHERE id=? AND lifecycle_status=?", (target, ts, sub["id"], sub["lifecycle_status"]),
@@ -414,34 +793,62 @@ def _advance(conn, client, account, sub, target, now, domain):
     return True
 
 
+def _worker_time(now, started):
+    # Preserve the injected time base while refreshing lease checks for each item.
+    return now + timedelta(seconds=int(time.monotonic() - started))
+
+
 def run_lifecycle(conn, client, now, domain="nopei.com") -> dict:
     counts = {"grace": 0, "suspended": 0, "deletion_pending": 0, "failed": 0}
+    started = time.monotonic()
     accounts = conn.execute("SELECT id FROM mail_accounts WHERE status <> 'DELETED'").fetchall()
     for ref in accounts:
         account_id = ref["id"]
+        tick = _worker_time(now, started)
         try:
             while True:
-                with immediate(conn):
-                    account = conn.execute("SELECT * FROM mail_accounts WHERE id=?", (account_id,)).fetchone()
-                    sub = _latest_subscription(conn, account_id)
-                    if not account or account["status"] == "DELETED" or not sub:
-                        break
-                    current = sub["lifecycle_status"]
-                    if current not in _PHASES:
-                        break
-                    phase = phase_of(sub, now)
-                    target = "SUSPENDED" if phase == "RETENTION" else phase
-                    if _PHASES.index(current) >= _PHASES.index(target):
-                        break
-                    next_phase = _PHASES[_PHASES.index(current) + 1]
-                    if not _advance(conn, client, account, sub, next_phase, now, domain):
-                        break
+                tick = _worker_time(now, started)
+                if remote_ops.deletion_in_execution(conn, account_id):
+                    _audit(conn, "lifecycle", "REMOTE_OP_SKIPPED", account_id,
+                           {"reason": "DELETION_IN_EXECUTION"}, tick)
+                    op = remote_ops.pending(conn, account_id)
+                    if op and op["op_kind"] == "DELETION_EXECUTE" and op["lease_expires_at"] <= utc_iso(tick):
+                        reconcile_remote_ops(conn, client, op, tick)
+                    break
+                account = conn.execute("SELECT * FROM mail_accounts WHERE id=?", (account_id,)).fetchone()
+                sub = _latest_subscription(conn, account_id)
+                if not account or account["status"] == "DELETED" or not sub:
+                    break
+                current = sub["lifecycle_status"]
+                if current not in _PHASES:
+                    break
+                if current in ("SUSPENDED", "DELETION_PENDING"):
+                    applied = _restriction_record(conn, account_id)
+                    if set(applied.get("required", ())) != SUSPENDED_PERMISSIONS:
+                        address = f"{account['normalized_address']}@{domain}"
+                        op, result = _claim_restriction_op(
+                            conn, client, account, sub, "LIFECYCLE_ADVANCE",
+                            f"{sub['id']}:R2_SUSPENDED", "lifecycle", tick, address, "SUSPENDED",
+                        )
+                        if result != "READY":
+                            break
+                        with immediate(conn):
+                            _finish_restriction_op(conn, op, tick)
+                phase = phase_of(sub, tick)
+                target = "SUSPENDED" if phase == "RETENTION" else phase
+                if _PHASES.index(current) >= _PHASES.index(target):
+                    break
+                next_phase = _PHASES[_PHASES.index(current) + 1]
+                if not _advance(conn, client, account, sub, next_phase, tick, domain):
+                    break
                 counts[next_phase.lower()] += 1
+        except remote_ops.LostExecution:
+            continue
         except StalwartError as exc:
             with immediate(conn):
                 _audit(conn, "system", "LIFECYCLE_ENFORCE_FAILED", account_id, {
                     "account_id": account_id, "error": type(exc).__name__,
-                }, now)
+                }, tick)
             counts["failed"] += 1
     return counts
 
@@ -469,6 +876,10 @@ def _decide_deletion(conn, case_id, operator, now, status) -> bool:
 
 
 def approve_deletion(conn, case_id, operator, now) -> bool:
+    if not operator or not operator.strip():
+        _audit(conn, "system", "DELETION_APPROVAL_REJECTED", case_id,
+               {"reason": "OPERATOR_MISSING"}, now)
+        return False
     return _decide_deletion(conn, case_id, operator, now, "APPROVED")
 
 
@@ -499,11 +910,14 @@ def _has_unresolved_funds(conn, account) -> bool:
     ).fetchone() is not None
 
 
-def execute_deletion(conn, client, case_id, now) -> dict:
-    # 写锁覆盖资金复核至清除确认，续租入队和状态推进在此期间不能插入。
+def execute_deletion(conn, client, case_id, now, *, executor=None) -> dict:
+    started = time.monotonic()
     with immediate(conn):
         case = conn.execute("SELECT * FROM deletion_cases WHERE id=?", (case_id,)).fetchone()
-        if not case or case["status"] != "APPROVED":
+        if case and case["execution_state"] in ("EXECUTING", "UNKNOWN"):
+            return {"ok": False, "blocked_reason": "CASE_IN_EXECUTION"}
+        if (not case or case["status"] != "APPROVED"
+                or not (case["decided_by"] or "").strip() or not case["decided_at"]):
             return {"ok": False, "blocked_reason": "CASE_NOT_APPROVED"}
 
         account_id = case["account_id"]
@@ -529,41 +943,142 @@ def execute_deletion(conn, client, case_id, now) -> dict:
         ) not in (("ACCOUNT", "ACTIVE"), ("TOMBSTONE", "RELEASED")):
             raise RuntimeError("删户前锁名归属复核失败")
 
+        notice = conn.execute(
+            "SELECT detail_json FROM audit_events WHERE subject_ref=? "
+            "AND event_type='LIFECYCLE_DELETION_PENDING' ORDER BY rowid DESC LIMIT 1",
+            (account_id,),
+        ).fetchone()
+        expected_email = json.loads(notice["detail_json"])["address"] if notice else f"{name}@nopei.com"
+        detail = {"pid": pid, "address": expected_email}
+        op = remote_ops.claim(conn, account_id, "DELETION_EXECUTE", case_id,
+                              executor or case["decided_by"], now, detail)
+        if op is None:
+            return {"ok": False, "blocked_reason": "REMOTE_OP_PENDING"}
+        conn.execute(
+            "UPDATE deletion_cases SET execution_state='EXECUTING', executor=?, "
+            "execution_epoch=?, execution_started_at=? WHERE id=?",
+            (op["executor"], op["execution_epoch"], utc_iso(now), case_id),
+        )
+
+    try:
         remote = client.get_account(pid)
         if remote is not None:
-            notice = conn.execute(
-                "SELECT detail_json FROM audit_events WHERE subject_ref=? "
-                "AND event_type='LIFECYCLE_DELETION_PENDING' ORDER BY rowid DESC LIMIT 1",
-                (account_id,),
-            ).fetchone()
-            expected_email = json.loads(notice["detail_json"])["address"] if notice else f"{name}@nopei.com"
-            if str(remote.get("emailAddress") or "").casefold() != expected_email.casefold():
-                return _block_deletion(conn, case, "PRINCIPAL_MISMATCH", now)
+            if not _deletion_principal_matches(remote, detail):
+                with immediate(conn):
+                    return _deletion_manual(conn, case, op, "PRINCIPAL_MISMATCH", now)
+            if not remote_ops.owns(conn, op, _worker_time(now, started)):
+                raise remote_ops.LostExecution()
             client.delete_account(pid)
-            if client.get_account(pid) is not None:
-                return _block_deletion(conn, case, "PURGE_UNVERIFIED", now)
+            remote = client.get_account(pid)
+        if remote is None:
+            with immediate(conn):
+                return _confirm_deletion(conn, case, account, sub, op, now)
+        return _deletion_unknown(conn, case, op, "PURGE_UNVERIFIED", now)
+    except StalwartError as exc:
+        try:
+            return _deletion_unknown(conn, case, op, type(exc).__name__, now)
+        except remote_ops.LostExecution:
+            return {"ok": False, "blocked_reason": "CASE_IN_EXECUTION"}
+    except remote_ops.LostExecution:
+        return {"ok": False, "blocked_reason": "CASE_IN_EXECUTION"}
 
-        ts = utc_iso(now)
-        epoch = account["ownership_epoch"]
+
+def _deletion_principal_matches(remote, detail):
+    remote_id = remote.get("id")
+    return ((remote_id is None or str(remote_id) == detail["pid"])
+            and str(remote.get("emailAddress") or "").casefold() == detail["address"].casefold())
+
+
+def _deletion_unknown(conn, case, op, reason, now):
+    with immediate(conn):
+        remote_ops.update(conn, op, "UNKNOWN", now)
+        conn.execute("UPDATE deletion_cases SET execution_state='UNKNOWN' WHERE id=?", (case["id"],))
+        _audit(conn, op["executor"], "REMOTE_OP_UNKNOWN", op["id"], {"reason": reason}, now)
+    return {"ok": False, "blocked_reason": reason}
+
+
+def _deletion_manual(conn, case, op, reason, now):
+    remote_ops.update(conn, op, "MANUAL", now)
+    conn.execute("UPDATE deletion_cases SET execution_state='NONE' WHERE id=?", (case["id"],))
+    _audit(conn, op["executor"], "REMOTE_OP_MANUAL", op["id"], {"reason": reason}, now)
+    return _block_deletion(conn, case, reason, now)
+
+
+def settle_deletion(conn, client, case_id, now):
+    """Settle a committed deletion intent using the case-bound principal."""
+    case = conn.execute("SELECT * FROM deletion_cases WHERE id=?", (case_id,)).fetchone()
+    if not case or case["execution_state"] not in ("EXECUTING", "UNKNOWN"):
+        return {"ok": bool(case and case["execution_state"] == "CONFIRMED"),
+                "blocked_reason": None if case and case["execution_state"] == "CONFIRMED"
+                else "CASE_NOT_IN_EXECUTION"}
+    op = remote_ops.pending(conn, case["account_id"])
+    if (not op or op["op_kind"] != "DELETION_EXECUTE" or op["op_ref"] != case_id
+            or op["execution_epoch"] != case["execution_epoch"]):
+        return {"ok": False, "blocked_reason": "CASE_IN_EXECUTION"}
+    detail = json.loads(op["detail_json"])
+    expired = op["lease_expires_at"] <= utc_iso(now)
+    try:
+        remote = client.get_account(detail["pid"])
+    except StalwartError:
+        if not expired:
+            return {"ok": False, "blocked_reason": "CASE_IN_EXECUTION"}
+        with immediate(conn):
+            return _deletion_manual(conn, case, op, "PURGE_UNVERIFIED", now)
+    with immediate(conn):
+        account = conn.execute("SELECT * FROM mail_accounts WHERE id=?", (case["account_id"],)).fetchone()
+        sub = _latest_subscription(conn, case["account_id"])
+        if (not account or not sub or account["stalwart_principal_id"] != case["stalwart_principal_id"]
+                or account["normalized_address"] != case["normalized_address"]
+                or detail["pid"] != case["stalwart_principal_id"]
+                or (remote is not None and not _deletion_principal_matches(remote, detail))):
+            return _deletion_manual(conn, case, op, "PRINCIPAL_MISMATCH", now)
+        if remote is None:
+            return _confirm_deletion(conn, case, account, sub, op, now)
+        if not expired:
+            return {"ok": False, "blocked_reason": "CASE_IN_EXECUTION"}
+        remote_ops.update(conn, op, "INTENT", now)
         conn.execute(
-            "INSERT OR REPLACE INTO tombstones (normalized_address, former_account_id, "
-            "former_principal_id, ownership_epoch, deleted_at, reason_code, reuse_allowed, "
-            "purged_at, purge_verified_at, release_approved_at, deletion_case_id) "
-            "VALUES (?, ?, ?, ?, ?, 'EXPIRED_UNRENEWED', 1, ?, ?, ?, ?)",
-            (name, account_id, pid, epoch, ts, ts, ts, case["decided_at"], case_id),
+            "UPDATE deletion_cases SET status='APPROVED', execution_state='NONE' WHERE id=?", (case_id,),
         )
-        if not claims.convert_account_to_tombstone(conn, name, account_id, now):
-            raise RuntimeError("删户后锁名转墓碑失败")
-        conn.execute("UPDATE mail_accounts SET status='DELETED', updated_at=? WHERE id=?", (ts, account_id))
-        conn.execute(
-            "UPDATE subscriptions SET lifecycle_status='DELETED', lifecycle_changed_at=? WHERE id=?",
-            (ts, sub["id"]),
-        )
-        conn.execute(
-            "UPDATE deletion_cases SET status='EXECUTED', executed_at=?, purge_verified_at=? WHERE id=?",
-            (ts, ts, case_id),
-        )
-        _audit(conn, case["decided_by"], "ACCOUNT_DELETED", account_id, {
-            "principal_id": pid, "ownership_epoch": epoch,
-        }, now)
-        return {"ok": True, "blocked_reason": None}
+        return {"ok": False, "blocked_reason": "PURGE_NOT_APPLIED"}
+
+
+def _confirm_deletion(conn, case, account, sub, op, now):
+    remote_ops.update(conn, op, "DONE", now)
+    case_id = case["id"]
+    account_id = account["id"]
+    name = case["normalized_address"]
+    pid = case["stalwart_principal_id"]
+    ts = utc_iso(now)
+    epoch = account["ownership_epoch"]
+    conn.execute(
+        "INSERT INTO tombstones (id, normalized_address, former_account_id, "
+        "former_principal_id, ownership_epoch, deleted_at, reason_code, reuse_allowed, "
+        "purged_at, purge_verified_at, release_approved_at, deletion_case_id, operator) "
+        "VALUES (?, ?, ?, ?, ?, ?, 'EXPIRED_UNRENEWED', 1, ?, ?, ?, ?, ?)",
+        (uuid.uuid4().hex, name, account_id, pid, epoch, ts, ts, ts,
+         case["decided_at"], case_id, case["decided_by"]),
+    )
+    if not claims.convert_account_to_tombstone(conn, name, account_id, now):
+        raise RuntimeError("删户后锁名转墓碑失败")
+    conn.execute("UPDATE mail_accounts SET status='DELETED', updated_at=? WHERE id=?", (ts, account_id))
+    conn.execute(
+        "UPDATE subscriptions SET lifecycle_status='DELETED', lifecycle_changed_at=? WHERE id=?",
+        (ts, sub["id"]),
+    )
+    conn.execute(
+        "UPDATE deletion_cases SET status='EXECUTED', execution_state='CONFIRMED', executed_at=?, purge_verified_at=? WHERE id=?",
+        (ts, ts, case_id),
+    )
+    _audit(conn, case["decided_by"], "ACCOUNT_DELETED", account_id, {
+        "principal_id": pid, "ownership_epoch": epoch,
+    }, now)
+    return {"ok": True, "blocked_reason": None}
+
+
+def list_deletion_manifest(conn) -> list[dict]:
+    # Backup restore must filter deleted principal IDs with this manifest.
+    # A live restore drill belongs to joint acceptance.
+    return [dict(row) for row in conn.execute(
+        "SELECT * FROM tombstones ORDER BY deleted_at, normalized_address, ownership_epoch"
+    )]
