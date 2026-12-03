@@ -119,15 +119,28 @@ def _default_session_revoker():
 
     client = StalwartClient()
 
-    def revoker(account: dict, new_password: str | None) -> dict:
+    def revoker(account: dict, new_password: str | None,
+                only_keys: list | None = None) -> dict:
         principal_id = account["stalwart_principal_id"]
-        revoked = client.revoke_secondary_credentials(principal_id)
-        creds = client.get_account_credentials(principal_id)
-        deletion_verified = all(
-            not isinstance(c, dict)
-            or c.get("@type") not in ("AppPassword", "ApiKey")
-            for c in creds.values()
+        revoked = client.revoke_secondary_credentials(
+            principal_id,
+            only_keys=set(only_keys) if only_keys is not None else None,
         )
+        creds = client.get_account_credentials(principal_id)
+        if only_keys is not None:
+            # 快照模式（M-01-R1）：只核验快照内键已删除，快照外
+            # （重置后合法新增）的二级凭据不归本责任处置
+            deletion_verified = all(
+                not isinstance(creds.get(k), dict)
+                or creds[k].get("@type") not in ("AppPassword", "ApiKey")
+                for k in only_keys
+            )
+        else:
+            deletion_verified = all(
+                not isinstance(c, dict)
+                or c.get("@type") not in ("AppPassword", "ApiKey")
+                for c in creds.values()
+            )
         login_check = "NOT_RUN"
         if new_password is not None:
             address = f"{account['normalized_address']}@nopei.com"
@@ -138,6 +151,17 @@ def _default_session_revoker():
             "login_check": login_check,
         }
 
+    def list_secondary_keys(account: dict) -> list:
+        creds = client.get_account_credentials(
+            account["stalwart_principal_id"])
+        return sorted(
+            k for k, c in creds.items()
+            if isinstance(c, dict)
+            and c.get("@type") in ("AppPassword", "ApiKey")
+        )
+
+    revoker.list_secondary_keys = list_secondary_keys
+    revoker.supports_key_filter = True
     return revoker
 
 

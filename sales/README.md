@@ -450,3 +450,20 @@ CONSTRUCTION: AUTHORIZED**（cilipay 订单/支付验签/通知/查单
 - DEPLOY 硬门追加（GPT R1 第五节）：正式 sender 必须按 Outbox
   kind 路由模板（dispatch_outbox 当前不向 sender 传 kind，
   接线时补齐），PASSWORD_CHANGED 不得误用其他模板。
+
+## SALES-05 R3 返工（GPT R2 裁决残余四项，2026-12-03）
+
+- M-01-R1：撤销责任执行领取（claimed_by/claimed_at 租约 600s）
+  ＋代次核验（epoch/generation 不符 → SUPERSEDED，不删不冒报）
+  ＋栅栏结算（迟到结果丢弃）＋二级凭据键快照（重跑只删快照内
+  键，保护重置后新增凭据）。状态集经 0017 迁移放宽。
+- M-03-R1：案件执行只登记候选恢复身份（0017 candidate 列），
+  账户正式身份在令牌确认（控制权证明）同一事务才切换；未确认
+  路径保留原身份；无 verification_evidence_ref 的历史批准案件
+  禁止执行。
+- M-04-R1：案件在改密收敛事务内同步进入 AWAITING_REVOCATION；
+  责任 DONE 与案件 COMPLETED 同一栅栏结算事务落地；回填绑定
+  token_id+account_id+ownership_epoch。
+- M-07-R1：queue_message（DATA/BDAT 共同入队点）前加凭据
+  复核，事务中途撤销后整封 530 拒绝；活体分阶段证据 8/8
+  （BDAT 未在本配置启用，共用同一门，如实登记 SKIP）。

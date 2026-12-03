@@ -345,7 +345,21 @@ def claim_for_execution(
         if int(account["ownership_epoch"]) != int(token["ownership_epoch"]):
             return False
         if account["recovery_identity_id"] != token["recovery_identity_id"]:
-            return False
+            # M-03-R1：人工案件令牌绑定的是候选恢复身份（确认前不
+            # 替换账户正式身份）——案件绑定在领取事务内一并核验：
+            # token_id+account_id+EXECUTED+候选身份精确匹配才放行
+            case = conn.execute(
+                "SELECT candidate_identity_id FROM recovery_cases "
+                "WHERE token_id=? AND account_id=? AND "
+                "status='EXECUTED'",
+                (token_id, token["account_id"]),
+            ).fetchone()
+            if (
+                case is None
+                or case["candidate_identity_id"]
+                != token["recovery_identity_id"]
+            ):
+                return False
         if int(account["credential_generation"]) != int(
             token["credential_generation"]
         ):
@@ -632,6 +646,36 @@ def register_revocation_obligation(
     return obligation_id
 
 
+REVOCATION_LEASE_SECONDS = 600
+
+
+def claim_revocation_obligation(
+    conn: sqlite3.Connection,
+    obligation_id: str,
+    *,
+    executor: str,
+    now: datetime,
+    lease_seconds: int = REVOCATION_LEASE_SECONDS,
+) -> bool:
+    """原子领取撤销责任（SALES-05 R3 / M-01-R1）：同步撤销与重跑
+    共用同一领取——PENDING/FAILED 可直接领取；RUNNING 仅当租约
+    过期（领取者已崩溃/失联）才可被接管，避免无保护地重复执行
+    仍可能在途的远端操作。领取成功才有权执行与结算。"""
+    from datetime import timedelta
+
+    stale_before = utc_iso(now - timedelta(seconds=lease_seconds))
+    with immediate(conn):
+        cur = conn.execute(
+            "UPDATE password_reset_revocations SET status='RUNNING', "
+            "claimed_by=?, claimed_at=?, updated_at=? WHERE id=? AND "
+            "(status IN ('PENDING', 'FAILED') OR "
+            "(status='RUNNING' AND claimed_at<=?))",
+            (executor, utc_iso(now), utc_iso(now), obligation_id,
+             stale_before),
+        )
+        return cur.rowcount == 1
+
+
 def settle_revocation_obligation(
     conn: sqlite3.Connection,
     obligation_id: str,
@@ -639,30 +683,45 @@ def settle_revocation_obligation(
     done: bool,
     detail: dict,
     now: datetime,
-) -> None:
-    """结算撤销责任：done=True 仅当二级凭据删除已读回核验；
-    否则记 FAILED（可被重跑再次尝试）。"""
+    executor: str | None = None,
+    status: str | None = None,
+) -> bool:
+    """结算撤销责任（M-01-R1 栅栏版）：传入 executor 时结算绑定
+    执行身份——只有当前领取者（status='RUNNING' 且 claimed_by
+    相符）能落结算，迟到结果（领取已被接管）被丢弃并返回 False。
+    done=True 仅当二级凭据删除已读回核验；status 可显式指定
+    SUPERSEDED（旧代次任务的安全处置：不执行删除、不冒报 DONE）。
+    不带 executor 的旧调用保持 R2 语义（无栅栏）。"""
+    final_status = status or ("DONE" if done else "FAILED")
     with immediate(conn):
-        conn.execute(
-            "UPDATE password_reset_revocations SET status=?, "
-            "detail_json=?, attempts=attempts+1, updated_at=? WHERE id=?",
-            (
-                "DONE" if done else "FAILED",
-                json.dumps(detail),
-                utc_iso(now),
-                obligation_id,
-            ),
-        )
+        if executor is None:
+            cur = conn.execute(
+                "UPDATE password_reset_revocations SET status=?, "
+                "detail_json=?, attempts=attempts+1, updated_at=? "
+                "WHERE id=?",
+                (final_status, json.dumps(detail), utc_iso(now),
+                 obligation_id),
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE password_reset_revocations SET status=?, "
+                "detail_json=?, attempts=attempts+1, updated_at=? "
+                "WHERE id=? AND status='RUNNING' AND claimed_by=?",
+                (final_status, json.dumps(detail), utc_iso(now),
+                 obligation_id, executor),
+            )
+        return cur.rowcount == 1
 
 
 def pending_revocations(
     conn: sqlite3.Connection, limit: int = 100
 ) -> list[dict]:
-    """未完成撤销责任清单（PENDING/FAILED，按登记时间）——进程
-    重启后的发现入口。"""
+    """未终结撤销责任清单（PENDING/FAILED/RUNNING，DONE 与
+    SUPERSEDED 为终态）——进程重启后的发现入口；RUNNING 是否
+    可接管由领取的租约判定。"""
     rows = conn.execute(
-        "SELECT * FROM password_reset_revocations WHERE status IN "
-        "('PENDING', 'FAILED') ORDER BY created_at LIMIT ?",
+        "SELECT * FROM password_reset_revocations WHERE status NOT IN "
+        "('DONE', 'SUPERSEDED') ORDER BY created_at LIMIT ?",
         (limit,),
     ).fetchall()
     return [dict(r) for r in rows]

@@ -394,17 +394,21 @@ class StalwartClient:
             principal_id, {f"credentials/{password_keys[0]}/secret": phc_hash}
         )
 
-    def revoke_secondary_credentials(self, principal_id: str) -> int:
-        """撤销全部二级凭据（AppPassword/ApiKey）：指针置 null 删除
+    def revoke_secondary_credentials(
+        self, principal_id: str, only_keys: set | None = None
+    ) -> int:
+        """撤销二级凭据（AppPassword/ApiKey）：指针置 null 删除
         （SALES-05 改密后会话撤销的销售侧补强——应用密码会话在凭据
         删除后失效，p0 活体实证）。Password/Passkey 不动。返回删除
-        条数。"""
+        条数。only_keys 给定时只删快照内的键（M-01-R1：撤销责任
+        重跑不得误删重置后合法新增的凭据）。"""
         credentials = self.get_account_credentials(principal_id)
         patch = {
             f"credentials/{key}": None
             for key, cred in credentials.items()
             if isinstance(cred, dict)
             and cred.get("@type") in ("AppPassword", "ApiKey")
+            and (only_keys is None or key in only_keys)
         }
         if not patch:
             return 0

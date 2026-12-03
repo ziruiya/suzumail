@@ -79,3 +79,30 @@ SMTP 会话在凭据删除后仍可发信（R1 段探针 12 实证）——补�
 注：§G 六项证据（R1 段）取自 p0/SEL 栈；本 R2 段取自补丁
 社区构建栈，两者环境差异如实标注。Bulwark HTTP 会话与通行
 密钥活体检查仍按既定口径留部署/联合验收台账。
+
+---
+
+## R3 段（2026-12-03，GPT R2 裁决 M-07-R1 关闭实证）
+
+环境：自有构建 Stalwart（镜像 suzumail/stalwart:1.2.0-suzu-smtp2
+＝R2 补丁＋queue_message 入队前复核），一次性栈 suzumail-p0smtp
+（全新存储）。脚本：tests/live_evidence_sales05_midtx.py
+（原始 SMTP 分阶段对话，断言具体拒绝码与文案）。
+
+结果：**8 PASS / 0 FAIL**（另 BDAT 臂 SKIP，见下）
+
+| 断言 | 结果 |
+|---|---|
+| EHLO / 应用密码 AUTH | PASS（250 / 235） |
+| 撤销前 MAIL FROM / RCPT TO | PASS（均 250） |
+| 事务中途销售路径改密＋撤销二级凭据（removed=1） | PASS |
+| 撤销后 DATA 整封提交 | PASS——以 **530 5.7.0 "Authentication credentials have changed or been revoked"** 拒绝（补丁原文，断言码＋文案，非任意异常） |
+| 对照：新密码完整事务正常入队 | PASS（250） |
+| 证据账户清理无残留 | PASS |
+
+BDAT 说明：本配置未宣告 CHUNKING，BDAT 臂 SKIP。补丁的复核
+点位于 DATA 与 BDAT 共用的唯一入队函数 queue_message
+（session.rs 两处调用），BDAT 启用时同一硬门生效；本轮未为
+未启用路径单独造证据，如实登记。
+
+回归：R2 段 SMTP 臂脚本在 smtp2 镜像复跑 **9 PASS / 0 FAIL**。

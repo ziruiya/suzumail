@@ -78,6 +78,24 @@ impl MessageOrigin {
 
 impl<T: SessionStream> Session<T> {
     pub async fn queue_message(&mut self, origin: MessageOrigin) -> Cow<'static, [u8]> {
+        // SuzuMail SALES-05 M-07-R1：邮件最终接受前的凭据复核——
+        // 覆盖 MAIL FROM 已通过、事务中途发生改密/凭据撤销的情形
+        // （DATA 完成与 BDAT 末块都经此入队）。失效则整封拒绝、
+        // 不入队，并清除认证状态；与 MAIL FROM 复核同语义。
+        if self.data.access_token.as_ref().is_some_and(|token| {
+            !self.server.is_access_token_current(token)
+        }) {
+            self.data.authenticated_as = None;
+            self.data.access_token = None;
+            self.data.mail_from = None;
+            self.data.rcpt_to.clear();
+            self.data.message.clear();
+
+            return Cow::Borrowed(
+                b"530 5.7.0 Authentication credentials have changed or been revoked, please re-authenticate.\r\n",
+            );
+        }
+
         // Parse message
         let raw_message = std::mem::take(&mut self.data.message);
         let _message_memory = match self.data.message_memory.take() {

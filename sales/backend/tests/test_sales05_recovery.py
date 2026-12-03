@@ -446,17 +446,24 @@ def test_recovery_case_full_chain(stack05):
             "kind='PASSWORD_RESET' ORDER BY created_at DESC LIMIT 1"
         ).fetchone()
         assert outbox["recipient"] == "family@example.net"
+        # M-03-R1：执行只登记候选身份（挂案件）——账户正式恢复
+        # 身份保持不变（原 buyer 身份），候选未验证；正式切换
+        # 发生在令牌确认时
         bound = conn.execute(
             "SELECT recovery_identity_id FROM mail_accounts WHERE id=?",
             (account["id"],),
         ).fetchone()["recovery_identity_id"]
-        identity = conn.execute(
-            "SELECT email, verified_at FROM recovery_identities "
-            "WHERE id=?", (bound,),
+        current = conn.execute(
+            "SELECT email FROM recovery_identities WHERE id=?",
+            (bound,),
         ).fetchone()
-        assert identity["email"] == "family@example.net"
-        # M-03：执行只登记未验证身份——控制权由令牌确认本身证明
-        assert identity["verified_at"] is None
+        assert current["email"] == "buyer@example.com"
+        candidate = conn.execute(
+            "SELECT email, verified_at FROM recovery_identities "
+            "WHERE id=?", (case["candidate_identity_id"],),
+        ).fetchone()
+        assert candidate["email"] == "family@example.net"
+        assert candidate["verified_at"] is None
     finally:
         conn.close()
     # 走既有确认链完成改密 → 案件回填 COMPLETED
@@ -473,13 +480,16 @@ def test_recovery_case_full_chain(stack05):
         assert case["status"] == "COMPLETED"
         result = json.loads(case["session_revocation_result"])
         assert result["secondary_credentials_revoked"] == 0
-        # 确认完成控制权证明：身份此时才被标记已验证
-        verified_at = conn.execute(
-            "SELECT verified_at FROM recovery_identities ri "
+        # 确认完成控制权证明：正式身份此时才切换到候选并标记
+        # 已验证（M-03-R1）
+        row = conn.execute(
+            "SELECT ri.email AS email, ri.verified_at AS verified_at "
+            "FROM recovery_identities ri "
             "JOIN mail_accounts ma ON ma.recovery_identity_id = ri.id "
             "WHERE ma.id=?", (account["id"],),
-        ).fetchone()["verified_at"]
-        assert verified_at is not None
+        ).fetchone()
+        assert row["email"] == "family@example.net"
+        assert row["verified_at"] is not None
     finally:
         conn.close()
 

@@ -179,6 +179,13 @@ def execute_case(
         if case["status"] != "APPROVED" \
                 or case["verification_result"] != "VERIFIED":
             raise ValueError("case is not approved")
+        if not (case["verification_evidence_ref"] or "").strip():
+            # M-03-R1 历史批准硬门：早期批准的案件可能没有核验
+            # 证据引用——不得仅凭历史 APPROVED 状态执行，须先
+            # 补录可追溯证据
+            raise ValueError(
+                "verification evidence reference is required"
+            )
         account = conn.execute(
             "SELECT * FROM mail_accounts WHERE id=?", (case["account_id"],)
         ).fetchone()
@@ -205,12 +212,9 @@ def execute_case(
             )
         else:
             identity_id = identity["id"]
-        if account["recovery_identity_id"] != identity_id:
-            conn.execute(
-                "UPDATE mail_accounts SET recovery_identity_id=?, "
-                "updated_at=? WHERE id=?",
-                (identity_id, utc_iso(now), account["id"]),
-            )
+        # M-03-R1：候选身份只登记在案件上——账户正式恢复身份
+        # 在邮件控制权确认前保持不变（输错/过期/未完成确认时
+        # 原恢复渠道不丢失）；切换由 confirm 在同一事务完成
         plaintext = access_mod.issue_token(
             conn,
             account_id=account["id"],
@@ -228,8 +232,9 @@ def execute_case(
         token_id = token_row["id"] if token_row else ""
         conn.execute(
             "UPDATE recovery_cases SET status='EXECUTED', executed_at=?, "
-            "token_id=?, updated_at=? WHERE case_id=?",
-            (utc_iso(now), token_id, utc_iso(now), case_id),
+            "token_id=?, candidate_identity_id=?, updated_at=? "
+            "WHERE case_id=?",
+            (utc_iso(now), token_id, identity_id, utc_iso(now), case_id),
         )
         _audit(
             conn, operator_id, "RECOVERY_CASE_EXECUTED", case_id,
@@ -310,6 +315,62 @@ def settle_case_after_revocation(
              "session_revocation_result": revocation_result},
             now,
         )
+    return True
+
+
+def mark_case_awaiting_revocation(
+    conn: sqlite3.Connection,
+    *,
+    token_id: str,
+    account_id: str,
+    ownership_epoch: int,
+    now: datetime,
+) -> bool:
+    """改密收敛事务内同步推进案件（M-04-R1）：与撤销责任登记在
+    同一事务执行——案件进入 AWAITING_REVOCATION 与责任行同时
+    落盘，崩溃后不存在「责任在、案件仍 EXECUTED」的断层。
+    绑定 token_id+account_id+ownership_epoch 全核验。"""
+    cur = conn.execute(
+        "UPDATE recovery_cases SET status='AWAITING_REVOCATION', "
+        "updated_at=? WHERE token_id=? AND account_id=? AND "
+        "ownership_epoch=? AND status='EXECUTED'",
+        (utc_iso(now), token_id, account_id, int(ownership_epoch)),
+    )
+    return cur.rowcount == 1
+
+
+def complete_case_in_txn(
+    conn: sqlite3.Connection,
+    *,
+    token_id: str,
+    account_id: str,
+    ownership_epoch: int,
+    revocation_result: dict,
+    now: datetime,
+) -> bool:
+    """撤销责任结算事务内的案件关案（M-04-R1）：与责任 DONE
+    同一事务提交——不存在结算后崩溃导致案件永久停留的窗口。
+    绑定 token_id+account_id+ownership_epoch 全核验；事务由
+    调用方持有（immediate 可重入）。"""
+    case = conn.execute(
+        "SELECT case_id FROM recovery_cases WHERE token_id=? AND "
+        "account_id=? AND ownership_epoch=? AND "
+        "status='AWAITING_REVOCATION'",
+        (token_id, account_id, int(ownership_epoch)),
+    ).fetchone()
+    if case is None:
+        return False
+    conn.execute(
+        "UPDATE recovery_cases SET session_revocation_result=?, "
+        "status='COMPLETED', updated_at=? WHERE case_id=?",
+        (json.dumps(revocation_result), utc_iso(now), case["case_id"]),
+    )
+    _audit(
+        conn, "system", "RECOVERY_CASE_COMPLETED", case["case_id"],
+        {"token_id": token_id,
+         "session_revocation_result": revocation_result},
+        now,
+    )
     return True
 
 
