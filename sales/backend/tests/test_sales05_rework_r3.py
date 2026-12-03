@@ -173,7 +173,7 @@ def test_stale_generation_superseded_without_deletion(tmp_path):
     finally:
         conn.close()
     results = sf.run_pending_revocations(
-        _conn(stack), revoker, _now(), executor="exec-B")
+        _conn(stack), revoker, _now())
     try:
         assert [r["status"] for r in results] == ["SUPERSEDED"]
         assert revoker.calls == 0  # 旧任务不得执行破坏性删除
@@ -205,12 +205,12 @@ def test_stale_epoch_superseded(tmp_path):
     finally:
         conn.close()
     results = sf.run_pending_revocations(
-        _conn(stack), revoker, _now(), executor="exec-B")
+        _conn(stack), revoker, _now())
     assert [r["status"] for r in results] == ["SUPERSEDED"]
     assert revoker.calls == 0
 
 
-def test_lease_takeover_after_expiry(tmp_path):
+def test_expired_running_becomes_unknown_then_release(tmp_path):
     revoker = _CountingRevoker()
     stack = _make_stack(tmp_path, revoker)
     account = _provisioned(stack)
@@ -221,10 +221,24 @@ def test_lease_takeover_after_expiry(tmp_path):
             conn, oid, executor="exec-A", now=_now())
     finally:
         conn.close()
-    # 租约过期后（+20 分钟）另一执行者可接管并完成
+    # 租约过期（+20 分钟）：重跑不得接管执行——转 UNKNOWN 保护
     later = _now() + timedelta(minutes=20)
-    results = sf.run_pending_revocations(
-        _conn(stack), revoker, later, executor="exec-B")
+    results = sf.run_pending_revocations(_conn(stack), revoker, later)
+    assert [r["status"] for r in results] == ["UNKNOWN"]
+    assert revoker.calls == 0  # 未执行任何远端删除
+    assert _obligation(stack, oid)["status"] == "UNKNOWN"
+    # UNKNOWN 不在自动重跑清单内
+    conn = _conn(stack)
+    try:
+        assert access_mod.pending_revocations(conn) == []
+        assert len(access_mod.unknown_revocations(conn)) == 1
+        # 运营核实后释放 REQUEUE → 回到 PENDING
+        assert sf.release_revocation_unknown(
+            conn, oid, operator_id="ops-1", resolution="REQUEUE",
+            now=later)
+    finally:
+        conn.close()
+    results = sf.run_pending_revocations(_conn(stack), revoker, later)
     assert [r["status"] for r in results] == ["DONE"]
     assert revoker.calls == 1
     assert _obligation(stack, oid)["status"] == "DONE"
@@ -278,7 +292,7 @@ def test_snapshot_limits_deletion_to_reset_time_keys(tmp_path):
     oid = _register_obligation(stack, account)
     # 首次尝试：快照落盘后执行失败 → FAILED，快照保留
     results = sf.run_pending_revocations(
-        _conn(stack), revoker, _now(), executor="exec-A")
+        _conn(stack), revoker, _now())
     assert [r["status"] for r in results] == ["FAILED"]
     ob = _obligation(stack, oid)
     assert json.loads(ob["detail_json"])["secondary_keys"] == ["1", "2"]
@@ -286,7 +300,7 @@ def test_snapshot_limits_deletion_to_reset_time_keys(tmp_path):
     state["keys"] = ["1", "2", "3"]
     state["fail"] = False
     results = sf.run_pending_revocations(
-        _conn(stack), revoker, _now(), executor="exec-A")
+        _conn(stack), revoker, _now())
     assert [r["status"] for r in results] == ["DONE"]
     assert state["deleted"] == ["1", "2"]
 
@@ -400,7 +414,7 @@ def test_confirm_marks_case_awaiting_then_atomic_completion(tmp_path):
     # 重跑补齐：责任 DONE 与案件 COMPLETED 同事务落地
     revoker = _CountingRevoker()
     results = sf.run_pending_revocations(
-        _conn(stack), revoker, _now(), executor="exec-Z")
+        _conn(stack), revoker, _now())
     assert [r["status"] for r in results] == ["DONE"]
     conn = _conn(stack)
     try:

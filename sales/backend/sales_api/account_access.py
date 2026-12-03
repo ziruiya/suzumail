@@ -655,23 +655,39 @@ def claim_revocation_obligation(
     *,
     executor: str,
     now: datetime,
-    lease_seconds: int = REVOCATION_LEASE_SECONDS,
 ) -> bool:
-    """原子领取撤销责任（SALES-05 R3 / M-01-R1）：同步撤销与重跑
-    共用同一领取——PENDING/FAILED 可直接领取；RUNNING 仅当租约
-    过期（领取者已崩溃/失联）才可被接管，避免无保护地重复执行
-    仍可能在途的远端操作。领取成功才有权执行与结算。"""
-    from datetime import timedelta
-
-    stale_before = utc_iso(now - timedelta(seconds=lease_seconds))
+    """原子领取撤销责任（SALES-05 R3 / M-01-R1；R4 收紧）：只许
+    从 PENDING/FAILED 领取。RUNNING 的租约过期只证明领取者
+    失联、不证明其远端操作已停止——过期 RUNNING 不得被直接
+    接管执行破坏性远端操作，而是转 UNKNOWN 保护态待运营核实
+    释放（mark_revocation_unknown）。领取成功才有权执行与
+    结算；每次领取必须使用独立执行身份（调用方生成）。"""
     with immediate(conn):
         cur = conn.execute(
             "UPDATE password_reset_revocations SET status='RUNNING', "
             "claimed_by=?, claimed_at=?, updated_at=? WHERE id=? AND "
-            "(status IN ('PENDING', 'FAILED') OR "
-            "(status='RUNNING' AND claimed_at<=?))",
-            (executor, utc_iso(now), utc_iso(now), obligation_id,
-             stale_before),
+            "status IN ('PENDING', 'FAILED')",
+            (executor, utc_iso(now), utc_iso(now), obligation_id),
+        )
+        return cur.rowcount == 1
+
+
+def mark_revocation_unknown(
+    conn: sqlite3.Connection,
+    obligation_id: str,
+    *,
+    stale_before: datetime,
+    now: datetime,
+) -> bool:
+    """RUNNING 租约过期 → UNKNOWN 保护态（M-01-R1-R1）：不执行
+    任何远端操作，只落保护与审计依据；释放走
+    release_revocation_unknown 的运营核实路径。"""
+    with immediate(conn):
+        cur = conn.execute(
+            "UPDATE password_reset_revocations SET status='UNKNOWN', "
+            "updated_at=? WHERE id=? AND status='RUNNING' AND "
+            "claimed_at<=?",
+            (utc_iso(now), obligation_id, utc_iso(stale_before)),
         )
         return cur.rowcount == 1
 
@@ -683,45 +699,49 @@ def settle_revocation_obligation(
     done: bool,
     detail: dict,
     now: datetime,
-    executor: str | None = None,
+    executor: str,
     status: str | None = None,
 ) -> bool:
-    """结算撤销责任（M-01-R1 栅栏版）：传入 executor 时结算绑定
-    执行身份——只有当前领取者（status='RUNNING' 且 claimed_by
-    相符）能落结算，迟到结果（领取已被接管）被丢弃并返回 False。
-    done=True 仅当二级凭据删除已读回核验；status 可显式指定
-    SUPERSEDED（旧代次任务的安全处置：不执行删除、不冒报 DONE）。
-    不带 executor 的旧调用保持 R2 语义（无栅栏）。"""
+    """结算撤销责任（M-01-R1 栅栏版；R4 起 executor 必填、无
+    无栅栏旁路）：只有当前领取者（status='RUNNING' 且
+    claimed_by 相符）能落结算，迟到结果（领取已被接管/转
+    UNKNOWN）被丢弃并返回 False。done=True 仅当二级凭据删除
+    已读回核验；status 可显式指定 SUPERSEDED（旧代次任务的
+    安全处置：不执行删除、不冒报 DONE）。"""
     final_status = status or ("DONE" if done else "FAILED")
     with immediate(conn):
-        if executor is None:
-            cur = conn.execute(
-                "UPDATE password_reset_revocations SET status=?, "
-                "detail_json=?, attempts=attempts+1, updated_at=? "
-                "WHERE id=?",
-                (final_status, json.dumps(detail), utc_iso(now),
-                 obligation_id),
-            )
-        else:
-            cur = conn.execute(
-                "UPDATE password_reset_revocations SET status=?, "
-                "detail_json=?, attempts=attempts+1, updated_at=? "
-                "WHERE id=? AND status='RUNNING' AND claimed_by=?",
-                (final_status, json.dumps(detail), utc_iso(now),
-                 obligation_id, executor),
-            )
+        cur = conn.execute(
+            "UPDATE password_reset_revocations SET status=?, "
+            "detail_json=?, attempts=attempts+1, updated_at=? "
+            "WHERE id=? AND status='RUNNING' AND claimed_by=?",
+            (final_status, json.dumps(detail), utc_iso(now),
+             obligation_id, executor),
+        )
         return cur.rowcount == 1
 
 
 def pending_revocations(
     conn: sqlite3.Connection, limit: int = 100
 ) -> list[dict]:
-    """未终结撤销责任清单（PENDING/FAILED/RUNNING，DONE 与
-    SUPERSEDED 为终态）——进程重启后的发现入口；RUNNING 是否
-    可接管由领取的租约判定。"""
+    """自动重跑的发现清单（PENDING/FAILED/RUNNING；DONE、
+    SUPERSEDED 为终态，UNKNOWN 为运营保护态不自动处理）——
+    RUNNING 行由重跑入口按租约转 UNKNOWN，不在此执行。"""
     rows = conn.execute(
-        "SELECT * FROM password_reset_revocations WHERE status NOT IN "
-        "('DONE', 'SUPERSEDED') ORDER BY created_at LIMIT ?",
+        "SELECT * FROM password_reset_revocations WHERE status IN "
+        "('PENDING', 'FAILED', 'RUNNING') ORDER BY created_at "
+        "LIMIT ?",
+        (limit,),
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def unknown_revocations(
+    conn: sqlite3.Connection, limit: int = 100
+) -> list[dict]:
+    """UNKNOWN 保护态责任清单（运营核实释放的发现入口）。"""
+    rows = conn.execute(
+        "SELECT * FROM password_reset_revocations WHERE "
+        "status='UNKNOWN' ORDER BY created_at LIMIT ?",
         (limit,),
     ).fetchall()
     return [dict(r) for r in rows]

@@ -106,3 +106,50 @@ BDAT 说明：本配置未宣告 CHUNKING，BDAT 臂 SKIP。补丁的复核
 未启用路径单独造证据，如实登记。
 
 回归：R2 段 SMTP 臂脚本在 smtp2 镜像复跑 **9 PASS / 0 FAIL**。
+
+## R4 段（2026-12-03，GPT R3 裁决 M-07-R1-R1 关闭实证）
+
+环境：自有构建 Stalwart（镜像 suzumail/stalwart:1.2.0-suzu-smtp3
+＝R3 补丁＋在 `.queue()` 实际提交前、queue_quotas 之后再复核
+一次），一次性栈 suzumail-p0smtp（全新存储）。
+
+### 最终入队前复核（处理窗口内撤销）——DATA 臂
+
+受控阻塞点：x:MtaHook（Stage::Data，url=http://hookserver:8901/，
+timeout 30000ms，对象创建后经 x:MtaHook/get 读回核验 stages=
+{"data": true}；hookserver 固定延迟 10s 回 accept；对象生效需
+重启 stalwart 加载，重启后对照组实测延迟 10.1s 证实生效）。
+脚本：tests/live_evidence_sales05_window.py
+
+结果：**5 PASS / 0 FAIL**
+
+| 断言 | 结果 |
+|---|---|
+| 对照组：hook 阻塞 10s 但不撤销 → 正常入队 | PASS（250，elapsed=10.1s） |
+| 实验组：发送进入 hook 窗口后（3s 时）销售路径改密＋撤销二级凭据 | PASS（removed=1） |
+| hook 释放后、实际入队前复核拒绝整封 | PASS——**530 5.7.0 "Authentication credentials have changed or been revoked, please re-authenticate."**（最终入队复核补丁原文） |
+| BDAT 探测（显式 EHLO 后读 esmtp_features） | PASS——465 端口宣告 chunking，BDAT 臂必须执行（见下） |
+| 证据账户清理无残留 | PASS |
+
+### BDAT 分阶段臂
+
+脚本：tests/live_evidence_sales05_bdat.py（原始套接字 BDAT
+<size> LAST 分块，同 hook 窗口口径）。
+
+结果：**4 PASS / 0 FAIL**
+
+| 断言 | 结果 |
+|---|---|
+| 对照组：BDAT 被 hook 延迟后正常入队 | PASS（250 "2.0.0 Message queued"，elapsed=10.0s） |
+| 窗口内撤销执行 | PASS（removed=1） |
+| BDAT 最终入队前复核拒绝 | PASS——530 5.7.0（同补丁原文） |
+| 证据账户清理无残留 | PASS |
+
+注：midtx 脚本所用端口未宣告 CHUNKING（其 BDAT 臂 SKIP），
+465 端口宣告 CHUNKING——BDAT 实证以 465 端口本臂为准，GPT R3
+对旧探测方式（未显式 EHLO）的修正要求已落实。
+
+### 回归（smtp3 镜像，hook 已删除并重启卸载后复跑）
+
+- R2 段 SMTP 臂（live_evidence_sales05_smtp.py）：**9 PASS / 0 FAIL**
+- R3 段事务中途臂（live_evidence_sales05_midtx.py）：**8 PASS / 0 FAIL**

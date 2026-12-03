@@ -467,3 +467,34 @@ CONSTRUCTION: AUTHORIZED**（cilipay 订单/支付验签/通知/查单
 - M-07-R1：queue_message（DATA/BDAT 共同入队点）前加凭据
   复核，事务中途撤销后整封 530 拒绝；活体分阶段证据 8/8
   （BDAT 未在本配置启用，共用同一门，如实登记 SKIP）。
+
+## SALES-05 R4 返工（GPT R3 裁决封顶三项，2026-12-03）
+
+- M-01-R1-R1：撤销责任领取收紧为只许 PENDING/FAILED（删除租约
+  过期接管分支）；RUNNING 过期只置 UNKNOWN（迁移 0018 加状态），
+  永不由恢复扫描直接接管执行；每次领取生成独立执行身份
+  （exec-<uuid>），执行前栅栏复核领取权，快照落盘失败即中止；
+  settle 的 executor 改必填、删除无栅栏结算旁路。UNKNOWN 释放
+  唯一入口 release_revocation_unknown（REQUEUE/DONE/SUPERSEDED，
+  须运营裁决并审计落账）。
+- M-04-R1-R1：SUPERSEDED 不再直接置案件 COMPLETED——案件保持
+  AWAITING_REVOCATION，待覆盖责任（新代次责任 DONE）在同一
+  栅栏结算事务内经 complete_covered_cases_in_txn 关案（result
+  记 covered_by_obligation）；无覆盖则案件不关。confirm 案件
+  识别改为先按 token_id 查绑定（与身份是否变化无关），同身份
+  案件可正常推进；删除 complete_case_for_token 与
+  settle_case_after_revocation 两个旧回填函数。
+- M-07-R1-R1：SMTP 补丁在 `.queue()` 实际提交前（queue_quotas
+  之后）再复核一次凭据时效；受控阻塞点（MTA Hook Stage::Data
+  固定延迟 10s）活体证明：入口复核通过后、处理窗口内撤销，
+  最终入队被 530 拒绝（DATA 臂 5/5）；BDAT 探测修正为显式
+  EHLO 后读宣告，465 端口宣告 CHUNKING，BDAT 分阶段臂实测
+  4/4（同窗口撤销同 530 拒绝）。smtp3 镜像回归：R2 臂 9/9、
+  R3 臂 8/8。证据：research/sales-05-live-evidence-20261203.md
+  R4 段。
+- 测试：新增 tests/test_sales05_rework_r4.py 5 项；全量
+  372 passed（R3 时点 367＋5），无回归。
+- GPT 送审状态：按用户 2026-12-03 亲令暂停一切 GPT 使用，
+  R4 送审包已备好（research/sales05-review-r4-package-
+  20261203.md），**未发送，挂起待恢复**；本批不取 GPT 签收，
+  SALES05 关账以 GPT 恢复后送审裁决为准。

@@ -245,79 +245,6 @@ def execute_case(
     return token_id
 
 
-def complete_case_for_token(
-    conn: sqlite3.Connection,
-    *,
-    token_id: str,
-    account_id: str,
-    revocation_done: bool,
-    revocation_result: dict,
-    now: datetime,
-) -> bool:
-    """确认改密后的案件回填（M-04 精确绑定）：只处理 token_id
-    与本次确认令牌精确匹配的案件——普通找回令牌不得误关人工
-    案件。撤销已完成 → COMPLETED；撤销未完成 → 停
-    AWAITING_REVOCATION（结果照实记录），待撤销重跑完成后再
-    由 settle_case_after_revocation 关案。"""
-    with immediate(conn):
-        case = conn.execute(
-            "SELECT case_id, status FROM recovery_cases WHERE "
-            "token_id=? AND account_id=? AND status IN "
-            "('EXECUTED', 'AWAITING_REVOCATION')",
-            (token_id, account_id),
-        ).fetchone()
-        if case is None:
-            return False
-        new_status = "COMPLETED" if revocation_done else "AWAITING_REVOCATION"
-        conn.execute(
-            "UPDATE recovery_cases SET session_revocation_result=?, "
-            "status=?, updated_at=? WHERE case_id=?",
-            (json.dumps(revocation_result), new_status, utc_iso(now),
-             case["case_id"]),
-        )
-        _audit(
-            conn, "system",
-            "RECOVERY_CASE_COMPLETED" if revocation_done
-            else "RECOVERY_CASE_AWAITING_REVOCATION",
-            case["case_id"],
-            {"account_id": account_id, "token_id": token_id,
-             "session_revocation_result": revocation_result},
-            now,
-        )
-    return True
-
-
-def settle_case_after_revocation(
-    conn: sqlite3.Connection,
-    *,
-    token_id: str,
-    revocation_result: dict,
-    now: datetime,
-) -> bool:
-    """撤销重跑完成后关案：AWAITING_REVOCATION 且 token_id 匹配
-    的案件 → COMPLETED。"""
-    with immediate(conn):
-        case = conn.execute(
-            "SELECT case_id FROM recovery_cases WHERE token_id=? "
-            "AND status='AWAITING_REVOCATION'",
-            (token_id,),
-        ).fetchone()
-        if case is None:
-            return False
-        conn.execute(
-            "UPDATE recovery_cases SET session_revocation_result=?, "
-            "status='COMPLETED', updated_at=? WHERE case_id=?",
-            (json.dumps(revocation_result), utc_iso(now), case["case_id"]),
-        )
-        _audit(
-            conn, "system", "RECOVERY_CASE_COMPLETED", case["case_id"],
-            {"token_id": token_id,
-             "session_revocation_result": revocation_result},
-            now,
-        )
-    return True
-
-
 def mark_case_awaiting_revocation(
     conn: sqlite3.Connection,
     *,
@@ -379,3 +306,40 @@ def get_case(conn: sqlite3.Connection, case_id: str) -> dict | None:
         "SELECT * FROM recovery_cases WHERE case_id=?", (case_id,)
     ).fetchone()
     return dict(row) if row is not None else None
+
+
+def complete_covered_cases_in_txn(
+    conn: sqlite3.Connection,
+    *,
+    account_id: str,
+    covered_by_obligation_id: str,
+    now: datetime,
+) -> int:
+    """被覆盖案件的关案（M-04-R1-R1）：某案件的撤销责任已被更
+    新的改密 SUPERSEDED 时，案件保持 AWAITING_REVOCATION 不
+    直接关案；只有当后续有效责任实际 DONE 后，才把这些等待中
+    的案件随同事务一并 COMPLETED，结果如实记录
+    covered_by_obligation（覆盖来源），不冒报其自身责任已
+    执行。事务由调用方持有。返回关案数。"""
+    rows = conn.execute(
+        "SELECT c.case_id AS case_id FROM recovery_cases c "
+        "JOIN password_reset_revocations o ON o.token_id = c.token_id "
+        "WHERE c.account_id=? AND c.status='AWAITING_REVOCATION' "
+        "AND o.status='SUPERSEDED'",
+        (account_id,),
+    ).fetchall()
+    result = {"status": "DONE",
+              "covered_by_obligation": covered_by_obligation_id}
+    for row in rows:
+        conn.execute(
+            "UPDATE recovery_cases SET session_revocation_result=?, "
+            "status='COMPLETED', updated_at=? WHERE case_id=?",
+            (json.dumps(result), utc_iso(now), row["case_id"]),
+        )
+        _audit(
+            conn, "system", "RECOVERY_CASE_COMPLETED", row["case_id"],
+            {"covered_by_obligation": covered_by_obligation_id,
+             "session_revocation_result": result},
+            now,
+        )
+    return len(rows)

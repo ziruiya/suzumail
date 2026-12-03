@@ -940,6 +940,21 @@ impl<T: SessionStream> Session<T> {
         let dkim2_verified = dkim2_output.as_ref().or(dkim2_proof.as_ref());
         let quotas = self.server.queue_quotas(&message).await;
         let queue_id = message.queue_id;
+        // SuzuMail SALES-05 M-07-R1-R1：最终入队前的最后一次凭据
+        // 复核——queue_message 入口至此之间存在过滤/脚本/配额等
+        // 异步处理窗口，处理期间发生改密/凭据撤销的会话不得在
+        // 此提交。失效则整封拒绝、不入队并清除认证状态。
+        if self.data.access_token.as_ref().is_some_and(|token| {
+            !self.server.is_access_token_current(token)
+        }) {
+            self.data.authenticated_as = None;
+            self.data.access_token = None;
+            self.data.mail_from = None;
+            self.data.rcpt_to.clear();
+
+            return (b"530 5.7.0 Authentication credentials have changed or been revoked, please re-authenticate.\r\n"[..])
+                .into();
+        }
         match message
             .queue(
                 QueueParams::new(raw_message, self.data.session_id, &self.server)

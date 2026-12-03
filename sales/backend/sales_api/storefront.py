@@ -999,22 +999,22 @@ def confirm_password_reset(
     if account is None or int(account["ownership_epoch"]) != int(row["ownership_epoch"]):
         raise StorefrontError(ERR_STATE)
     account = dict(account)
-    case_binding = None
-    if account["recovery_identity_id"] != row["recovery_identity_id"]:
-        # M-03-R1：人工案件令牌绑定候选恢复身份（账户正式身份
-        # 尚未切换）——案件绑定（token_id+account_id+epoch+
-        # candidate+EXECUTED）精确核验后放行，正式切换在收敛
-        # 事务内完成；其余情形仍按 M-02 拒绝
-        case_binding = conn.execute(
-            "SELECT * FROM recovery_cases WHERE token_id=? AND "
-            "account_id=? AND ownership_epoch=? AND "
-            "candidate_identity_id=? AND status='EXECUTED'",
-            (row["id"], account["id"], int(row["ownership_epoch"]),
-             row["recovery_identity_id"]),
-        ).fetchone()
-        if case_binding is None:
-            raise StorefrontError(ERR_STATE)
+    # M-04-R1-R1：案件识别独立于候选身份是否与当前身份相同——
+    # 先按 token_id 查案件绑定（联系邮箱恰为当前恢复邮箱时
+    # candidate==当前身份，案件仍须被识别并推进）
+    case_binding = conn.execute(
+        "SELECT * FROM recovery_cases WHERE token_id=? AND "
+        "account_id=? AND ownership_epoch=? AND status='EXECUTED'",
+        (row["id"], account["id"], int(row["ownership_epoch"])),
+    ).fetchone()
+    if case_binding is not None:
         case_binding = dict(case_binding)
+        if case_binding["candidate_identity_id"] \
+                != row["recovery_identity_id"]:
+            raise StorefrontError(ERR_STATE)
+    elif account["recovery_identity_id"] != row["recovery_identity_id"]:
+        # 令牌绑定的恢复身份已不是账户当前恢复身份（M-02）
+        raise StorefrontError(ERR_STATE)
     if password != password_confirm:
         access_mod.register_failed_attempt(conn, row["id"], now)
         raise StorefrontError(ERR_PASSWORD_MISMATCH)
@@ -1134,9 +1134,6 @@ def confirm_password_reset(
     return {"address": address}
 
 
-_EXECUTOR_ID = f"proc-{os.getpid()}-{uuid.uuid4().hex[:8]}"
-
-
 def _attempt_revocation(
     conn: sqlite3.Connection,
     obligation_id: str | None,
@@ -1145,22 +1142,29 @@ def _attempt_revocation(
     new_password: str | None,
     now: datetime,
     *,
-    executor: str = _EXECUTOR_ID,
+    executor: str | None = None,
 ) -> dict:
-    """执行一次撤销尝试并结算持久化责任（M-01/M-05＋R3 栅栏）。
+    """执行一次撤销尝试并结算持久化责任（M-01/M-05＋栅栏）。
 
-    流程：原子领取（租约）→ 代次核验（ownership_epoch 与
-    credential_generation 与登记时一致才可执行；旧代次任务安全
-    处置为 SUPERSEDED——不执行删除、不冒报 DONE）→ 二级凭据
-    键快照（revoker 支持时首次尝试落盘，重跑只删快照内键，
-    保护重置后合法新增的凭据）→ 执行 → 栅栏结算（只有当前
-    领取者能落结算，迟到结果丢弃）＋案件同事务关案（M-04-R1）。
+    流程：以每次尝试独立的执行身份原子领取（R4：不再用进程级
+    固定身份）→ 代次核验（ownership_epoch 与
+    credential_generation 与登记时一致才可执行；旧代次任务
+    安全处置为 SUPERSEDED——不执行删除、不冒报 DONE，关联
+    案件保持 AWAITING_REVOCATION 待后续有效责任覆盖）→ 二级
+    凭据键快照（首次尝试落盘，写入失败即中止）→ 执行前再次
+    核验领取权仍归本执行者 → 执行 → 栅栏结算（只有当前领取
+    者能落结算，迟到结果丢弃）＋案件同事务关案（DONE 时含
+    被覆盖案件的随同关案）。
 
     revoker(account, new_password|None) 返回分开记录的三项：
     secondary_credentials_revoked、secondary_deletion_verified、
     login_check。DONE 的唯一标准＝删除已读回核验且新密码未被
     明确拒绝。revoker 未注入时责任保持 PENDING 待重跑。
     """
+    if executor is None:
+        # 每次执行尝试独立身份（M-01-R1-R1）：租约/接管后旧尝试
+        # 与新尝试不得共用 claimed_by
+        executor = f"exec-{uuid.uuid4().hex}"
     if obligation_id is None:
         return {"status": "PENDING"}
     if revoker is None:
@@ -1180,20 +1184,29 @@ def _attempt_revocation(
     from . import recovery as recovery_mod
 
     def _settle(status: str, detail: dict) -> bool:
-        """栅栏结算＋案件同事务推进（M-04-R1）。"""
+        """栅栏结算＋案件同事务推进（M-04-R1/R1-R1）：DONE 才
+        关案（本案＋被本责任覆盖的 SUPERSEDED 关联案件）；
+        SUPERSEDED 不关案——案件保持 AWAITING_REVOCATION，
+        等后续有效责任 DONE 时随同关案。"""
         with immediate(conn):
             settled = access_mod.settle_revocation_obligation(
                 conn, obligation_id, done=(status == "DONE"),
                 detail=detail, now=now, executor=executor,
                 status=status,
             )
-            if settled and status in ("DONE", "SUPERSEDED"):
+            if settled and status == "DONE":
                 recovery_mod.complete_case_in_txn(
                     conn,
                     token_id=obligation["token_id"],
                     account_id=obligation["account_id"],
                     ownership_epoch=int(obligation["ownership_epoch"]),
                     revocation_result={"status": status, **detail},
+                    now=now,
+                )
+                recovery_mod.complete_covered_cases_in_txn(
+                    conn,
+                    account_id=obligation["account_id"],
+                    covered_by_obligation_id=obligation_id,
                     now=now,
                 )
             return settled
@@ -1241,12 +1254,25 @@ def _attempt_revocation(
             snapshot = list(revoker.list_secondary_keys(account))
             merged = {**prev_detail, "secondary_keys": snapshot}
             with immediate(conn):
-                conn.execute(
+                cur = conn.execute(
                     "UPDATE password_reset_revocations SET "
                     "detail_json=? WHERE id=? AND status='RUNNING' "
                     "AND claimed_by=?",
                     (json.dumps(merged), obligation_id, executor),
                 )
+            if cur.rowcount != 1:
+                # 快照写入失败（领取权已失）——不得继续执行
+                return {"status": "IN_PROGRESS",
+                        "obligation_id": obligation_id}
+    # ---- 执行前栅栏复核：领取权仍归本执行者才可发远端操作 ----
+    held = conn.execute(
+        "SELECT status, claimed_by FROM "
+        "password_reset_revocations WHERE id=?",
+        (obligation_id,),
+    ).fetchone()
+    if held is None or held["status"] != "RUNNING" \
+            or held["claimed_by"] != executor:
+        return {"status": "IN_PROGRESS", "obligation_id": obligation_id}
     # ---- 执行 ----
     try:
         if getattr(revoker, "supports_key_filter", False) \
@@ -1292,15 +1318,38 @@ def _attempt_revocation(
 
 def run_pending_revocations(
     conn: sqlite3.Connection, revoker, now: datetime, limit: int = 100,
-    *, executor: str = _EXECUTOR_ID,
 ) -> list[dict]:
-    """撤销责任重跑入口（M-01＋R3）：进程重启后发现未终结责任
-    并安全继续——领取租约防并发、代次核验防旧任务误伤、重跑
-    只做二级凭据删除与读回核验（login_check=NOT_RUN），不依赖
-    用户明文密码。结算与案件关案在 _attempt_revocation 内同
-    事务完成。返回每次尝试的结果列表。"""
+    """撤销责任重跑入口（M-01＋R4）：进程重启后发现未终结责任
+    并安全继续。PENDING/FAILED 以独立执行身份领取执行；
+    RUNNING 且租约未过期＝他人在途，跳过；RUNNING 且租约过期
+    ＝领取者失联但远端结果未知——绝不直接接管执行，转
+    UNKNOWN 保护态（结果记 UNKNOWN）待运营核实释放。重跑只
+    做二级凭据删除与读回核验（login_check=NOT_RUN），不依赖
+    用户明文密码。返回每次处理的结果列表。"""
+    from datetime import timedelta
+
+    stale_before = now - timedelta(
+        seconds=access_mod.REVOCATION_LEASE_SECONDS)
     results: list[dict] = []
     for obligation in access_mod.pending_revocations(conn, limit):
+        if obligation["status"] == "RUNNING":
+            if access_mod.mark_revocation_unknown(
+                conn, obligation["id"], stale_before=stale_before,
+                now=now,
+            ):
+                _write_audit(
+                    conn, "system",
+                    "PASSWORD_RESET_REVOCATION_UNKNOWN",
+                    obligation["account_id"],
+                    {"obligation_id": obligation["id"],
+                     "claimed_by": obligation.get("claimed_by")},
+                    now,
+                )
+                results.append({
+                    "status": "UNKNOWN",
+                    "obligation_id": obligation["id"],
+                })
+            continue
         account = conn.execute(
             "SELECT * FROM mail_accounts WHERE id=?",
             (obligation["account_id"],),
@@ -1310,10 +1359,79 @@ def run_pending_revocations(
         }
         result = _attempt_revocation(
             conn, obligation["id"], account_dict, revoker, None, now,
-            executor=executor,
         )
         results.append(result)
     return results
+
+
+def release_revocation_unknown(
+    conn: sqlite3.Connection,
+    obligation_id: str,
+    *,
+    operator_id: str,
+    resolution: str,
+    now: datetime,
+) -> bool:
+    """UNKNOWN 撤销责任的运营核实释放（M-01-R1-R1，复用
+    SALES-03 未知执行保护的释放纪律）：运营先在服务器侧核实
+    旧执行者的实际结果，再按核实结论释放——
+    REQUEUE＝撤销未完成，责任回 PENDING 由后续领取重新执行
+    （领取时仍有代次核验与键快照保护）；
+    DONE＝核实撤销已实际完成（结算 DONE 并同事务关案）；
+    SUPERSEDED＝核实该责任已被更新代次覆盖（案件保持
+    AWAITING 待覆盖关案，不在此冒报完成）。
+    非 UNKNOWN 状态不得释放。"""
+    if not operator_id or not operator_id.strip():
+        raise ValueError("operator_id is required")
+    if resolution not in ("REQUEUE", "DONE", "SUPERSEDED"):
+        raise ValueError("unknown resolution")
+    from . import recovery as recovery_mod
+
+    with immediate(conn):
+        row = conn.execute(
+            "SELECT * FROM password_reset_revocations WHERE id=?",
+            (obligation_id,),
+        ).fetchone()
+        if row is None or row["status"] != "UNKNOWN":
+            return False
+        detail = {"released_by": operator_id, "resolution": resolution}
+        if resolution == "REQUEUE":
+            conn.execute(
+                "UPDATE password_reset_revocations SET "
+                "status='PENDING', claimed_by=NULL, claimed_at=NULL, "
+                "detail_json=?, updated_at=? WHERE id=?",
+                (json.dumps(detail), utc_iso(now), obligation_id),
+            )
+        else:
+            conn.execute(
+                "UPDATE password_reset_revocations SET status=?, "
+                "detail_json=?, attempts=attempts+1, updated_at=? "
+                "WHERE id=?",
+                (resolution, json.dumps(detail), utc_iso(now),
+                 obligation_id),
+            )
+            if resolution == "DONE":
+                recovery_mod.complete_case_in_txn(
+                    conn,
+                    token_id=row["token_id"],
+                    account_id=row["account_id"],
+                    ownership_epoch=int(row["ownership_epoch"]),
+                    revocation_result={"status": "DONE", **detail},
+                    now=now,
+                )
+                recovery_mod.complete_covered_cases_in_txn(
+                    conn,
+                    account_id=row["account_id"],
+                    covered_by_obligation_id=obligation_id,
+                    now=now,
+                )
+        _write_audit(
+            conn, operator_id, "PASSWORD_RESET_REVOCATION_RELEASED",
+            row["account_id"],
+            {"obligation_id": obligation_id, "resolution": resolution},
+            now,
+        )
+    return True
 
 def session_view(
     conn: sqlite3.Connection, session: dict, now: datetime | None = None
