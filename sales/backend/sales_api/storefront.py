@@ -29,6 +29,7 @@ from . import capacity as capacity_mod
 from . import claims as claims_mod
 from . import credentials as credentials_mod
 from . import inventory as inventory_mod
+from . import lifecycle
 from . import orders as orders_mod
 from . import payments as payments_mod
 from . import pricing as pricing_mod
@@ -373,6 +374,7 @@ def create_purchase_order(
             plan_code=quote.plan_code,
             plan_version=quote.plan_version,
             duration_months=quote.term_months,
+            quote_id=quote.quote_id,
             amount_minor=quote.quoted_amount_minor,
             currency=quote.currency,
             quota_bytes=quote.quota_bytes,
@@ -782,42 +784,56 @@ def renewal_info(conn: sqlite3.Connection, session: dict, now: datetime) -> dict
     if account is None:
         raise StorefrontError(ERR_NOT_FOUND)
     account = dict(account)
-    sub = conn.execute(
-        "SELECT * FROM subscriptions WHERE account_id=? ORDER BY created_at DESC LIMIT 1",
-        (account_id,),
-    ).fetchone()
+    sub = lifecycle._latest_subscription(conn, account_id)
     name = account["normalized_address"]
-    price = pricing_mod.compute_monthly(conn, name)
+    lock = lifecycle.get_price_lock(conn, account_id)
+    locked = lifecycle.lock_applies(conn, account_id, sub, now)
+    if locked:
+        monthly = lock["locked_monthly_minor"]
+        minimum_term = pricing_mod.locked_minimum_term(conn, name)
+        version = lock["original_pricing_version"]
+    else:
+        price = pricing_mod.compute_monthly(conn, name)
+        monthly = price.monthly_minor
+        minimum_term = price.minimum_term_months
+        version = pricing_mod.CURRENT_PRICING_VERSION
+    if locked:
+        lock_status = "locked"
+    elif lock and lock["price_lock_status"] == "ACTIVE" and now >= parse_iso(lock["price_lock_expires_at"]):
+        lock_status = "expired"
+    elif lock:
+        lock_status = "broken"
+    else:
+        lock_status = "none"
     terms = [
         {
-            **t,
-            "total_minor": pricing_mod.term_total(
-                price.monthly_minor, t["months"], t["discount_bps"]
-            ),
+            "term_code": code,
+            "months": months,
+            "discount_bps": discount,
+            "total_minor": pricing_mod.term_total(monthly, months, discount),
         }
-        for t in pricing_mod.list_terms(conn)
+        for code, (months, discount) in pricing_mod.term_discount_map(conn, version).items()
     ]
+    phase = lifecycle.phase_of(sub, now) if sub else None
     info = {
         "name": name,
         "address": f"{name}@{DOMAIN}",
-        "monthly_minor": price.monthly_minor,
-        "minimum_term_months": price.minimum_term_months,
-        # 锁价字段（§F U-13）随 SALES-06 落库；在那之前如实标示按
-        # 现行价表报价，不冒充已锁价。
-        "price_lock_status": "not_locked_yet",
+        "monthly_minor": monthly,
+        "minimum_term_months": minimum_term,
+        "price_lock_status": lock_status,
         "terms": terms,
         "currency": pricing_mod.CURRENCY,
-        "subscription_status": dict(sub)["status"] if sub else None,
-        "service_expires_at": dict(sub)["expires_at"] if sub else None,
+        "subscription_status": sub["status"] if sub else None,
+        "lifecycle_status": sub["lifecycle_status"] if sub else None,
+        "service_anchor_at": (sub["anchor_jst"] or sub["starts_at"]) if sub else None,
+        "service_expires_at": sub["expires_at"] if sub else None,
         "service_expires_jst": (
-            parse_iso(dict(sub)["expires_at"]).astimezone(JST).strftime("%Y-%m-%d %H:%M JST")
-            if sub
-            else None
+            parse_iso(sub["expires_at"]).astimezone(JST).strftime("%Y-%m-%d %H:%M JST")
+            if sub else None
         ),
-        "in_grace": bool(
-            sub and parse_iso(dict(sub)["expires_at"]) <= now
-            and now < parse_iso(dict(sub)["expires_at"]) + timedelta(days=7)
-        ),
+        "in_grace": phase == "GRACE",
+        "in_retention": phase == "RETENTION",
+        "deletion_pending": phase == "DELETION_PENDING",
     }
     return info
 
@@ -830,21 +846,33 @@ def create_renewal_order(
     idempotency_key: str,
     now: datetime,
 ) -> dict:
-    """续租建单（order_type=RENEWAL）：价格快照与支付链与购买共用；
-    付款后的权益延期执行归 SALES-06（开通绑定校验对非 PURCHASE
-    订单走人工核实，不会误建新户）。"""
-    info = renewal_info(conn, session, now)
-    account = conn.execute(
-        "SELECT * FROM mail_accounts WHERE id=?", (session["renewal_account_id"],)
-    ).fetchone()
-    account = dict(account)
-    try:
-        quote = pricing_mod.quote(conn, info["name"], term_code, now)
-    except (pricing_mod.NotQuotable, pricing_mod.BelowMinimumTerm, ValueError):
-        raise StorefrontError(ERR_TERM)
-    # 幂等核验、建单与账户绑定在同一事务内完成（M-01-R1）：并发同键
-    # 不得由两个账户先后取得同一订单并覆盖 account_id
+    """契约 §F / SALES-06：生成续租报价并绑定原账户。"""
     with immediate(conn):
+        account_id = session.get("renewal_account_id")
+        grant = session.get("renewal_grant_expires_at")
+        if not account_id or not grant or parse_iso(grant) <= now:
+            raise StorefrontError(ERR_SESSION)
+        account = conn.execute("SELECT * FROM mail_accounts WHERE id=?", (account_id,)).fetchone()
+        if account is None:
+            raise StorefrontError(ERR_NOT_FOUND)
+        sub = lifecycle._latest_subscription(conn, account_id)
+        if account["status"] == "DELETED" or (sub and sub["lifecycle_status"] == "DELETED"):
+            raise StorefrontError(ERR_STATE)
+        name = account["normalized_address"]
+        try:
+            if lifecycle.lock_applies(conn, account_id, sub, now):
+                lock = lifecycle.get_price_lock(conn, account_id)
+                quote = pricing_mod.quote_locked(
+                    conn, name, term_code, now,
+                    locked_monthly_minor=lock["locked_monthly_minor"],
+                    locked_base_monthly_minor=lock["locked_base_monthly_minor"],
+                    locked_multiplier_bps=lock["locked_feature_multiplier_bps"],
+                    lock_pricing_version=lock["original_pricing_version"],
+                )
+            else:
+                quote = pricing_mod.quote(conn, name, term_code, now)
+        except (pricing_mod.NotQuotable, pricing_mod.BelowMinimumTerm, ValueError):
+            raise StorefrontError(ERR_TERM)
         prior = conn.execute(
             "SELECT * FROM orders WHERE idempotency_key=?",
             (idempotency_key,),
@@ -854,7 +882,7 @@ def create_renewal_order(
             if (
                 prior["order_type"] != "RENEWAL"
                 or prior.get("account_id") != account["id"]
-                or prior["normalized_address"] != info["name"]
+                or prior["normalized_address"] != name
                 or int(prior["duration_months"]) != int(quote.term_months)
             ):
                 # 同键跨业务/跨账户复用：拒绝，绝不改动他人订单（M-01）
@@ -863,10 +891,11 @@ def create_renewal_order(
         order_no = orders_mod.create_order(
             conn,
             customer_id=account["customer_id"],
-            normalized_address=info["name"],
+            normalized_address=name,
             plan_code=quote.plan_code,
             plan_version=quote.plan_version,
             duration_months=quote.term_months,
+            quote_id=quote.quote_id,
             amount_minor=quote.quoted_amount_minor,
             currency=quote.currency,
             quota_bytes=quote.quota_bytes,
@@ -882,7 +911,7 @@ def create_renewal_order(
         created = orders_mod.get_order(conn, order_no)
         if (
             created is None
-            or created["normalized_address"] != info["name"]
+            or created["normalized_address"] != name
             or created["order_type"] != "RENEWAL"
             or (
                 created.get("account_id")

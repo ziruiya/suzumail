@@ -813,7 +813,7 @@ def account_for_address(
     conn: sqlite3.Connection, normalized_address: str
 ) -> dict | None:
     row = conn.execute(
-        "SELECT * FROM mail_accounts WHERE normalized_address=?",
+        "SELECT * FROM mail_accounts WHERE normalized_address=? AND status <> 'DELETED'",
         (normalized_address,),
     ).fetchone()
     return dict(row) if row is not None else None

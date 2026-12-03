@@ -40,7 +40,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import capacity, claims, credentials, orders as orders_mod, verification
+from . import capacity, claims, credentials, lifecycle, orders as orders_mod, verification
 from .db import immediate, parse_iso, utc_iso
 from .stalwart_client import (
     StalwartClient,
@@ -737,12 +737,17 @@ def _step_record(
             account_id = str(existing["id"])
         else:
             account_id = uuid.uuid4().hex
+            tombstone = conn.execute(
+                "SELECT ownership_epoch FROM tombstones WHERE normalized_address=?",
+                (order["normalized_address"],),
+            ).fetchone()
+            epoch_for_address = tombstone["ownership_epoch"] + 1 if tombstone else 1
             conn.execute(
                 "INSERT INTO mail_accounts (id, normalized_address, "
                 "stalwart_principal_id, customer_id, order_id, "
                 "recovery_identity_id, quota_bytes, capacity_generation, "
                 "ownership_epoch, sending_tier, status, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, 'L1', 'ACTIVE', ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, 'L1', 'ACTIVE', ?, ?)",
                 (
                     account_id,
                     order["normalized_address"],
@@ -751,6 +756,7 @@ def _step_record(
                     order_no,
                     order.get("recovery_identity_id"),
                     int(order["quota_bytes"]),
+                    epoch_for_address,
                     utc_iso(now),
                     utc_iso(now),
                 ),
@@ -773,6 +779,7 @@ def _step_record(
                     _jst_iso(starts),
                 ),
             )
+            lifecycle.ensure_price_lock(conn, account_id, order, starts, now)
             conn.execute(
                 "INSERT OR IGNORE INTO entitlement_ledger (id, account_id, "
                 "order_id, entry_type, quota_bytes, starts_at, expires_at, "

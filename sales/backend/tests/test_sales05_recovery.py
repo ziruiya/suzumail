@@ -42,7 +42,7 @@ from test_sales04_storefront import (
 
 
 def _now() -> datetime:
-    return datetime(2026, 12, 3, 6, 0, tzinfo=timezone.utc)
+    return datetime.now(timezone.utc)
 
 
 def _argon2_verify(phc: str, password: str) -> bool:

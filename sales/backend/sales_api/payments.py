@@ -41,6 +41,7 @@ from decimal import Decimal, InvalidOperation
 
 from . import capacity as capacity_mod
 from . import claims as claims_mod
+from . import lifecycle
 from . import orders as orders_mod
 from .db import immediate, parse_iso, utc_iso
 from .provisioning import enqueue_provisioning
@@ -1356,6 +1357,9 @@ def _process_paid_event_txn(
     )
     if not orders_mod.mark_paid(conn, order_no, now):
         raise RuntimeError("mark_paid 推进失败，整体回滚")
+    if order["order_type"] == "RENEWAL":
+        lifecycle.enqueue_renewal(conn, order_no, now)
+        return ProcessOutcome("APPLIED", order_no)
     # 归属交接（M-02）：锁名转 PAID_PROVISIONING＋容量预留转 PAID
     # 必须与资金确认同一事务完成；任一归属异常时资金事实照常入账
     # （上方事件与 mark_paid 不回滚），但不按正常路径入队开户，

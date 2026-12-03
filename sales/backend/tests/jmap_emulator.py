@@ -9,8 +9,10 @@ get 时凭据 secret 脱敏为 "****"、方法不存在回 ["error", unknownMeth
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
+from datetime import datetime, timezone
 
 import httpx
 
@@ -21,6 +23,8 @@ class JmapEmulator:
         self.accounts: dict[str, dict] = {}
         self.lists: dict[str, dict] = {}
         self._seq = 0
+        self.now: datetime | None = None
+        self.known_passwords: dict[str, str] = {}
         # 故障旋钮
         self.down = False
         self.fail_create_transport_once = False
@@ -256,9 +260,44 @@ def make_client(emulator: JmapEmulator):
             responses.append([method, result, call_id])
         return _httpx.Response(200, json={"methodResponses": responses})
 
+    def user_session(request: _httpx.Request) -> _httpx.Response:
+        try:
+            scheme, encoded = request.headers.get("Authorization", "").split(" ", 1)
+            if scheme.lower() != "basic":
+                return _httpx.Response(401)
+            email, password = base64.b64decode(encoded, validate=True).decode().split(":", 1)
+        except ValueError:
+            return _httpx.Response(401)
+        email = email.lower()
+        now = emulator.now or datetime.now(timezone.utc)
+        for account in emulator.accounts.values():
+            if account["emailAddress"].lower() != email:
+                continue
+            for credential in account.get("credentials", {}).values():
+                if credential.get("@type") != "Password":
+                    continue
+                expiry = credential.get("expiresAt")
+                if expiry and datetime.fromisoformat(expiry) <= now:
+                    return _httpx.Response(401)
+                secret = credential.get("secret") or ""
+                if secret.startswith("$"):
+                    known = emulator.known_passwords.get(email)
+                    valid = password == known if known is not None else bool(password)
+                else:
+                    valid = password == secret
+                if valid:
+                    if credential.get("otpUrl"):
+                        return _httpx.Response(402)
+                    return _httpx.Response(200, json={
+                        "apiUrl": "http://emu.local/jmap", "accounts": {}, "capabilities": {},
+                    })
+        return _httpx.Response(401)
+
     def transport_handler(request: _httpx.Request) -> _httpx.Response:
         if emulator.down:
             raise _httpx.ConnectError("emulator down", request=request)
+        if request.method == "GET" and request.url.path == "/jmap/session":
+            return user_session(request)
         if emulator.fail_create_transport_once:
             payload = json.loads(request.content)
             for method, args, _cid in payload["methodCalls"]:

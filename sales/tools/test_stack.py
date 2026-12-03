@@ -26,7 +26,7 @@ BACKEND = Path(__file__).resolve().parent.parent / "backend"
 sys.path.insert(0, str(BACKEND))
 sys.path.insert(0, str(BACKEND / "tests"))
 
-from sales_api import capacity, featured, inventory, provisioning, verification  # noqa: E402
+from sales_api import capacity, featured, inventory, lifecycle, provisioning, verification  # noqa: E402
 from sales_api.app import create_app  # noqa: E402
 from sales_api.committed import admission_inputs, committed_snapshot  # noqa: E402
 from sales_api.db import connect  # noqa: E402
@@ -118,10 +118,13 @@ def main() -> None:
                     inventory.sync_inventory(
                         c, source, datetime.now(timezone.utc)
                     )
+                    now = datetime.now(timezone.utc)
                     provisioning.run_due_jobs(
                         c, stalwart, "teststack",
-                        datetime.now(timezone.utc), domain="nopei.com",
+                        now, domain="nopei.com",
                     )
+                    lifecycle.run_due_renewals(c, stalwart, "teststack", now)
+                    lifecycle.run_lifecycle(c, stalwart, now)
                 finally:
                     c.close()
             except Exception as exc:  # 测试栈：记录后继续

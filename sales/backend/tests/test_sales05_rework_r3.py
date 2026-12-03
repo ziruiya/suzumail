@@ -35,7 +35,7 @@ from test_sales04_storefront import (
 
 
 def _now() -> datetime:
-    return datetime(2026, 12, 3, 7, 0, tzinfo=timezone.utc)
+    return datetime.now(timezone.utc)
 
 
 def _make_stack(tmp_path, revoker):

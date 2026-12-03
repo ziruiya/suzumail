@@ -4,15 +4,21 @@ import { useI18n, formatMoney } from "../i18n.jsx";
 import { Spinner } from "../components/common.jsx";
 import "./pages.css";
 
-function addMonthsPreview(expiresAt, months, inGrace) {
-  if (!expiresAt) return null;
-  const base = new Date(expiresAt);
+function addMonthsPreview(info, months) {
+  if (!info.service_expires_at || info.lifecycle_status === "DELETED") return null;
+  const expiry = new Date(info.service_expires_at);
   const now = new Date();
-  // §F 起算：有效期/宽限期内从原到期日延长；冻结期后从恢复时刻起算
-  const start = inGrace || base > now ? base : now;
-  const d = new Date(start);
-  d.setMonth(d.getMonth() + months);
-  return d;
+  const continuous = info.in_grace || expiry > now;
+  const base = continuous ? expiry : now;
+  const anchor = continuous && info.service_anchor_at ? new Date(info.service_anchor_at) : base;
+  // §F / SALES-06：以 JST 墙钟计算自然月，沿用原日期锚点。
+  const jstOffset = 9 * 60 * 60 * 1000;
+  const jstBase = new Date(base.getTime() + jstOffset);
+  const jstAnchor = new Date(anchor.getTime() + jstOffset);
+  const targetMonth = jstBase.getUTCMonth() + months;
+  const lastDay = new Date(Date.UTC(jstBase.getUTCFullYear(), targetMonth + 1, 0)).getUTCDate();
+  jstBase.setUTCMonth(targetMonth, Math.min(jstAnchor.getUTCDate(), lastDay));
+  return new Date(jstBase.getTime() - jstOffset);
 }
 
 export default function Renew() {
@@ -24,9 +30,14 @@ export default function Renew() {
   const [info, setInfo] = useState(null);
   const [linkError, setLinkError] = useState("");
   const [termCode, setTermCode] = useState("month");
-  const [method] = useState("alipay");
   const [creating, setCreating] = useState(false);
   const [formError, setFormError] = useState("");
+  const lifecycleNotice = {
+    GRACE: "renew.graceNotice",
+    SUSPENDED: "renew.retentionNotice",
+    DELETION_PENDING: "renew.deletionNotice",
+    DELETED: "renew.deletedNotice",
+  }[info?.lifecycle_status];
 
   // 邮件确认链接 /renew?token=... → 绑定会话授权
   useEffect(() => {
@@ -77,7 +88,7 @@ export default function Renew() {
   }, [info]);
   const newExpiry = useMemo(() => {
     if (!info || !selectedTerm) return null;
-    return addMonthsPreview(info.service_expires_at, selectedTerm.months, info.in_grace);
+    return addMonthsPreview(info, selectedTerm.months);
   }, [info, selectedTerm]);
 
   const create = async () => {
@@ -153,13 +164,13 @@ export default function Renew() {
               <div className="summary-row">
                 <span className="muted">{t("renew.monthly")}</span>
                 <span className="num">
-                  {formatMoney(info.monthly_minor, t)}（{t("renew.priceNow")}）
+                  {formatMoney(info.monthly_minor, t)}（{t(info.price_lock_status === "locked" ? "renew.priceLocked" : "renew.priceNow")}）
                 </span>
               </div>
             </div>
-            {info.in_grace ? (
+            {lifecycleNotice ? (
               <div className="notice warning" style={{ marginTop: 16 }}>
-                {t("renew.graceNotice")}
+                {t(lifecycleNotice)}
               </div>
             ) : null}
             <h3 style={{ marginTop: 24 }}>{t("checkout.term")}</h3>
@@ -201,7 +212,7 @@ export default function Renew() {
             {formError ? <div className="notice danger">{formError}</div> : null}
             <button
               className="btn btn-primary btn-large btn-block"
-              disabled={creating}
+              disabled={creating || info.lifecycle_status === "DELETED"}
               onClick={create}
             >
               {creating ? <Spinner small /> : null}

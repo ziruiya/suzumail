@@ -390,3 +390,23 @@ def expire_sweep(
                 )
                 released.append(addr)
     return released
+
+
+def convert_account_to_tombstone(
+    conn: sqlite3.Connection, normalized_address: str, account_id: str, now: datetime
+) -> bool:
+    """契约 §F / SALES-06：释放同一主体的地址归属，保留墓碑锁名记录。"""
+    with immediate(conn):
+        changed = conn.execute(
+            "UPDATE address_claims SET claim_type='TOMBSTONE', claim_status='RELEASED', "
+            "version=version+1, updated_at=? WHERE normalized_address=? AND account_id=? "
+            "AND claim_type='ACCOUNT' AND claim_status='ACTIVE'",
+            (utc_iso(now), normalized_address, account_id),
+        )
+        if changed.rowcount:
+            return True
+        row = get_claim(conn, normalized_address)
+        return bool(
+            row and row["account_id"] == account_id
+            and row["claim_type"] == "TOMBSTONE" and row["claim_status"] == "RELEASED"
+        )
