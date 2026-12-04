@@ -83,7 +83,11 @@ def test_lifecycle_notices_and_remote_restrictions(conn, active):
     pid = account["stalwart_principal_id"]
     external_pid = emulator.add_account("admin")
     external_before = json.dumps(emulator.raw_account(external_pid), sort_keys=True)
-    assert _advance(conn, active, -1)[1] == dict(grace=0, suspended=0, deletion_pending=0, failed=0)
+    # SALES-07-B 挂接：此时账户账龄 29 天（到期前 1 天），冷启动
+    # L1→L2 升档在本轮评估中真实发生一次，计数如实为 promoted=1。
+    assert _advance(conn, active, -1)[1] == dict(
+        grace=0, suspended=0, deletion_pending=0, failed=0,
+        tier=dict(promoted=1, blocked=0, failed=0))
     now, counts = _advance(conn, active, 1)
     assert counts["grace"] == 1
     assert emulator.raw_account(pid)["permissions"] == {

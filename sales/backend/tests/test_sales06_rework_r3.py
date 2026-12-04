@@ -102,7 +102,10 @@ def test_0022_widens_deletion_execution_state_check(tmp_path, monkeypatch):
         (ts,),
     )
     monkeypatch.setattr(db, "MIGRATIONS_DIR", original)
-    assert db.migrate(conn) == ["0022_sales06_r3", "0023_sales06_r4", "0024_sales06_r5"]
+    assert db.migrate(conn) == ["0022_sales06_r3", "0023_sales06_r4", "0024_sales06_r5",
+                                "0025_sales07_telegram", "0026_sales07_risk",
+                                "0027_sales07_tier", "0028_sales07_abuse",
+                                "0029_sales07_remote_ops_kind"]
     row = conn.execute("SELECT * FROM deletion_cases WHERE id='case1'").fetchone()
     assert row["execution_state"] == "UNKNOWN"
     conn.execute("UPDATE deletion_cases SET execution_state='MANUAL' WHERE id='case1'")

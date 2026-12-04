@@ -43,6 +43,7 @@ from . import capacity as capacity_mod
 from . import claims as claims_mod
 from . import lifecycle, remote_ops
 from . import orders as orders_mod
+from . import telegram_notify
 from .db import immediate, parse_iso, utc_iso
 from .provisioning import enqueue_provisioning
 
@@ -1077,12 +1078,28 @@ def process_paid_event(
         )
 
 
+def _enqueue_ops_manual_review(
+    conn: sqlite3.Connection, order: dict, reason: str, now: datetime
+) -> None:
+    """E3 运营通知入队（SALES-07，与业务落定同事务；幂等去重在
+    telegram_notify 内以 (订单, 事件) 确定性 id 保证）。"""
+    telegram_notify.enqueue_ops_event(
+        conn,
+        event=telegram_notify.EVENT_MANUAL_REVIEW,
+        order_no=order["order_no"],
+        address_local=order["normalized_address"],
+        at=now,
+        reason=reason,
+    )
+
+
 def _review_undeliverable_renewal(conn, order, now):
     reason = remote_ops.renewal_binding_error(conn, order)
     if not reason:
         return False
     orders_mod.set_fulfillment(conn, order["order_no"], "MANUAL_REVIEW", now)
     _audit(conn, "RENEWAL_PAID_UNDELIVERABLE", order["order_no"], {"reason": reason}, now)
+    _enqueue_ops_manual_review(conn, order, f"RENEWAL_UNDELIVERABLE:{reason}", now)
     return True
 
 
@@ -1372,6 +1389,17 @@ def _process_paid_event_txn(
     )
     if not orders_mod.mark_paid(conn, order_no, now):
         raise RuntimeError("mark_paid 推进失败，整体回滚")
+    # E1 运营通知（SALES-07）：payment_status 落 PAID 的同一事务入队，
+    # 仅已应用事件到达此处（重复/冲突/迟到分支各自返回，不重复入队）。
+    telegram_notify.enqueue_ops_event(
+        conn,
+        event=telegram_notify.EVENT_PAID,
+        order_no=order_no,
+        address_local=order["normalized_address"],
+        at=now,
+        amount_minor=int(order["amount_minor"]),
+        duration_months=int(order["duration_months"]),
+    )
     if order["order_type"] == "RENEWAL":
         if not _review_undeliverable_renewal(conn, order, now):
             lifecycle.enqueue_renewal(conn, order_no, now)
@@ -1420,6 +1448,11 @@ def _process_paid_event_txn(
         orders_mod.set_fulfillment(conn, order_no, "MANUAL_REVIEW", now)
         _alert_manual_review(
             conn, order_no, "PAID_HANDOVER_MISMATCH", handover_detail, now
+        )
+        _enqueue_ops_manual_review(
+            conn, order,
+            "PAID_HANDOVER_MISMATCH:" + ",".join(sorted(handover_detail)),
+            now,
         )
     else:
         enqueue_provisioning(conn, order_no, now)
@@ -2343,6 +2376,16 @@ def _rollup_entitlement_success(
             "updated_at=?, version=version+1 WHERE order_no=?",
             (ts, refund["order_no"]),
         )
+        # E4 运营通知（SALES-07）：全额退款落定与订单状态同事务入队。
+        telegram_notify.enqueue_ops_event(
+            conn,
+            event=telegram_notify.EVENT_REFUNDED,
+            order_no=refund["order_no"],
+            address_local=order["normalized_address"],
+            at=parse_iso(ts),
+            amount_minor=int(refund["amount_minor"]),
+            partial=False,
+        )
     else:
         conn.execute(
             "UPDATE orders SET payment_status='PARTIALLY_REFUNDED', "
@@ -2351,6 +2394,18 @@ def _rollup_entitlement_success(
             ("PENDING" if open_rows else "REFUNDED", ts,
              refund["order_no"]),
         )
+        if not open_rows:
+            # 部分退款全部落定（无在途退款单）才推 E4 并注明部分金额；
+            # 尚有在途退款时不推，避免未落定先报。
+            telegram_notify.enqueue_ops_event(
+                conn,
+                event=telegram_notify.EVENT_REFUNDED,
+                order_no=refund["order_no"],
+                address_local=order["normalized_address"],
+                at=parse_iso(ts),
+                amount_minor=int(refund["amount_minor"]),
+                partial=True,
+            )
 
 
 def _claim_refund_execution(
@@ -2448,6 +2503,10 @@ def execute_refund(
                     conn, refund["order_no"], "REFUND_RESULT_UNKNOWN",
                     {"refund_id": refund_id,
                      "error": _redact(str(exc), client.config.key)}, now)
+                _order = orders_mod.get_order(conn, refund["order_no"])
+                if _order is not None:
+                    _enqueue_ops_manual_review(
+                        conn, _order, "REFUND_RESULT_UNKNOWN", now)
         return get_refund(conn, refund_id)  # type: ignore[return-value]
 
     msg = _redact(result.msg, client.config.key)
@@ -2623,4 +2682,8 @@ def recover_stale_executing(
                 _alert_manual_review(
                     conn, row["order_no"], "REFUND_EXECUTING_STALE",
                     {"refund_id": row["id"]}, now)
+                _order = orders_mod.get_order(conn, row["order_no"])
+                if _order is not None:
+                    _enqueue_ops_manual_review(
+                        conn, _order, "REFUND_EXECUTING_STALE", now)
         return recovered

@@ -32,6 +32,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
 from . import capacity as capacity_mod
+from . import risk as risk_mod
 from . import storefront as sf
 from .db import connect, migrate
 from .mock_gateway import MockGateway
@@ -248,8 +249,30 @@ def create_app(
     def _open():
         return connect(db_path)
 
+    # 可信反代名单（§H：只信可信反代头）：部署以 SALES_TRUSTED_PROXIES
+    # 注入（逗号分隔的代理对端地址，如 Caddy 的回环/内网地址）；未配
+    # 置时不采信任何转发头，IP 即直连对端（与旧行为一致、不放宽）。
+    _trusted_proxies = tuple(
+        p.strip()
+        for p in os.environ.get("SALES_TRUSTED_PROXIES", "").split(",")
+        if p.strip()
+    )
+
     def _client_ip(request: Request) -> str:
-        return request.client.host if request.client else "0.0.0.0"
+        peer = request.client.host if request.client else "0.0.0.0"
+        return risk_mod.resolve_client_ip(
+            peer, request.headers.get("x-forwarded-for"), _trusted_proxies
+        )
+
+    def _rate_limited(result) -> JSONResponse:
+        """风控被拒统一应答（§H）：429＋Retry-After，不披露风控细节。"""
+        return JSONResponse(
+            {"error": "rate_limited"},
+            status_code=429,
+            headers={
+                "Retry-After": str(result.retry_after_seconds or 60),
+            },
+        )
 
     def _gateway_client() -> CilipayClient | None:
         config = payment_config or payment_config_from_env()
@@ -392,6 +415,12 @@ def create_app(
     @app.get("/api/v1/sales/availability")
     def availability(request: Request, name: str = "") -> JSONResponse:
         def fn(conn, session):
+            verdict = risk_mod.admit(
+                conn, "availability_query",
+                ip=_client_ip(request), now=_now(),
+            )
+            if not verdict.allowed:
+                return _rate_limited(verdict)
             return sf.availability_view(
                 conn, name, _now(), own_session_id=session.get("_id")
             )
@@ -410,7 +439,14 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
-            return sf.start_preclaim(conn, session, _s(body, "name", max_len=128), _now())
+            name = _s(body, "name", max_len=128)
+            verdict = risk_mod.admit(
+                conn, "claim",
+                session_id=session.get("_id"), address=name, now=_now(),
+            )
+            if not verdict.allowed:
+                return _rate_limited(verdict)
+            return sf.start_preclaim(conn, session, name, _now())
 
         return _run(request, fn)
 
@@ -449,6 +485,16 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
+            verdict = risk_mod.admit(
+                conn, "create_order",
+                ip=_client_ip(request),
+                recovery_identity_id=_s(body, "recovery_identity_id", max_len=128) or None,
+                session_id=session.get("_id"),
+                address=_s(body, "name", max_len=128) or None,
+                now=_now(),
+            )
+            if not verdict.allowed:
+                return _rate_limited(verdict)
             return sf.create_purchase_order(
                 conn,
                 session,
@@ -461,6 +507,7 @@ def create_app(
                 terms_accepted=body.get("terms_accepted") is True,
                 admission=admission_provider(conn, _now()),
                 now=_now(),
+                client_ip=_client_ip(request),
             )
 
         return _run(request, fn)
@@ -480,6 +527,12 @@ def create_app(
             client = _gateway_client()
             if client is None:
                 raise sf.StorefrontError(sf.ERR_STATE)
+            verdict = risk_mod.admit(
+                conn, "payment_attempt",
+                ip=_client_ip(request), order_no=order_no, now=_now(),
+            )
+            if not verdict.allowed:
+                return _rate_limited(verdict)
             return sf.start_payment_attempt(
                 conn, session, order_no, (_s(body, "payment_type", max_len=32) or "alipay"),
                 _client_ip(request), client, _now(),

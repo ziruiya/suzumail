@@ -1,0 +1,70 @@
+[notice] To update, run: pip install --upgrade pip
+============================= test session starts ==============================
+platform linux -- Python 3.13.18, pytest-9.2.0, pluggy-1.7.0 -- /usr/local/bin/python
+cachedir: .pytest_cache
+rootdir: /work
+configfile: pyproject.toml
+plugins: anyio-4.16.0
+collecting ... collected 53 items
+
+tests/test_sales07_telegram.py::test_render_paid_matches_spec PASSED     [  1%]
+tests/test_sales07_telegram.py::test_render_provisioned_and_renewal_titles PASSED [  3%]
+tests/test_sales07_telegram.py::test_render_manual_review_carries_action PASSED [  5%]
+tests/test_sales07_telegram.py::test_render_refunded_full_and_partial PASSED [  7%]
+tests/test_sales07_telegram.py::test_enqueue_dedupes_same_order_event PASSED [  9%]
+tests/test_sales07_telegram.py::test_enqueue_rolls_back_with_business_txn PASSED [ 11%]
+tests/test_sales07_telegram.py::test_enqueue_rejects_unknown_event PASSED [ 13%]
+tests/test_sales07_telegram.py::test_dispatch_success_marks_sent PASSED  [ 15%]
+tests/test_sales07_telegram.py::test_dispatch_ignores_email_kinds PASSED [ 16%]
+tests/test_sales07_telegram.py::test_dispatch_failure_backoff_then_terminal PASSED [ 18%]
+tests/test_sales07_telegram.py::test_dispatch_429_honours_retry_after PASSED [ 20%]
+tests/test_sales07_telegram.py::test_dispatch_skips_row_claimed_by_other PASSED [ 22%]
+tests/test_sales07_telegram.py::test_dispatch_never_raises_on_sender_explosion PASSED [ 24%]
+tests/test_sales07_telegram.py::test_config_requires_env PASSED          [ 26%]
+tests/test_sales07_telegram_chain.py::test_full_chain_events_exactly_once PASSED [ 28%]
+tests/test_sales07_telegram_chain.py::test_dedupe_unique_index_second_layer PASSED [ 30%]
+tests/test_sales07_telegram_chain.py::test_dispatch_failures_never_touch_business_state PASSED [ 32%]
+tests/test_sales07_telegram_chain.py::test_stale_claim_recovered_and_sent_once PASSED [ 33%]
+tests/test_sales07_telegram_chain.py::test_sent_but_unwritten_window_is_at_least_once PASSED [ 35%]
+tests/test_sales07_telegram_chain.py::test_two_dispatchers_claim_exclusively PASSED [ 37%]
+tests/test_sales07_telegram_chain.py::test_mail_dispatcher_never_claims_telegram_rows PASSED [ 39%]
+tests/test_sales07_telegram_chain.py::test_sentinel_fields_never_rendered PASSED [ 41%]
+tests/test_sales07_risk.py::test_resolve_client_ip_trusts_only_trusted_proxy PASSED [ 43%]
+tests/test_sales07_risk.py::test_availability_minute_limit_and_retry_after PASSED [ 45%]
+tests/test_sales07_risk.py::test_availability_burst_limit PASSED         [ 47%]
+tests/test_sales07_risk.py::test_availability_default_limits_are_frozen_values PASSED [ 49%]
+tests/test_sales07_risk.py::test_create_order_frequency_limits PASSED    [ 50%]
+tests/test_sales07_risk.py::test_purchase_cap_ip_24h_and_30d PASSED      [ 52%]
+tests/test_sales07_risk.py::test_purchase_cap_payer_dimension PASSED     [ 54%]
+tests/test_sales07_risk.py::test_recovery_account_cap_counts_accounts_and_paid_pending PASSED [ 56%]
+tests/test_sales07_risk.py::test_session_claim_limit PASSED              [ 58%]
+tests/test_sales07_risk.py::test_ip_pending_claims_cap PASSED            [ 60%]
+tests/test_sales07_risk.py::test_payment_resend_rate_and_max PASSED      [ 62%]
+tests/test_sales07_risk.py::test_threshold_override_and_fallback PASSED  [ 64%]
+tests/test_sales07_app.py::test_purchase_cap_returns_429_without_leaking_reason PASSED [ 66%]
+tests/test_sales07_app.py::test_availability_burst_returns_429 PASSED    [ 67%]
+tests/test_sales07_app.py::test_forged_forwarded_for_header_is_ignored PASSED [ 69%]
+tests/test_sales07_tier_abuse.py::test_tier_boundaries PASSED            [ 71%]
+tests/test_sales07_tier_abuse.py::test_promotion_at_day8_and_day31 PASSED [ 73%]
+tests/test_sales07_tier_abuse.py::test_promotion_blocked_by_risk_and_hold_and_internal PASSED [ 75%]
+tests/test_sales07_tier_abuse.py::test_tier_block_syncs_email_send PASSED [ 77%]
+tests/test_sales07_tier_abuse.py::test_lifecycle_run_promotes PASSED     [ 79%]
+tests/test_sales07_tier_abuse.py::test_send_restricted_case PASSED       [ 81%]
+tests/test_sales07_tier_abuse.py::test_security_locked_freezes_main_credential PASSED [ 83%]
+tests/test_sales07_tier_abuse.py::test_tier_and_abuse_share_permission_without_fighting PASSED [ 84%]
+tests/test_sales07_tier_abuse.py::test_terminate_flow PASSED             [ 86%]
+tests/test_sales07_tier_abuse.py::test_internal_account_rejected_and_validation PASSED [ 88%]
+tests/test_sales07_ops_backup.py::test_threshold_change_with_audit PASSED [ 90%]
+tests/test_sales07_ops_backup.py::test_quota_grant PASSED                [ 92%]
+tests/test_sales07_ops_backup.py::test_manual_refund_ledger_converges_and_notifies PASSED [ 94%]
+tests/test_sales07_ops_backup.py::test_manual_refund_requires_evidence_and_valid_category PASSED [ 96%]
+tests/test_sales07_ops_backup.py::test_snapshot_and_restore_verification PASSED [ 98%]
+tests/test_sales07_ops_backup.py::test_resurrection_detection PASSED     [100%]
+
+=============================== warnings summary ===============================
+../usr/local/lib/python3.13/site-packages/fastapi/testclient.py:1
+  /usr/local/lib/python3.13/site-packages/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================== 53 passed, 1 warning in 43.50s ========================

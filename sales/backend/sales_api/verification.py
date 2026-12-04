@@ -209,8 +209,30 @@ def _token_still_valid(conn: sqlite3.Connection, token_id: str, now: datetime) -
 
 CLAIM_STALE_SECONDS = 600  # SENDING 领取超过此时长视为崩溃遗留，可回收
 
+# 邮件调度器的 kind 白名单（SALES-07 连带冻结）：notification_outbox
+# 自 SALES-07 起同时承载 OPS_TELEGRAM 运营通知行，其分发由
+# telegram_notify.dispatch_telegram_outbox 独立负责。邮件调度器只许
+# 领取下列邮件 kind，绝不误领 OPS_TELEGRAM（领取即会按邮件语义回写
+# 状态并抹除 payload，毁掉通知行）。新增邮件 kind 必须同步登记于此。
+MAIL_KINDS = (
+    "RECOVERY_VERIFY",
+    "PROVISIONED_WELCOME",
+    "RENEWAL_APPLIED",
+    "LIFECYCLE_NOTICE",
+    "PASSWORD_CHANGED",
+    "PASSWORD_RESET",
+    "RENEWAL_ACCESS",
+)
 
-def _recover_stale_claims(conn: sqlite3.Connection, now: datetime) -> None:
+
+def _kind_filter(kinds: tuple[str, ...]) -> tuple[str, tuple]:
+    marks = ", ".join("?" for _ in kinds)
+    return f"kind IN ({marks})", tuple(kinds)
+
+
+def _recover_stale_claims(
+    conn: sqlite3.Connection, now: datetime, kinds: tuple[str, ...] = MAIL_KINDS
+) -> None:
     """Outbox 崩溃恢复与历史行清理（M-07-R1），在每次调度开头执行。
 
     - SENDING 超过领取期限（或旧库无 claimed_at 的 SENDING）：令牌
@@ -219,14 +241,17 @@ def _recover_stale_claims(conn: sqlite3.Connection, now: datetime) -> None:
     - PENDING 的历史验证邮件（kind=RECOVERY_VERIFY 且 token_id 为
       NULL，0006 之前的行）：无法核验令牌 → CANCELLED＋抹除，绝不
       把不可核验的旧令牌寄出；用户可重新申请验证。
+    回收范围同样受 kinds 白名单约束：不触碰其他分发器的在途行。
     """
+    kind_sql, kind_params = _kind_filter(kinds)
     stale_before = utc_iso(now - timedelta(seconds=CLAIM_STALE_SECONDS))
     with immediate(conn):
         rows = conn.execute(
             "SELECT * FROM notification_outbox WHERE "
-            "(status='SENDING' AND (claimed_at IS NULL OR claimed_at<=?)) "
-            "OR (status='PENDING' AND kind='RECOVERY_VERIFY' AND token_id IS NULL)",
-            (stale_before,),
+            f"((status='SENDING' AND (claimed_at IS NULL OR claimed_at<=?)) "
+            "OR (status='PENDING' AND kind='RECOVERY_VERIFY' AND token_id IS NULL)) "
+            f"AND {kind_sql}",
+            (stale_before, *kind_params),
         ).fetchall()
         for row in rows:
             unverifiable = row["kind"] == "RECOVERY_VERIFY" and not row["token_id"]
@@ -252,7 +277,11 @@ def _real_now() -> datetime:
 
 
 def dispatch_outbox(
-    conn: sqlite3.Connection, sender, now: datetime | None = None, clock=None
+    conn: sqlite3.Connection,
+    sender,
+    now: datetime | None = None,
+    clock=None,
+    kinds: tuple[str, ...] = MAIL_KINDS,
 ) -> int:
     """发送 PENDING 的 Outbox 邮件（M-07/M-07-R1/R1-R1）。
 
@@ -265,6 +294,9 @@ def dispatch_outbox(
     实际有效性，sent_at 以发送完成时的 tick() 落盘。时钟解析：显式
     clock 优先；显式 now 视为固定时钟注入（仅测试）；皆省略默认
     真实 UTC 时钟。
+
+    kinds（SALES-07）：只领取白名单内的 kind（默认 MAIL_KINDS 全集），
+    OPS_TELEGRAM 等其他分发器的行不在领取与回收范围内。
     返回本次成功发送数。
     """
     if clock is not None:
@@ -273,10 +305,13 @@ def dispatch_outbox(
         tick = lambda: now
     else:
         tick = _real_now
-    _recover_stale_claims(conn, tick())
+    _recover_stale_claims(conn, tick(), kinds)
+    kind_sql, kind_params = _kind_filter(kinds)
     sent = 0
     rows = conn.execute(
-        "SELECT id FROM notification_outbox WHERE status='PENDING' ORDER BY created_at"
+        "SELECT id FROM notification_outbox WHERE status='PENDING' "
+        f"AND {kind_sql} ORDER BY created_at",
+        kind_params,
     ).fetchall()
     for ref in rows:
         claim_id = uuid.uuid4().hex

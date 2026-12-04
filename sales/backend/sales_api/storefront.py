@@ -33,6 +33,7 @@ from . import lifecycle, remote_ops
 from . import orders as orders_mod
 from . import payments as payments_mod
 from . import pricing as pricing_mod
+from . import risk as risk_mod
 from . import verification as verification_mod
 from .db import immediate, parse_iso, utc_iso
 from .names import normalize_and_validate
@@ -296,6 +297,7 @@ def create_purchase_order(
     terms_accepted: bool,
     admission: tuple[capacity_mod.DiskProbe, capacity_mod.AdmissionInputs],
     now: datetime,
+    client_ip: str | None = None,
 ) -> dict:
     """购买建单全链：幂等核验、可用性、报价、建单、锁名转正、容量
     预留、凭据预置、会话更新全部在同一个 immediate() 事务内原子
@@ -392,6 +394,7 @@ def create_purchase_order(
                 now + timedelta(seconds=claims_mod.CHECKOUT_TTL_SECONDS),
                 parse_iso(quote.quote_expires_at),
             ),
+            client_ip=client_ip,
         )
 
         if own_preclaim and claim is not None:
@@ -421,6 +424,10 @@ def create_purchase_order(
             (reservation_id, order_no),
         )
         credentials_mod.store_preset(conn, order_no, phc, now)
+        # 风控限购落账（SALES-07-A）：真实建单路径同事务计数，幂等
+        # 重提走上方 prior 返回、不经此处，不重复耗额度（§H）。
+        risk_mod.record_outcome(
+            conn, "purchase_created", ip=client_ip, now=now)
         session["customer_id"] = customer_id
         session["customer_verified"] = True
         session.pop("preclaim", None)

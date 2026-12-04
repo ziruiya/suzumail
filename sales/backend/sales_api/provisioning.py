@@ -41,6 +41,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from . import capacity, claims, credentials, lifecycle, orders as orders_mod, verification
+from . import telegram_notify
 from .db import immediate, parse_iso, utc_iso
 from .stalwart_client import (
     StalwartClient,
@@ -838,6 +839,16 @@ def _step_record(
                     ),
                     utc_iso(now),
                 ),
+            )
+            # E2 运营通知（SALES-07）：开通收敛与欢迎信同一事务入队。
+            telegram_notify.enqueue_ops_event(
+                conn,
+                event=telegram_notify.EVENT_PROVISIONED,
+                order_no=order_no,
+                address_local=order["normalized_address"],
+                at=now,
+                expires_on=expires.astimezone(JST).date().isoformat(),
+                renewal=False,
             )
         _ensure_preset_destroyed(conn, order_no, now)
         orders_mod.set_fulfillment(

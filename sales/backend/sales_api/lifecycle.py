@@ -9,7 +9,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import claims, orders, pricing, remote_ops, verification
+from . import claims, orders, pricing, remote_ops, telegram_notify, verification
 from .db import immediate, parse_iso, utc_iso
 from .stalwart_client import (
     StalwartError,
@@ -474,6 +474,16 @@ def _converge_renewal(conn, job, order, account, sub, op, now, address):
         "event": "RENEWAL_APPLIED", "address": address, "starts_at": start_ts,
         "expires_at": expiry_ts, "login_url": LOGIN_URL,
     }, now)
+    # E2 运营通知（SALES-07）：续租开通收敛同事务入队（renewal=True）。
+    telegram_notify.enqueue_ops_event(
+        conn,
+        event=telegram_notify.EVENT_PROVISIONED,
+        order_no=job["order_id"],
+        address_local=account["normalized_address"],
+        at=now,
+        expires_on=expires.astimezone(JST).date().isoformat(),
+        renewal=True,
+    )
     _finish_job(conn, job, "SUCCEEDED", now)
     _audit(conn, job["lease_owner"], "RENEWAL_APPLIED", account["id"], {
         "phase": phase, "continuity": continuity, "old_expires_at": sub["expires_at"],
@@ -1236,6 +1246,26 @@ def run_lifecycle(conn, client, now, domain="nopei.com") -> dict:
     counts = {"grace": 0, "suspended": 0, "deletion_pending": 0, "failed": 0}
     started = time.monotonic()
     accounts = conn.execute("SELECT id FROM mail_accounts WHERE status <> 'DELETED'").fetchall()
+    # SALES-07-B：发信冷启动台账评估＋风险阻断同步（逐账户独立，
+    # 失败只计数、不阻断生命周期主循环；远端同步经 enforcement
+    # 来源 TIER 落盘，与本模块限制原语隔离）。
+    from . import sending_tier as _tier_mod
+
+    tier_counts = {"promoted": 0, "blocked": 0, "failed": 0}
+    for ref in accounts:
+        tick = _worker_time(now, started)
+        try:
+            outcome = _tier_mod.evaluate_account(conn, ref["id"], tick)
+            if outcome in ("promoted", "blocked"):
+                tier_counts[outcome] += 1
+            account_row = conn.execute(
+                "SELECT * FROM mail_accounts WHERE id=?", (ref["id"],)
+            ).fetchone()
+            if account_row is not None and client is not None:
+                _tier_mod.sync_account_block(conn, client, account_row, tick)
+        except Exception:
+            tier_counts["failed"] += 1
+    counts["tier"] = tier_counts
     for ref in accounts:
         account_id = ref["id"]
         tick = _worker_time(now, started)

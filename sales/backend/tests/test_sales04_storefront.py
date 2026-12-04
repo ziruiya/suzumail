@@ -64,6 +64,14 @@ def stack(tmp_path):
     try:
         capacity.set_config(conn, "sales_enabled", "true")
         inventory.sync_inventory(conn, _EmptySource(), _now())
+        # SALES-07-A 风控阈值在共用夹具里经正式 config 机制放宽：
+        # 本夹具模拟多名买家共用一个 TestClient IP，§H 默认限购值
+        # （IP 3 笔/24h 等）会误伤 SALES-04 行为用例。默认值与 429
+        # 语义由 tests/test_sales07_risk.py 与 test_sales07_app.py 守。
+        from sales_api import risk as _risk
+
+        for _key in _risk.LIMIT_DEFAULTS:
+            capacity.set_config(conn, _key, "1000000")
     finally:
         conn.close()
     emulator = JmapEmulator()

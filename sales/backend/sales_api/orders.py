@@ -41,6 +41,7 @@ def create_order(
     terms_version: str | None = None,
     privacy_version: str | None = None,
     payment_deadline: datetime | None = None,
+    client_ip: str | None = None,
 ) -> str:
     """落订单（幂等：同 idempotency_key 重复调用返回原订单号，不重复建单）。"""
     ts = utc_iso(now)
@@ -59,9 +60,9 @@ def create_order(
             "order_status, payment_status, fulfillment_status, refund_status, "
             "idempotency_key, checkout_session_id, recovery_identity_id, "
             "capacity_reservation_id, terms_version, privacy_version, "
-            "terms_accepted_at, payment_deadline, created_at, updated_at, quote_id, term_code) "
+            "terms_accepted_at, payment_deadline, created_at, updated_at, quote_id, term_code, client_ip) "
             "VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, 'PENDING_PAYMENT', "
-            "'UNPAID', 'NOT_STARTED', 'NONE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "'UNPAID', 'NOT_STARTED', 'NONE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 order_no,
                 order_type,
@@ -85,6 +86,7 @@ def create_order(
                 ts,
                 quote_id,
                 term_code,
+                client_ip,
             ),
         )
         if capacity_reservation_id:
