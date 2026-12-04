@@ -102,8 +102,12 @@ def test_lifecycle_notices_and_remote_restrictions(conn, active):
         tier=dict(promoted=1, blocked=0, failed=0))
     now, counts = _advance(conn, active, 1)
     assert counts["grace"] == 1
+    # SALES-08 R2 (D-1): the L1->L2 promotion in the advance above now
+    # also lands the suzuTierL2 marker on the remote principal (tier
+    # sync); the GRACE restriction itself is unchanged.
     assert emulator.raw_account(pid)["permissions"] == {
         "@type": "Merge", "disabledPermissions": {"emailSend": True},
+        "enabledPermissions": {"suzuTierL2": True},
     }
     assert client.classify_user_login(ADDRESS, PASSWORD) == "SUCCESS"
     assert _advance(conn, active, 1)[1]["grace"] == 0
@@ -140,7 +144,14 @@ def test_grace_renewal_restores_and_preserves_month_end_anchor(conn, active):
     assert client.classify_user_login(ADDRESS, PASSWORD) == "SUCCESS"
     raw = emulator.raw_account(account["stalwart_principal_id"])
     assert "expiresAt" not in raw["credentials"]["0"]
-    assert raw["permissions"] == {"@type": "Inherit"}
+    # SALES-08 R2 (D-1): renewal restore lifts the GRACE restrictions
+    # but preserves the account's tier marker (ledger tier is L2 after
+    # the advances above); the restored object is no longer a bare
+    # Inherit.
+    assert raw["permissions"] == {
+        "@type": "Merge", "disabledPermissions": {},
+        "enabledPermissions": {"suzuTierL2": True},
+    }
     assert lifecycle.get_price_lock(conn, account["id"]) == before
     assert conn.execute("SELECT count(*) FROM entitlement_ledger WHERE entry_type='RENEWAL'").fetchone()[0] == 1
     assert len(_events(conn, "RENEWAL_APPLIED")) == 1

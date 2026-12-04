@@ -2564,6 +2564,12 @@ pub enum Permission {
     SysSafeSenderCreate = 681,
     SysSafeSenderDestroy = 682,
     SysSafeSenderQuery = 683,
+    // SuzuMail SALES-08 R2 (D-1): per-account sending-tier markers,
+    // granted by the sales plane through the account permissions
+    // object; read by the server-side sending-quota enforcement.
+    SuzuTierL2 = 684,
+    SuzuTierL3 = 685,
+    SuzuTierExempt = 686,
     SysSearchGet = 521,
     SysSearchUpdate = 522,
     SysSearchStoreGet = 523,

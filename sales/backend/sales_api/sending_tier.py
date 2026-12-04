@@ -8,10 +8,13 @@
 | L2 | 8–30 天 | 200 | 50 | 50 | 10 | 50 |
 | L3 | 31 天起 | 500 | 100 | 50 | 20 | 50 |
 
-边界（如实声明）：数值配额的执行点在 Stalwart 出站策略，销售侧
-客户端可写的只有账户 permissions——本模块负责**台账与升档闸门**，
-以及风险阻断态经 enforcement 以来源 TIER 落 emailSend 禁用；数值
-配额不冒称可逐账户写入远端（DEPLOY 时随 Stalwart 策略统一配置）。
+边界（如实声明）：数值配额自 SALES-08 R2 起由邮件服务器在提交
+受理点逐账户执法——档位经 permissions 的 enabledPermissions 标记
+（suzuTierL2 / suzuTierL3，无标记＝L1，suzuTierExempt＝豁免）传达，
+服务器按冻结表计量扣减（见 crates/common/src/send_quota.rs）。本
+模块负责**台账与升档闸门**、标记的远端同步（TIER_SYNC op，纪律
+同 enforcement），以及风险阻断态经 enforcement 以来源 TIER 落
+emailSend 禁用。
 
 升档闸门（§H）：账龄达标＋账户 ACTIVE＋无未处理滥用/盗用/异常
 退信投诉/中继警告（risk_status='OK'）＋无 manual_hold。阻断不降
@@ -23,6 +26,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta
 
 from . import enforcement
@@ -224,3 +228,213 @@ def set_manual_hold(conn, account_id: str, hold: bool, *, actor: str,
             (1 if hold else 0, reason, utc_iso(now), account_id))
         _audit(conn, "TIER_MANUAL_HOLD" if hold else "TIER_MANUAL_HOLD_LIFTED",
                account_id, {"actor": actor, "reason": reason}, now)
+
+
+# ---------------------------------------------------------------------------
+# SALES-08 R2 (D-1): server-side tier enforcement markers.
+#
+# The numeric quotas are enforced by the mail server itself at the
+# submission acceptance point (crates/common/src/send_quota.rs): the
+# server resolves the account tier from permission markers in the
+# account's enabledPermissions -- no marker means L1 (every new
+# account is limited from its first delivery), suzuTierL2 / suzuTierL3
+# raise the tier, suzuTierExempt exempts INTERNAL/operator accounts.
+# This module owns the COMMERCIAL side of that contract: whenever the
+# ledger tier changes (promotion), the marker set on the remote
+# principal must converge to it. The sync runs through the same
+# remote_ops discipline as enforcement (claim -> plan persisted ->
+# write -> readback verify -> DONE; failures classified FAILED only
+# when provably nothing was written, otherwise UNKNOWN and parked for
+# the reconcile path). Tier sync touches ONLY the two tier markers in
+# enabledPermissions: disabledPermissions (ABUSE / lifecycle / admin
+# restrictions) and every other enabled permission are preserved
+# byte-for-byte, so a promotion can never lift an existing block.
+# The exempt marker is operator-granted (ops channel) and is never
+# written or removed by this sync.
+
+TIER_PERMISSIONS = {"L2": "suzuTierL2", "L3": "suzuTierL3"}
+EXEMPT_PERMISSION = "suzuTierExempt"
+TIER_MARKERS = frozenset(TIER_PERMISSIONS.values())
+
+
+def tier_of_permissions(permissions) -> str:
+    """Resolve the commercial tier from a permissions object.
+
+    Highest marker wins; no marker is L1. The exempt marker is not a
+    commercial tier and is ignored here (server-side it takes
+    precedence over every tier)."""
+    permissions = permissions or {}
+    enabled = permissions.get("enabledPermissions") or {}
+    if enabled.get("suzuTierL3"):
+        return "L3"
+    if enabled.get("suzuTierL2"):
+        return "L2"
+    return "L1"
+
+
+def tier_permissions_after(permissions, tier: str) -> dict:
+    """The permissions object with ONLY the tier markers changed.
+
+    enabledPermissions: tier markers are replaced by exactly the
+    target tier's marker (L1 removes both); every other entry --
+    including the exempt marker -- is preserved. disabledPermissions
+    and any other fields are preserved untouched."""
+    permissions = permissions or {}
+    enabled = {
+        name: on
+        for name, on in (permissions.get("enabledPermissions") or {}).items()
+        if name not in TIER_MARKERS
+    }
+    marker = TIER_PERMISSIONS.get(tier)
+    if marker is not None:
+        enabled[marker] = True
+    ptype = permissions.get("@type") or "Inherit"
+    if ptype == "Inherit" and (enabled or permissions.get("disabledPermissions")):
+        ptype = "Merge"
+    after = dict(permissions)
+    after["@type"] = ptype
+    after["enabledPermissions"] = enabled
+    return after
+
+
+def _tier_ref(account_id: str, target: str) -> str:
+    import hashlib
+
+    digest = hashlib.sha256(f"TIER|{target}".encode()).hexdigest()[:12]
+    return f"TIER_SYNC:{account_id}:{target}:{digest}"
+
+
+def sync_account_tier(conn, client, account, now, *,
+                      executor: str = "sending_tier",
+                      domain: str = "nopei.com") -> str:
+    """Converge the remote tier markers to the ledger tier.
+
+    Returns APPLIED / NOOP / WAIT / UNKNOWN / FAILED / SKIPPED.
+    INTERNAL accounts are SKIPPED: their exemption is operator-granted
+    and this sync never writes it. Raises nothing for remote errors --
+    they are classified onto the op, mirroring enforcement."""
+    from . import remote_ops
+    from .lifecycle import _check_principal
+    from .stalwart_client import StalwartError, StalwartUnavailable
+
+    if (account["account_kind"] or "COMMERCIAL") != "COMMERCIAL":
+        return "SKIPPED"
+    account_id = account["id"]
+    pid = account["stalwart_principal_id"]
+    target = account["sending_tier"]
+    address = f"{account['normalized_address']}@{domain}"
+    ref = _tier_ref(account_id, target)
+    detail: dict = {"pid": pid, "address": address, "target": target}
+    op = remote_ops.claim(conn, account_id, "TIER_SYNC", ref, executor,
+                          now, detail)
+    if op is None:
+        return "WAIT"
+    plan = None
+    writes_started = False
+    try:
+        remote = _check_principal(client, pid, address)
+        before = remote.get("permissions") or {}
+        after = tier_permissions_after(before, target)
+        if after == before:
+            remote_ops.update(conn, op, "DONE", now, detail={
+                **detail, "noop": True,
+                "permissions_before": before, "permissions_after": after})
+            return "NOOP"
+        plan = {"permissions_before": before, "permissions_after": after,
+                "target": target}
+        op = remote_ops.update(conn, op, "RUNNING", now,
+                               detail={**detail, "plan": plan})
+        if not remote_ops.owns(conn, op, now):
+            raise remote_ops.LostExecution()
+        writes_started = True
+        client.set_account_permissions(pid, after)
+        if not remote_ops.owns(conn, op, now):
+            raise remote_ops.LostExecution()
+        readback = _check_principal(client, pid, address)
+        rb = readback.get("permissions") or {}
+        if (tier_of_permissions(rb) != target
+                or (rb.get("disabledPermissions") or {})
+                != (before.get("disabledPermissions") or {})):
+            raise StalwartError(
+                "TIER_SYNC 读回与计划不符（档位或禁用集漂移）")
+        remote_ops.update(conn, op, "DONE", now, detail={
+            **detail, "plan": plan,
+            "permissions_before": before, "permissions_after": rb})
+        _audit(conn, "TIER_SYNCED", account_id,
+               {"from": tier_of_permissions(before), "to": target}, now)
+        return "APPLIED"
+    except remote_ops.LostExecution:
+        return "WAIT"
+    except Exception as exc:  # noqa: BLE001 - classified onto the op
+        unavailable = isinstance(exc, StalwartUnavailable)
+        unknown = plan is not None or writes_started or unavailable
+        state = "UNKNOWN" if unknown else "FAILED"
+        try:
+            remote_ops.update(conn, op, state, now, detail={
+                **detail, "plan": plan,
+                "error": f"{type(exc).__name__}: {exc}"[:500]})
+        except Exception:  # noqa: BLE001 - op row may be gone
+            pass
+        _audit(conn, "TIER_SYNC_" + state, account_id,
+               {"target": target, "error": str(exc)[:300]}, now)
+        return state
+
+
+def reconcile_tier_op(conn, client, op, now) -> str:
+    """Reconcile a TIER_SYNC op whose write outcome is uncertain.
+
+    Mirrors enforcement.reconcile_enforce_op: a target-state readback
+    is recorded as evidence and the op parks in MANUAL -- convergence
+    to DONE happens only through resolve_remote_op with a registered
+    termination record. An unchanged remote with an expired lease and
+    no plan returns INTENT (safe retry); a changed-but-off-target
+    remote parks in MANUAL."""
+    from . import remote_ops
+    from .lifecycle import _check_principal
+
+    detail = json.loads(op["detail_json"])
+    plan = detail.get("plan")
+    expired = op["lease_expires_at"] <= utc_iso(now)
+    if op["state"] == "RUNNING" and not expired:
+        return "WAIT"
+    try:
+        if plan:
+            remote = _check_principal(client, detail["pid"],
+                                      detail["address"])
+            rb = remote.get("permissions") or {}
+            before = plan["permissions_before"] or {}
+            reached = (
+                tier_of_permissions(rb) == plan["target"]
+                and (rb.get("disabledPermissions") or {})
+                == (before.get("disabledPermissions") or {}))
+            if reached:
+                if not plan.get("target_observed_at"):
+                    observed_plan = dict(plan)
+                    observed_plan["target_observed_at"] = utc_iso(now)
+                    observed_detail = {**detail, "plan": observed_plan}
+                    remote_ops.update(conn, op, "MANUAL", now,
+                                      detail=observed_detail)
+                    _audit(conn, "REMOTE_OP_TARGET_OBSERVED", op["id"],
+                           {"kind": "TIER_SYNC",
+                            "target": plan["target"]}, now)
+                return "MANUAL"
+            unchanged = rb == before
+            if unchanged:
+                if op["state"] != "UNKNOWN":
+                    remote_ops.update(conn, op, "UNKNOWN", now)
+                _audit(conn, op["executor"], "REMOTE_OP_UNKNOWN", op["id"],
+                       {"reason": "TIER_SYNC_OUTCOME_UNOBSERVED"}, now)
+                return "WAIT"
+            remote_ops.update(conn, op, "MANUAL", now)
+            _audit(conn, op["executor"], "REMOTE_OP_MANUAL", op["id"],
+                   {"reason": "TIER_SYNC_OUTCOME_UNCERTAIN"}, now)
+            return "MANUAL"
+    except Exception:  # noqa: BLE001 - read failure keeps the op parked
+        if op["state"] in ("PENDING", "RUNNING") and expired:
+            remote_ops.update(conn, op, "UNKNOWN", now)
+        return "WAIT"
+    # No plan persisted: the write provably never started.
+    if expired:
+        remote_ops.update(conn, op, "INTENT", now)
+        return "INTENT"
+    return "WAIT"

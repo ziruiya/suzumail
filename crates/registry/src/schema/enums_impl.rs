@@ -9957,6 +9957,9 @@ impl EnumImpl for Permission {
             b"sysSafeSenderCreate" => Permission::SysSafeSenderCreate,
             b"sysSafeSenderDestroy" => Permission::SysSafeSenderDestroy,
             b"sysSafeSenderQuery" => Permission::SysSafeSenderQuery,
+            b"suzuTierL2" => Permission::SuzuTierL2,
+            b"suzuTierL3" => Permission::SuzuTierL3,
+            b"suzuTierExempt" => Permission::SuzuTierExempt,
             b"sysSearchGet" => Permission::SysSearchGet,
             b"sysSearchUpdate" => Permission::SysSearchUpdate,
             b"sysSearchStoreGet" => Permission::SysSearchStoreGet,
@@ -10627,6 +10630,9 @@ impl EnumImpl for Permission {
             b"sysSafeSenderCreate" => Permission::SysSafeSenderCreate,
             b"sysSafeSenderDestroy" => Permission::SysSafeSenderDestroy,
             b"sysSafeSenderQuery" => Permission::SysSafeSenderQuery,
+            b"suzuTierL2" => Permission::SuzuTierL2,
+            b"suzuTierL3" => Permission::SuzuTierL3,
+            b"suzuTierExempt" => Permission::SuzuTierExempt,
             b"sysSearchGet" => Permission::SysSearchGet,
             b"sysSearchUpdate" => Permission::SysSearchUpdate,
             b"sysSearchStoreGet" => Permission::SysSearchStoreGet,
@@ -11370,6 +11376,9 @@ impl EnumImpl for Permission {
             Permission::SysSafeSenderCreate => "sysSafeSenderCreate",
             Permission::SysSafeSenderDestroy => "sysSafeSenderDestroy",
             Permission::SysSafeSenderQuery => "sysSafeSenderQuery",
+            Permission::SuzuTierL2 => "suzuTierL2",
+            Permission::SuzuTierL3 => "suzuTierL3",
+            Permission::SuzuTierExempt => "suzuTierExempt",
             Permission::SysSearchGet => "sysSearchGet",
             Permission::SysSearchUpdate => "sysSearchUpdate",
             Permission::SysSearchStoreGet => "sysSearchStoreGet",
@@ -12156,6 +12165,9 @@ impl EnumImpl for Permission {
             681 => Some(Permission::SysSafeSenderCreate),
             682 => Some(Permission::SysSafeSenderDestroy),
             683 => Some(Permission::SysSafeSenderQuery),
+            684 => Some(Permission::SuzuTierL2),
+            685 => Some(Permission::SuzuTierL3),
+            686 => Some(Permission::SuzuTierExempt),
             521 => Some(Permission::SysSearchGet),
             522 => Some(Permission::SysSearchUpdate),
             523 => Some(Permission::SysSearchStoreGet),
@@ -12331,7 +12343,7 @@ impl EnumImpl for Permission {
         }
     }
 
-    const COUNT: usize = 684;
+    const COUNT: usize = 687;
 }
 
 impl Permission {
@@ -13113,6 +13125,9 @@ impl Permission {
         Permission::SysSafeSenderCreate,
         Permission::SysSafeSenderDestroy,
         Permission::SysSafeSenderQuery,
+        Permission::SuzuTierL2,
+        Permission::SuzuTierL3,
+        Permission::SuzuTierExempt,
     ];
 }
 

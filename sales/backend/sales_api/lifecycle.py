@@ -1000,6 +1000,13 @@ def reconcile_remote_ops(conn, client, op, now):
         from . import enforcement as _enf_mod
 
         return _enf_mod.reconcile_enforce_op(conn, client, op, now)
+    if op["op_kind"] == "TIER_SYNC":
+        # SALES-08 R2 (D-1): tier-marker sync ops carry a tier plan;
+        # they reconcile through the sending_tier mirror of the
+        # enforcement semantics.
+        from . import sending_tier as _tier_mod2
+
+        return _tier_mod2.reconcile_tier_op(conn, client, op, now)
     if op["op_kind"] == "QUOTA_GRANT":
         # R4 / SALES-07 M-06: QUOTA_GRANT ops carry a quota plan,
         # not a lifecycle phase target either; they reconcile
@@ -1345,6 +1352,8 @@ def run_lifecycle(conn, client, now, domain="nopei.com") -> dict:
             ).fetchone()
             if account_row is not None and client is not None:
                 _tier_mod.sync_account_block(conn, client, account_row, tick)
+                _tier_mod.sync_account_tier(
+                    conn, client, account_row, tick, domain=domain)
         except Exception:
             tier_counts["failed"] += 1
     counts["tier"] = tier_counts

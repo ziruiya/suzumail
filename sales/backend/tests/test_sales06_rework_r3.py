@@ -106,7 +106,7 @@ def test_0022_widens_deletion_execution_state_check(tmp_path, monkeypatch):
                                 "0025_sales07_telegram", "0026_sales07_risk",
                                 "0027_sales07_tier", "0028_sales07_abuse",
                                 "0029_sales07_remote_ops_kind", "0030_sales07_r2",
-                                "0031_sales07_r3", "0032_sales07_r4"]
+                                "0031_sales07_r3", "0032_sales07_r4", "0033_sales08_r2"]
     row = conn.execute("SELECT * FROM deletion_cases WHERE id='case1'").fetchone()
     assert row["execution_state"] == "UNKNOWN"
     conn.execute("UPDATE deletion_cases SET execution_state='MANUAL' WHERE id='case1'")

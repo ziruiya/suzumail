@@ -76,6 +76,17 @@ impl MessageOrigin {
     }
 }
 
+/// SuzuMail SALES-08 R2 (D-1): sending-quota subject resolution.
+enum SuzuQuotaSubject {
+    /// Not an authenticated submission: not metered.
+    None,
+    /// Meter this account at this tier.
+    Subject(u32, common::send_quota::SendTier),
+    /// An authenticated submission whose tier could not be resolved:
+    /// the caller must fail closed.
+    Unresolvable,
+}
+
 impl<T: SessionStream> Session<T> {
     pub async fn queue_message(&mut self, origin: MessageOrigin) -> Cow<'static, [u8]> {
         // SuzuMail SALES-05 M-07-R1：邮件最终接受前的凭据复核——
@@ -955,6 +966,99 @@ impl<T: SessionStream> Session<T> {
             return (b"530 5.7.0 Authentication credentials have changed or been revoked, please re-authenticate.\r\n"[..])
                 .into();
         }
+        // SuzuMail SALES-08 R2 (D-1): server-side per-account sending
+        // quota (cold-start tiers, sales contract section H / SPEC
+        // M-12). This is the single acceptance point shared by
+        // authenticated SMTP submission and JMAP EmailSubmission
+        // (which drives a local session into this same function), so
+        // both protocols meter against the same persistent counters.
+        // Unauthenticated inbound mail is not metered; any metering
+        // failure rejects the message (fail-closed).
+        match self.suzu_quota_subject(origin).await {
+            SuzuQuotaSubject::Unresolvable => {
+                return (b"451 4.3.5 Sending quota could not be verified, please retry later.\r\n"[..])
+                    .into();
+            }
+            SuzuQuotaSubject::Subject(account_id, tier) => {
+                if tier != common::send_quota::SendTier::Exempt {
+                    // Meter external envelope recipients only (M-12):
+                    // a recipient is external when its domain is not
+                    // a local domain of this server. A failed domain
+                    // lookup counts as external (conservative).
+                    let mut external_recipients: u32 = 0;
+                    let mut locality: Vec<(String, bool)> = Vec::new();
+                    for rcpt in &message.message.recipients {
+                        let address = rcpt.address();
+                        let domain = address
+                            .rsplit_once('@')
+                            .map(|(_, d)| d.to_lowercase())
+                            .unwrap_or_default();
+                        let is_local = match locality
+                            .iter()
+                            .find(|(d, _)| *d == domain)
+                            .map(|(_, l)| *l)
+                        {
+                            Some(is_local) => is_local,
+                            None => {
+                                let is_local = !domain.is_empty()
+                                    && matches!(
+                                        self.server.domain(domain.as_str()).await,
+                                        Ok(Some(_))
+                                    );
+                                locality.push((domain, is_local));
+                                is_local
+                            }
+                        };
+                        if !is_local {
+                            external_recipients += 1;
+                        }
+                    }
+                    let now = SystemTime::now()
+                        .duration_since(SystemTime::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs());
+                    match common::send_quota::check_and_debit(
+                        self.server.store(),
+                        account_id,
+                        tier,
+                        external_recipients,
+                        now,
+                    )
+                    .await
+                    {
+                        common::send_quota::DebitOutcome::Allowed => {}
+                        common::send_quota::DebitOutcome::Exceeded {
+                            kind,
+                            retry_after_secs,
+                        } => {
+                            return if kind
+                                == common::send_quota::LimitKind::PerMessage
+                            {
+                                format!(
+                                    "552 5.5.3 Too many recipients (SuzuMail sending limit, tier {} per-message cap).\r\n",
+                                    tier.name()
+                                )
+                                .into_bytes()
+                                .into()
+                            } else {
+                                format!(
+                                    "452 4.7.1 Sending limit exceeded (SuzuMail tier {} {} limit), please retry after {} seconds.\r\n",
+                                    tier.name(),
+                                    kind.name(),
+                                    retry_after_secs
+                                )
+                                .into_bytes()
+                                .into()
+                            };
+                        }
+                        common::send_quota::DebitOutcome::StoreUnavailable => {
+                            return (b"451 4.3.5 Sending quota could not be verified, please retry later.\r\n"[..])
+                                .into();
+                        }
+                    }
+                }
+            }
+            SuzuQuotaSubject::None => {}
+        }
         match message
             .queue(
                 QueueParams::new(raw_message, self.data.session_id, &self.server)
@@ -983,6 +1087,48 @@ impl<T: SessionStream> Session<T> {
             QueueOutcome::Failed => {
                 (b"451 4.3.5 Unable to accept message at this time.\r\n"[..]).into()
             }
+        }
+    }
+
+    /// SuzuMail SALES-08 R2 (D-1): resolve the sending-quota subject
+    /// for this message: the authenticated account and its tier.
+    /// SMTP sessions carry their access token; local sessions (JMAP
+    /// EmailSubmission) resolve the account's current token instead.
+    /// A submission whose tier cannot be resolved is Unresolvable
+    /// and must be rejected (fail-closed), never silently unmetered.
+    async fn suzu_quota_subject(
+        &self,
+        origin: MessageOrigin,
+    ) -> SuzuQuotaSubject {
+        if let Some(token) = &self.data.access_token {
+            return SuzuQuotaSubject::Subject(
+                token.account_id(),
+                common::send_quota::tier_for(|p| token.has_permission(p)),
+            );
+        }
+        let account_id = match origin {
+            MessageOrigin::Submission { account_id } => Some(account_id),
+            _ => self
+                .data
+                .authenticated_as
+                .as_ref()
+                .map(|info| info.account_id),
+        };
+        match account_id {
+            Some(account_id) => match self.server.access_token(account_id).await {
+                Ok(inner) => {
+                    let token =
+                        common::auth::AccessToken::new_maybe_invalid(inner);
+                    SuzuQuotaSubject::Subject(
+                        account_id,
+                        common::send_quota::tier_for(|p| {
+                            token.has_permission(p)
+                        }),
+                    )
+                }
+                Err(_) => SuzuQuotaSubject::Unresolvable,
+            },
+            None => SuzuQuotaSubject::None,
         }
     }
 

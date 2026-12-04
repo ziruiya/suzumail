@@ -100,6 +100,7 @@ pub mod ipc;
 pub mod manager;
 pub mod network;
 pub mod scripts;
+pub mod send_quota;
 pub mod sharing;
 pub mod storage;
 pub mod telemetry;

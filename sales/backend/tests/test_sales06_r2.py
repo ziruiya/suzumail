@@ -47,7 +47,15 @@ def test_all_credentials_and_independent_permissions(conn, active, permission_ty
     assert not account_restrictions(raw, now)["any_secondary_expired"]
     _apply(conn, active, now)
     assert all("expiresAt" not in cred for cred in raw["credentials"].values())
-    assert raw["permissions"] == independent
+    # SALES-08 R2 (D-1): the account was promoted to L2 during the
+    # advances, so the restored permissions additionally carry the
+    # suzuTierL2 tier marker; the independent permissions themselves
+    # are preserved verbatim.
+    assert raw["permissions"] == {
+        **independent,
+        "enabledPermissions": {
+            **independent["enabledPermissions"], "suzuTierL2": True},
+    }
     assert client.classify_user_login(ADDRESS, PASSWORD) == "SUCCESS"
 
 
@@ -104,7 +112,7 @@ def test_0021_migrates_existing_owner_and_restores_principal_uniqueness(tmp_path
                                 "0026_sales07_risk", "0027_sales07_tier",
                                 "0028_sales07_abuse", "0029_sales07_remote_ops_kind",
                                 "0030_sales07_r2", "0031_sales07_r3",
-                                "0032_sales07_r4"]
+                                "0032_sales07_r4", "0033_sales08_r2"]
     # 既有列逐字不变（0027 新增冷启动列不在 before 键集内，按键投影
     # 比较）；0027 的 tier_entered_at 回填＝created_at 单独断言。
     after = dict(conn.execute("SELECT * FROM mail_accounts").fetchone())

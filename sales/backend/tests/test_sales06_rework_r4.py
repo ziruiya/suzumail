@@ -48,7 +48,7 @@ def test_0023_unique_index_covers_manual(tmp_path, monkeypatch):
                                 "0025_sales07_telegram", "0026_sales07_risk",
                                 "0027_sales07_tier", "0028_sales07_abuse",
                                 "0029_sales07_remote_ops_kind", "0030_sales07_r2",
-                                "0031_sales07_r3", "0032_sales07_r4"]
+                                "0031_sales07_r3", "0032_sales07_r4", "0033_sales08_r2"]
     sql_after = conn.execute(
         "SELECT sql FROM sqlite_master WHERE name='idx_account_remote_ops_pending'"
     ).fetchone()["sql"]
