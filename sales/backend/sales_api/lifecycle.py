@@ -422,9 +422,27 @@ def _apply_renewal(conn, client, job, now, domain):
             }, now)
             return False
 
+        quote = _order_quote(conn, order)
+        if quote is not None:
+            # R4 / M-08-R1: the deal boundary is bound to the ORIGINAL
+            # quote. A payment that landed at or after that quote's
+            # own expiry was not concluded on the quote — whatever the
+            # lock or phase state says — so fulfillment is decided
+            # manually and nothing is written remotely. (Payments that
+            # arrive before the quote expiry are unaffected.)
+            if parse_iso(order["paid_at"]) >= parse_iso(quote["quote_expires_at"]):
+                _manual_review(conn, job, "QUOTE_VALIDITY_CROSSED", now)
+                _audit(conn, job["lease_owner"], "RENEWAL_QUOTE_BOUNDARY_MANUAL",
+                       account_id, {
+                           "order_id": job["order_id"],
+                           "paid_at": order["paid_at"],
+                           "quote_id": quote["quote_id"],
+                           "quote_expires_at": quote["quote_expires_at"],
+                       }, now)
+                return False
+
         lock = get_price_lock(conn, account_id)
         if lock and lock["price_lock_status"] == "ACTIVE":
-            quote = _order_quote(conn, order)
             paid_at = parse_iso(order["paid_at"])
             if (
                 quote is not None and quote["feature_kind"] == "locked"
@@ -632,6 +650,22 @@ def _restriction_plan(conn, account, target, remote):
     password_key = next(
         key for key, cred in credentials.items() if cred["@type"] == "Password"
     )
+    # R4 / M-09-R1: whether a lifecycle freeze marker is currently
+    # outstanding on the main credential. Legacy records carry no
+    # explicit flag; a stored expiry_before snapshot only exists when
+    # a freeze was actually applied, so it implies the same.
+    freeze_outstanding = bool(
+        record.get("freeze_applied") or record.get("expiry_before") is not None
+    )
+    expiry_before = _expiry_snapshot(remote) if target != "GRACE" else None
+    if target == "SUSPENDED" and freeze_outstanding and record.get("expiry_before"):
+        # Re-applying a freeze that is already outstanding: keep the
+        # ORIGINAL pre-freeze snapshot for the main credential instead
+        # of capturing the already-frozen value as the restore target.
+        expiry_before = {
+            **expiry_before,
+            password_key: record["expiry_before"].get(password_key),
+        }
     # R3 / M-09-R1(B): restoring may only undo exactly what the lifecycle
     # itself applied. If the remote disabled set no longer equals the
     # set recorded at apply time, an independent decision has touched
@@ -647,12 +681,19 @@ def _restriction_plan(conn, account, target, remote):
         "permissions_before": permissions, "permissions_after": after,
         "required": sorted(required), "owned_before": sorted(owned), "owned": sorted(next_owned),
         "inherited": inherited,
-        "expiry_before": _expiry_snapshot(remote) if target != "GRACE" else None,
+        "expiry_before": expiry_before,
         # R3 / M-01+M-09: the freeze marker is the main password
         # credential's expiresAt; ACTIVE restores that one key from the
         # snapshot taken before the freeze, nothing else is rewritten.
+        # R4 / M-09-R1: the snapshot is only a valid restore target
+        # while a lifecycle freeze is actually outstanding; without one
+        # (e.g. a renewal paid during GRACE) the restore must not touch
+        # credential expiries at all, so an independent expiry on the
+        # main credential survives.
         "password_key": password_key,
-        "expiry_restore": record.get("expiry_before") if target == "ACTIVE" else None,
+        "freeze_outstanding": freeze_outstanding,
+        "expiry_restore": record.get("expiry_before")
+        if target == "ACTIVE" and freeze_outstanding else None,
         "conflict": "RESTRICTION_DIVERGED" if diverged else None,
     }
 
@@ -667,14 +708,19 @@ def _restriction_reached(remote, plan, target, now):
     if target == "GRACE":
         return True
     if target == "ACTIVE":
-        restore = plan.get("expiry_restore")
-        if restore is not None:
+        if plan.get("freeze_outstanding"):
             # R3 / M-09-R1(A): restore is complete only when the main
             # credential's expiry is back at its pre-freeze snapshot
             # value (which may itself be an independent expiry).
+            restore = plan.get("expiry_restore") or {}
             snapshot = _expiry_snapshot(remote)
             return snapshot.get(plan["password_key"]) == restore.get(plan["password_key"])
-        return all(expiry is None for expiry in _expiry_snapshot(remote).values())
+        # R4 / M-09-R1: no lifecycle freeze marker is outstanding, so
+        # the restore issued no credential-expiry write; the
+        # permissions match above is the whole postcondition. (The R3
+        # fallback — requiring EVERY credential to carry no expiry —
+        # forced restores to clear independent expiries to converge.)
+        return True
     # R3 / M-01: the account-level freeze marker is the main password
     # credential's expiry; the server enforces it at every entry point,
     # so secondary credentials no longer need to be expired as well.
@@ -804,12 +850,20 @@ def _claim_restriction_op(conn, client, account, sub, kind, ref, executor, now, 
             client.set_credentials_expiry_map(
                 pid, {plan["password_key"]: now - timedelta(seconds=1)})
         elif target == "ACTIVE":
-            # Restore the main credential's own pre-freeze expiry from
-            # the snapshot (None clears it only if it had none before).
-            restore = plan.get("expiry_restore") or {}
-            original = restore.get(plan["password_key"])
-            client.set_credentials_expiry_map(
-                pid, {plan["password_key"]: parse_iso(original) if original else None})
+            if plan.get("freeze_outstanding"):
+                # Restore the main credential's own pre-freeze expiry
+                # from the snapshot (None clears it only if it had
+                # none before the freeze).
+                restore = plan.get("expiry_restore") or {}
+                original = restore.get(plan["password_key"])
+                client.set_credentials_expiry_map(
+                    pid, {plan["password_key"]: parse_iso(original) if original else None})
+            # R4 / M-09-R1: when the lifecycle never applied the freeze
+            # marker (e.g. a renewal paid during GRACE), credential
+            # expiries are not lifecycle state: no expiry write is
+            # issued, so an independent expiry on the main credential
+            # — and any overlapping security restriction recorded
+            # outside the lifecycle — survives the restore untouched.
         if not remote_ops.owns(conn, op, _worker_time(now, started)):
             raise remote_ops.LostExecution()
         if plan["permissions_before"] != plan["permissions_after"]:
@@ -835,13 +889,27 @@ def _finish_restriction_op(conn, op, now):
         conn.execute("DELETE FROM account_lifecycle_restrictions WHERE account_id=?", (op["account_id"],))
     else:
         plan = detail["plan"]
+        previous = _restriction_record(conn, op["account_id"])
         applied = {key: plan[key] for key in ("owned", "required", "inherited")}
         # R3 / M-09: persist what restore will need later — the exact
         # disabled set applied (divergence check), the pre-freeze
         # credential expiry snapshot and the main credential's key.
         applied["disabled_after"] = sorted(_disabled(plan["permissions_after"]))
-        applied["expiry_before"] = plan.get("expiry_before")
-        applied["password_key"] = plan.get("password_key")
+        if detail["target"] == "SUSPENDED":
+            # This application set the freeze marker: record that,
+            # with the pre-freeze expiry snapshot the plan captured.
+            applied["freeze_applied"] = True
+            applied["expiry_before"] = plan.get("expiry_before")
+        else:
+            # R4 / M-09-R1: a GRACE application must not erase a
+            # freeze snapshot recorded by an earlier SUSPENDED
+            # application; carry both fields over untouched.
+            applied["freeze_applied"] = bool(
+                previous.get("freeze_applied")
+                or previous.get("expiry_before") is not None
+            )
+            applied["expiry_before"] = previous.get("expiry_before")
+        applied["password_key"] = plan.get("password_key") or previous.get("password_key")
         conn.execute(
             "INSERT INTO account_lifecycle_restrictions VALUES (?, ?, ?) "
             "ON CONFLICT(account_id) DO UPDATE SET applied_json=excluded.applied_json, "
@@ -1156,6 +1224,114 @@ def settle_deletion(conn, client, case_id, now):
         _audit(conn, op["executor"], "REMOTE_OP_UNKNOWN", op["id"],
                {"reason": "PURGE_NOT_APPLIED"}, now)
         return {"ok": False, "blocked_reason": "PURGE_NOT_APPLIED"}
+
+
+def resolve_deletion_case(conn, client, case_id, *, operator, executor,
+                          execution_epoch, evidence, now):
+    """Controlled release of a deletion case stuck in UNKNOWN/MANUAL.
+
+    R4 / M-04-R1: settle_deletion only converges a case whose
+    principal is already gone; a case whose delete outcome stays
+    undetermined otherwise keeps its protection forever. This is the
+    ONLY other way out, and it is a hard gate bound to the case's own
+    execution generation:
+
+    - operator: non-empty operator identity;
+    - executor / execution_epoch: must equal the values recorded on
+      the case when the delete was claimed (a resolution written
+      against another generation is void);
+    - evidence: {"principal_state": "ABSENT" | "PRESENT",
+      "source": ..., "observed_at": ...,
+      "delete_terminated": True (required for PRESENT)}.
+
+    The evidence is always cross-checked against a FRESH principal
+    readback before anything changes:
+
+    - ABSENT + readback gone -> the deletion is confirmed through
+      the normal _confirm_deletion path (tombstone, claim release).
+    - PRESENT + readback present and matching + evidence that the
+      original delete request has terminated -> protection is
+      released: the remote op converges to FAILED, the case returns
+      to APPROVED with execution_state NONE and may be re-executed
+      under a new generation.
+
+    Any gate failure or evidence/readback mismatch changes nothing
+    and is audited; the case keeps blocking exactly as before.
+    """
+    with immediate(conn):
+        case = conn.execute(
+            "SELECT * FROM deletion_cases WHERE id=?", (case_id,),
+        ).fetchone()
+
+        def reject(reason):
+            _audit(conn, operator if operator and operator.strip() else "system",
+                   "DELETION_RESOLUTION_REJECTED", case_id, {"reason": reason}, now)
+            return {"ok": False, "blocked_reason": reason}
+
+        if case is None:
+            return reject("CASE_NOT_FOUND")
+        if case["execution_state"] not in ("UNKNOWN", "MANUAL"):
+            return reject("CASE_NOT_UNRESOLVED")
+        if not operator or not operator.strip():
+            return reject("OPERATOR_MISSING")
+        if executor != case["executor"]:
+            return reject("EXECUTOR_MISMATCH")
+        if int(execution_epoch) != int(case["execution_epoch"]):
+            return reject("EPOCH_MISMATCH")
+        if not isinstance(evidence, dict):
+            return reject("EVIDENCE_MISSING")
+        principal_state = evidence.get("principal_state")
+        if principal_state not in ("ABSENT", "PRESENT"):
+            return reject("EVIDENCE_PRINCIPAL_STATE_INVALID")
+        if not (isinstance(evidence.get("source"), str) and evidence["source"].strip()) \
+                or not (isinstance(evidence.get("observed_at"), str)
+                        and evidence["observed_at"].strip()):
+            return reject("EVIDENCE_INCOMPLETE")
+        op = remote_ops.pending(conn, case["account_id"])
+        if (not op or op["op_kind"] != "DELETION_EXECUTE" or op["op_ref"] != case_id
+                or op["execution_epoch"] != case["execution_epoch"]):
+            return reject("CASE_IN_EXECUTION")
+        try:
+            remote = client.get_account(case["stalwart_principal_id"])
+        except StalwartError:
+            return reject("READBACK_UNAVAILABLE")
+        resolution_note = {
+            "operator": operator,
+            "executor": executor,
+            "execution_epoch": int(execution_epoch),
+            "evidence": evidence,
+            "resolved_at": utc_iso(now),
+        }
+        if principal_state == "ABSENT":
+            if remote is not None:
+                return reject("EVIDENCE_MISMATCH")
+            account = conn.execute(
+                "SELECT * FROM mail_accounts WHERE id=?", (case["account_id"],),
+            ).fetchone()
+            sub = _latest_subscription(conn, case["account_id"])
+            if not account or not sub:
+                return reject("CASE_STATE_CHANGED")
+            result = _confirm_deletion(conn, case, account, sub, op, now)
+            _audit(conn, operator, "DELETION_RESOLVED_CONFIRMED", case_id,
+                   resolution_note, now)
+            return {"ok": True, "resolution": "CONFIRMED_DELETED", **result}
+        # PRESENT: protection may lift only with termination evidence
+        # for the original delete request, cross-checked live.
+        if evidence.get("delete_terminated") is not True:
+            return reject("TERMINATION_EVIDENCE_MISSING")
+        detail = json.loads(op["detail_json"])
+        if remote is None or not _deletion_principal_matches(remote, detail):
+            return reject("EVIDENCE_MISMATCH")
+        detail["manual_resolution"] = resolution_note
+        remote_ops.update(conn, op, "FAILED", now, detail)
+        conn.execute(
+            "UPDATE deletion_cases SET status='APPROVED', execution_state='NONE' "
+            "WHERE id=?",
+            (case_id,),
+        )
+        _audit(conn, operator, "DELETION_PROTECTION_RELEASED", case_id,
+               resolution_note, now)
+        return {"ok": True, "resolution": "RELEASED"}
 
 
 def _confirm_deletion(conn, case, account, sub, op, now):

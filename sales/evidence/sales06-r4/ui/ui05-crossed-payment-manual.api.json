@@ -1,0 +1,22 @@
+{
+ "status": 200,
+ "body": {
+  "order_no": "SM2F1D19ACC697041BF34DCFD0345A5F4E",
+  "order_type": "RENEWAL",
+  "name": "ui05",
+  "address": "ui05@nopei.com",
+  "amount_minor": 1900,
+  "currency": "CNY",
+  "duration_months": 1,
+  "state": "provision_failed",
+  "order_status": "PAID",
+  "payment_status": "PAID",
+  "fulfillment_status": "MANUAL_REVIEW",
+  "refund_status": "NONE",
+  "payment_deadline": "2026-12-04T03:00:37.722696+00:00",
+  "paid_at": "2026-12-04T03:05:37.722696+00:00",
+  "service_starts_at": "2026-12-04T02:45:37.722696+00:00",
+  "service_expires_at": "2027-01-04T02:45:37.722696+00:00",
+  "service_expires_jst": "2027-01-04 11:45 JST"
+ }
+}

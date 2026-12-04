@@ -93,6 +93,93 @@ def deletion_in_execution(conn, account_id):
     ).fetchone() is not None
 
 
+def get_op(conn, op_id):
+    return conn.execute(
+        "SELECT * FROM account_remote_ops WHERE id=?", (op_id,),
+    ).fetchone()
+
+
+def _evidence_text(evidence, name):
+    value = evidence.get(name) if isinstance(evidence, dict) else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+def resolve_manual(conn, op_id, *, operator, executor, execution_epoch,
+                   evidence, now):
+    """Resolve a MANUAL remote op — the controlled way out of MANUAL.
+
+    R4 / M-03-R1 hard gate. A MANUAL op means a remote write's outcome
+    is undetermined; it must keep blocking the account until an
+    operator resolves it with termination evidence BOUND to the
+    executor and the execution generation (execution_epoch) that
+    produced the MANUAL state:
+
+    - operator: non-empty human/operator identity;
+    - executor / execution_epoch: must equal the op's recorded values
+      (a resolution written against a different generation is void);
+    - evidence: {"terminal_state": "APPLIED" | "NOT_APPLIED",
+      "source": <where the readback came from>, "observed_at": <iso>,
+      "readback": <what the remote readback showed>}.
+
+    APPLIED converges the op to DONE; NOT_APPLIED to FAILED, which
+    releases the mutual exclusion so a fresh op may be claimed under a
+    new generation. Every rejection changes nothing, keeps the op in
+    MANUAL, and is audited.
+    """
+    with immediate(conn):
+        def reject(reason):
+            audit(conn, operator if operator and operator.strip() else "system",
+                  "REMOTE_OP_MANUAL_RESOLUTION_REJECTED", op_id,
+                  {"reason": reason}, now)
+            return {"ok": False, "blocked_reason": reason}
+
+        op = get_op(conn, op_id)
+        if op is None:
+            return reject("OP_NOT_FOUND")
+        if op["state"] != "MANUAL":
+            return reject("OP_NOT_MANUAL")
+        if not operator or not operator.strip():
+            return reject("OPERATOR_MISSING")
+        if executor != op["executor"]:
+            return reject("EXECUTOR_MISMATCH")
+        if int(execution_epoch) != int(op["execution_epoch"]):
+            return reject("EPOCH_MISMATCH")
+        if not isinstance(evidence, dict):
+            return reject("EVIDENCE_MISSING")
+        terminal = evidence.get("terminal_state")
+        if terminal not in ("APPLIED", "NOT_APPLIED"):
+            return reject("EVIDENCE_TERMINAL_STATE_INVALID")
+        if not _evidence_text(evidence, "source") \
+                or not _evidence_text(evidence, "observed_at") \
+                or not _evidence_text(evidence, "readback"):
+            return reject("EVIDENCE_INCOMPLETE")
+        new_state = "DONE" if terminal == "APPLIED" else "FAILED"
+        detail = json.loads(op["detail_json"])
+        detail["manual_resolution"] = {
+            "operator": operator,
+            "executor": executor,
+            "execution_epoch": int(execution_epoch),
+            "terminal_state": terminal,
+            "evidence": evidence,
+            "resolved_at": utc_iso(now),
+        }
+        changed = conn.execute(
+            "UPDATE account_remote_ops SET state=?, detail_json=?, updated_at=? "
+            "WHERE id=? AND state='MANUAL' AND executor=? AND execution_epoch=?",
+            (new_state, json.dumps(detail), utc_iso(now),
+             op_id, op["executor"], op["execution_epoch"]),
+        )
+        if changed.rowcount != 1:
+            raise LostExecution()
+        audit(conn, operator, "REMOTE_OP_MANUAL_RESOLVED", op_id, {
+            "executor": executor,
+            "execution_epoch": int(execution_epoch),
+            "terminal_state": terminal,
+            "source": evidence["source"],
+        }, now)
+        return {"ok": True, "state": new_state, "op": dict(get_op(conn, op_id))}
+
+
 def renewal_binding_error(conn, order):
     account = conn.execute(
         "SELECT id FROM mail_accounts WHERE normalized_address=? AND status<>'DELETED'",

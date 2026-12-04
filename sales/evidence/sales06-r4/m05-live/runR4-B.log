@@ -1,0 +1,27 @@
+{"tag": "baseline accounts", "status": "INFO", "detail": "['admin', 'aux', 'loadtest', 'scanner']"}
+{"tag": "PB tombstone carried over", "status": "PASS", "detail": "epoch=1"}
+{"tag": "P3 sales provisioning new tenant (same address)", "status": "PASS", "detail": "status=SUCCEEDED pid_new=cy"}
+{"tag": "P3 ownership epoch incremented", "status": "PASS", "detail": "old_epoch=1 new_epoch=2"}
+{"tag": "P3 new tenant JMAP session", "status": "PASS", "detail": "accountId=cy differs_from_old=True"}
+{"tag": "A1 new tenant email list empty", "status": "PASS", "detail": "ids=[]"}
+{"tag": "A2 old email ids notFound for new tenant", "status": "PASS", "detail": "notFound=['eaaaaab', 'iaaaaac']"}
+{"tag": "A3 old attachment blob unreachable for new tenant", "status": "PASS", "detail": "http=404"}
+{"tag": "A3b old blob lookup empty for new tenant", "status": "PASS", "detail": "{'accountId': 'cy', 'list': [], 'notFound': []}"}
+{"tag": "A4 new tenant contacts empty", "status": "PASS", "detail": "ids=[]"}
+{"tag": "A4b old contact id notFound", "status": "PASS", "detail": "notFound=['b']"}
+{"tag": "A5 new tenant calendar events empty", "status": "PASS", "detail": "ids=[]"}
+{"tag": "A5b old event id notFound", "status": "PASS", "detail": "notFound=['b']"}
+{"tag": "A6 new tenant sieve scripts = initial state", "status": "PASS", "detail": "ids=[]"}
+{"tag": "A6b new tenant mailboxes = defaults only (no OldRule)", "status": "PASS", "detail": "boxes=['Deleted Items', 'Drafts', 'Inbox', 'Junk Mail', 'Sent Items']"}
+{"tag": "A6c old sieve rule does NOT process new tenant mail (lands INBOX)", "status": "PASS", "detail": "ids=['eaaaaab'] inbox=a"}
+{"tag": "A7 old main password rejected (JMAP classify)", "status": "PASS", "detail": "AUTH_FAILED"}
+{"tag": "A7b old main password rejected (IMAP)", "status": "PASS", "detail": ""}
+{"tag": "A8 old app password rejected (IMAP)", "status": "PASS", "detail": ""}
+{"tag": "A8b old app password rejected (JMAP session)", "status": "PASS", "detail": "http=401"}
+{"tag": "A8c old api key rejected (JMAP session)", "status": "PASS", "detail": "http=401"}
+{"tag": "A9 old OAuth access token rejected", "status": "PASS", "detail": "http=403"}
+{"tag": "A9b old OAuth refresh token rejected", "status": "PASS", "detail": "http=400"}
+{"tag": "A10 new tenant sees exactly own 2 mails (by subject; Stalwart reuses short email ids across tenants, id-string overlap is NOT leakage)", "status": "PASS", "detail": "subjects=['M05 new tenant own mail', 'M05SECRET-OLD-RULE trigger for new tenant']"}
+{"tag": "P5 cleanup new tenant principal deleted (admin, cleanup only)", "status": "PASS", "detail": ""}
+{"tag": "P5 baseline restored", "status": "PASS", "detail": "names=['admin', 'aux', 'loadtest', 'scanner'] baseline=['admin', 'aux', 'loadtest', 'scanner']"}
+== M05 ISOLATION phase B: 0 FAIL ==

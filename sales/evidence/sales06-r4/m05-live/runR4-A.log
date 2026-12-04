@@ -1,0 +1,28 @@
+{"tag": "baseline accounts", "status": "INFO", "detail": "['admin', 'aux', 'loadtest', 'scanner']"}
+{"tag": "P1 sales provisioning old tenant", "status": "PASS", "detail": "status=SUCCEEDED pid=cx order=SMB9C7942382D132109B9CF01D43FDE9CC"}
+{"tag": "P1 sales account row", "status": "INFO", "detail": "epoch=1 status=ACTIVE"}
+{"tag": "P1 old tenant JMAP session", "status": "PASS", "detail": "accountId=cx"}
+{"tag": "P1 seed mailbox OldRule", "status": "PASS", "detail": "id=h raw={'accountId': 'cx', 'oldState': 'sae', 'newState': 'sai', 'created': {'m': {'id': 'h', 'totalEmails': 0, 'unreadEmails': 0, 'totalThreads': 0, 'unreadThreads': 0, 'myRights': {'mayReadItems': True, 'm"}
+{"tag": "P1 seed sieve script", "status": "PASS", "detail": "id=b raw={'accountId': 'cx', 'oldState': 'n', 'newState': 'sae', 'created': {'s': {'id': 'b', 'blobId': 'cgkiohrqadmeebqslrye2yzgxhmzrdnmeg3aq1gsbzuvz3ew1tg02vyfaeags'}}}"}
+{"tag": "P1 sieve activated", "status": "PASS", "detail": "{'accountId': 'cx', 'oldState': 'sae', 'newState': 'sai', 'updated': {'b': {'isActive': True}}}"}
+{"tag": "P1 seed emails delivered", "status": "PASS", "detail": "ids=['eaaaaab', 'iaaaaac']"}
+{"tag": "P1 sieve rule effective pre-deletion (fileinto OldRule)", "status": "PASS", "detail": "mailboxIds={'h': True}"}
+{"tag": "P1 attachment present", "status": "PASS", "detail": "email=eaaaaab blob=cmsziafvq3phql0ypouxu0902qapts29q1pbdsnwprzojwu2cyfo1vyaagrqsna"}
+{"tag": "P1 attachment download + sha256", "status": "PASS", "detail": "http=200 sha_match=True"}
+{"tag": "P1 seed contact", "status": "PASS", "detail": "id=b raw={'accountId': 'cx', 'oldState': 'sae', 'newState': 'sai', 'created': {'c': {'id': 'b', 'uid': 'urn:uuid:a5a4477d-1ea2-4341-9375-3e4640363a21'}}}"}
+{"tag": "P1 seed calendar event", "status": "PASS", "detail": "id=b raw={'accountId': 'cx', 'oldState': 'sae', 'newState': 'sai', 'created': {'e': {'id': 'b', '@type': 'Event', 'uid': '2743a0ac-4d33-4f08-b6e0-c1501c1f2c45', 'created': '2026-12-04T02:34:10Z', 'updated': '2026-12-04T02:34:10Z', 'isOrigin': True, 'version': '2.0', 'isDraft': False, 'useDefaultAlerts': Fals"}
+{"tag": "P1 seed app password", "status": "PASS", "detail": "secret issued (value not logged)"}
+{"tag": "P1 seed api key", "status": "PASS", "detail": "secret issued (value not logged)"}
+{"tag": "P1 seed oauth tokens", "status": "PASS", "detail": "access=yes refresh=yes bearer_http=200"}
+{"tag": "P1 old credentials baseline login", "status": "PASS", "detail": "jmap=SUCCESS imap_app=ok"}
+{"tag": "P2 lifecycle +1d", "status": "INFO", "detail": "{'grace': 1, 'suspended': 0, 'deletion_pending': 0, 'failed': 0}"}
+{"tag": "P2 lifecycle +10d", "status": "INFO", "detail": "{'grace': 0, 'suspended': 1, 'deletion_pending': 0, 'failed': 0}"}
+{"tag": "P2 lifecycle +31d", "status": "INFO", "detail": "{'grace': 0, 'suspended': 0, 'deletion_pending': 1, 'failed': 0}"}
+{"tag": "P2 deletion case PENDING", "status": "PASS", "detail": "cases=1"}
+{"tag": "P2 approve deletion (sales path)", "status": "PASS", "detail": "case=5e890d977c9844f99c3c7a2885b331d7"}
+{"tag": "P2 execute deletion (sales path)", "status": "PASS", "detail": "{'ok': True, 'blocked_reason': None}"}
+{"tag": "P2 deletion ledger readback", "status": "PASS", "detail": "case=EXECUTED/CONFIRMED tomb_epoch=1 reuse=1 manifest_rows=1 account=DELETED"}
+{"tag": "P2 principal gone (admin readback)", "status": "PASS", "detail": "get_account(cx)=None expected"}
+{"tag": "P2 address owner none (admin readback)", "status": "PASS", "detail": ""}
+{"tag": "P2 old login after deletion", "status": "PASS", "detail": "AUTH_FAILED"}
+{"tag": "Phase A complete (state persisted for phase B)", "status": "PASS", "detail": ""}

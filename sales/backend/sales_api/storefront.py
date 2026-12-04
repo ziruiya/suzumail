@@ -386,7 +386,12 @@ def create_purchase_order(
             recovery_identity_id=recovery_identity_id,
             terms_version=TERMS_VERSION,
             privacy_version=PRIVACY_VERSION,
-            payment_deadline=now + timedelta(seconds=claims_mod.CHECKOUT_TTL_SECONDS),
+            # R4 / M-08-R1: payment deadline inherits the quote's
+            # validity (see the renewal site for the same rule).
+            payment_deadline=min(
+                now + timedelta(seconds=claims_mod.CHECKOUT_TTL_SECONDS),
+                parse_iso(quote.quote_expires_at),
+            ),
         )
 
         if own_preclaim and claim is not None:
@@ -801,7 +806,9 @@ def renewal_info(conn: sqlite3.Connection, session: dict, now: datetime) -> dict
         minimum_term = pricing_mod.locked_minimum_term(conn, name)
         version = lock["original_pricing_version"]
     else:
-        price = pricing_mod.compute_monthly(conn, name)
+        # R4 / M-06-R1: the sitting tenant's renewal display must not
+        # consult the public sales-visibility policy either.
+        price = pricing_mod.compute_monthly(conn, name, tenant_renewal=True)
         monthly = price.monthly_minor
         minimum_term = price.minimum_term_months
         version = pricing_mod.CURRENT_PRICING_VERSION
@@ -888,7 +895,10 @@ def create_renewal_order(
                     valid_until=valid_until,
                 )
             else:
-                quote = pricing_mod.quote(conn, name, term_code, now)
+                # R4 / M-06-R1: non-locked renewals are tenant renewals,
+                # not public sales — the public inventory-visibility
+                # policy must not block them (pricing.tenant_renewal).
+                quote = pricing_mod.quote(conn, name, term_code, now, tenant_renewal=True)
         except (pricing_mod.NotQuotable, pricing_mod.BelowMinimumTerm, ValueError):
             raise StorefrontError(ERR_TERM)
         prior = conn.execute(
@@ -925,7 +935,13 @@ def create_renewal_order(
             recovery_identity_id=account["recovery_identity_id"],
             terms_version=TERMS_VERSION,
             privacy_version=PRIVACY_VERSION,
-            payment_deadline=now + timedelta(seconds=claims_mod.CHECKOUT_TTL_SECONDS),
+            # R4 / M-08-R1: the order's payment deadline inherits the
+            # quote's own validity — it may end earlier than the
+            # checkout window, never later than the quote it binds.
+            payment_deadline=min(
+                now + timedelta(seconds=claims_mod.CHECKOUT_TTL_SECONDS),
+                parse_iso(quote.quote_expires_at),
+            ),
         )
         created = orders_mod.get_order(conn, order_no)
         if (

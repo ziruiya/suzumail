@@ -327,6 +327,8 @@ def quote(
     now: datetime,
     pricing_version: str = CURRENT_PRICING_VERSION,
     plan_code: str = DEFAULT_PLAN_CODE,
+    *,
+    tenant_renewal: bool = False,
 ) -> Quote:
     """生成报价并固化快照（pricing_quotes 表）。名字须已规范化且合法。
 
@@ -335,6 +337,11 @@ def quote(
     所选租期低于 minimum_term_months 抛 BelowMinimumTerm（M-05）。
     快照完整绑定：地址、价格版本、套餐 code/版本、币种、配额、期限、金额。
     零价/负价一律拒绝。
+
+    tenant_renewal（SALES-06 R4 / M-06-R1）：现租户续租口径。续租资格
+    与公开销售库存策略分离——RESERVED / PREMIUM_INQUIRY 只决定公开
+    可见性，不得挡住合法现租户对自有地址的续租；人工价绑定与最低
+    租期等其余口径与公开路径完全一致。公开购买路径不得传此参数。
     """
     term = conn.execute(
         "SELECT months, discount_bps FROM term_discounts "
@@ -359,7 +366,8 @@ def quote(
         "pricing_version FROM premium_inventory WHERE normalized_address=?",
         (normalized_name,),
     ).fetchone()
-    if prem is not None and prem["inventory_policy"] in ("RESERVED", "PREMIUM_INQUIRY"):
+    if not tenant_renewal and prem is not None \
+            and prem["inventory_policy"] in ("RESERVED", "PREMIUM_INQUIRY"):
         raise NotQuotable(f"地址不在公开报价范围：{normalized_name}")
 
     tier_code = classify_tier(normalized_name)
@@ -477,18 +485,22 @@ def compute_monthly(
     conn: sqlite3.Connection,
     normalized_name: str,
     pricing_version: str = CURRENT_PRICING_VERSION,
+    *,
+    tenant_renewal: bool = False,
 ) -> MonthlyPrice:
     """只读计算月租（口径与 quote() 的月租段严格一致）。
 
     RESERVED / PREMIUM_INQUIRY 抛 NotQuotable；人工价版本不匹配抛
     ValueError（失败关闭，同 quote()）。
+    tenant_renewal 的口径分离同 quote()（R4 / M-06-R1）。
     """
     prem = conn.execute(
         "SELECT inventory_policy, manual_monthly_minor, minimum_term_months, "
         "pricing_version FROM premium_inventory WHERE normalized_address=?",
         (normalized_name,),
     ).fetchone()
-    if prem is not None and prem["inventory_policy"] in ("RESERVED", "PREMIUM_INQUIRY"):
+    if not tenant_renewal and prem is not None \
+            and prem["inventory_policy"] in ("RESERVED", "PREMIUM_INQUIRY"):
         raise NotQuotable(f"地址不在公开报价范围：{normalized_name}")
 
     tier_code = classify_tier(normalized_name)

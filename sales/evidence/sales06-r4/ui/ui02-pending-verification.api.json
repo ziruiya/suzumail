@@ -1,0 +1,45 @@
+{
+ "status": 200,
+ "body": {
+  "name": "ui02",
+  "address": "ui02@nopei.com",
+  "monthly_minor": 1900,
+  "minimum_term_months": 1,
+  "price_lock_status": "pending_verification",
+  "terms": [
+   {
+    "term_code": "month",
+    "months": 1,
+    "discount_bps": 10000,
+    "total_minor": 1900
+   },
+   {
+    "term_code": "quarter",
+    "months": 3,
+    "discount_bps": 9500,
+    "total_minor": 5415
+   },
+   {
+    "term_code": "half",
+    "months": 6,
+    "discount_bps": 9000,
+    "total_minor": 10260
+   },
+   {
+    "term_code": "three_year",
+    "months": 36,
+    "discount_bps": 8000,
+    "total_minor": 54720
+   }
+  ],
+  "currency": "CNY",
+  "subscription_status": "ACTIVE",
+  "lifecycle_status": "ACTIVE",
+  "service_anchor_at": "2026-12-04T11:45:37.722696+09:00",
+  "service_expires_at": "2027-01-04T02:45:37.722696+00:00",
+  "service_expires_jst": "2027-01-04 11:45 JST",
+  "in_grace": false,
+  "in_retention": false,
+  "deletion_pending": false
+ }
+}

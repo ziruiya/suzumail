@@ -95,7 +95,7 @@ def test_0021_migrates_existing_owner_and_restores_principal_uniqueness(tmp_path
     before = dict(conn.execute("SELECT * FROM mail_accounts").fetchone())
     monkeypatch.setattr(db, "MIGRATIONS_DIR", original)
     # R3: 0022 (deletion execution_state widening) applies in the same pass.
-    assert db.migrate(conn) == ["0021_sales06_r2", "0022_sales06_r3"]
+    assert db.migrate(conn) == ["0021_sales06_r2", "0022_sales06_r3", "0023_sales06_r4"]
     assert dict(conn.execute("SELECT * FROM mail_accounts").fetchone()) == before
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert lifecycle.list_deletion_manifest(conn)[0]["former_principal_id"] == "principal"

@@ -1,0 +1,40 @@
+{"tag": "S0 provisioned", "status": "PASS", "detail": "pid=b"}
+{"tag": "S0 secondaries seeded", "status": "PASS", "detail": "app_keys=2"}
+{"tag": "S0 oauth seeded", "status": "PASS", "detail": "client=y"}
+{"tag": "PASSKEY registration ceremony", "status": "PASS", "detail": "rp=p0.local"}
+{"tag": "BASELINE jmap main", "status": "PASS", "detail": "http=200"}
+{"tag": "BASELINE imap main", "status": "PASS", "detail": ""}
+{"tag": "BASELINE smtp send", "status": "PASS", "detail": ""}
+{"tag": "BASELINE jmap app password", "status": "PASS", "detail": ""}
+{"tag": "BASELINE bearer access", "status": "PASS", "detail": "http=200"}
+{"tag": "BASELINE submission delivery lands in inbox", "status": "PASS", "detail": ""}
+{"tag": "BASELINE inbound port25 delivery lands in inbox", "status": "PASS", "detail": ""}
+{"tag": "BASELINE passkey login", "status": "PASS", "detail": ""}
+{"tag": "BASELINE pre-existing smtp session established", "status": "PASS", "detail": ""}
+{"tag": "GRACE state", "status": "PASS", "detail": "GRACE"}
+{"tag": "GRACE jmap main", "status": "PASS", "detail": ""}
+{"tag": "GRACE imap main", "status": "PASS", "detail": ""}
+{"tag": "GRACE smtp submission blocked (auth refused 550 on submission listener; send impossible)", "status": "PASS", "detail": ""}
+{"tag": "GRACE inbound port25 delivery still lands in inbox", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED state", "status": "PASS", "detail": "SUSPENDED"}
+{"tag": "SUSPENDED jmap main rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "SUSPENDED imap main rejected", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED smtp auth rejected", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED jmap app password rejected (main marker)", "status": "PASS", "detail": "http=401"}
+{"tag": "SUSPENDED imap app password rejected", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED jmap api key rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "SUSPENDED bearer access rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "SUSPENDED oauth refresh rejected", "status": "PASS", "detail": "http=400"}
+{"tag": "SUSPENDED pre-existing smtp session cannot send", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED passkey login rejected (freeze marker)", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED inbound smtp accepts message (delivery verdict deferred to ingest)", "status": "PASS", "detail": ""}
+{"tag": "RESTORED renewal applied", "status": "PASS", "detail": "done=1"}
+{"tag": "RESTORED jmap main", "status": "PASS", "detail": ""}
+{"tag": "RESTORED imap main", "status": "PASS", "detail": ""}
+{"tag": "RESTORED jmap app password (no own expiry)", "status": "PASS", "detail": ""}
+{"tag": "RESTORED independent-expired app password stays rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "RESTORED oauth refresh works", "status": "PASS", "detail": "http=200"}
+{"tag": "RESTORED submission delivery lands in inbox", "status": "PASS", "detail": ""}
+{"tag": "RESTORED suspended-period inbound mail NOT ingested (emailReceive frozen by design)", "status": "PASS", "detail": ""}
+{"tag": "RESTORED passkey login", "status": "PASS", "detail": ""}
+== live matrix R4: 39 cells, 0 FAIL ==
