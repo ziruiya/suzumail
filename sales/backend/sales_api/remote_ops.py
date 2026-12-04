@@ -99,85 +99,87 @@ def get_op(conn, op_id):
     ).fetchone()
 
 
-def _evidence_text(evidence, name):
-    value = evidence.get(name) if isinstance(evidence, dict) else None
-    return value.strip() if isinstance(value, str) else ""
+def record_op_termination(conn, op_id, *, kind, detail, recorded_by,
+                          expected_executor, expected_epoch, now):
+    """Register a termination/isolation record for an unresolved op.
 
+    R5 / M-03-R1-R1-R1: the SALES-05 evidence discipline
+    (executor_termination_records) transplanted to remote ops. A
+    record is the ONLY admissible evidence for resolving an
+    UNKNOWN/MANUAL op (lifecycle.resolve_remote_op) or for releasing
+    a deletion case whose principal is still PRESENT
+    (lifecycle.resolve_deletion_case): it binds ONE concrete
+    operation, its executor and its execution generation, and a
+    resolution consumes it in the same transaction, so one proof can
+    never release two operations.
 
-def resolve_manual(conn, op_id, *, operator, executor, execution_epoch,
-                   evidence, now):
-    """Resolve a MANUAL remote op — the controlled way out of MANUAL.
-
-    R4 / M-03-R1 hard gate. A MANUAL op means a remote write's outcome
-    is undetermined; it must keep blocking the account until an
-    operator resolves it with termination evidence BOUND to the
-    executor and the execution generation (execution_epoch) that
-    produced the MANUAL state:
-
-    - operator: non-empty human/operator identity;
-    - executor / execution_epoch: must equal the op's recorded values
-      (a resolution written against a different generation is void);
-    - evidence: {"terminal_state": "APPLIED" | "NOT_APPLIED",
-      "source": <where the readback came from>, "observed_at": <iso>,
-      "readback": <what the remote readback showed>}.
-
-    APPLIED converges the op to DONE; NOT_APPLIED to FAILED, which
-    releases the mutual exclusion so a fresh op may be claimed under a
-    new generation. Every rejection changes nothing, keeps the op in
-    MANUAL, and is audited.
+    Registration re-checks, inside the transaction, that the op is
+    still unresolved and still belongs to the executor + generation
+    the operator verified as terminated/isolated — a record written
+    against a stale generation is refused at the door. Raises
+    ValueError on any mismatch: no verified termination, no record.
     """
+    if kind not in ("TERMINATED", "ISOLATED"):
+        raise ValueError("kind must be TERMINATED or ISOLATED")
+    if not detail or not detail.strip():
+        raise ValueError("detail is required")
+    if not recorded_by or not recorded_by.strip():
+        raise ValueError("recorded_by is required")
+    if not expected_executor:
+        raise ValueError("expected_executor is required")
+    record_id = uuid.uuid4().hex
     with immediate(conn):
-        def reject(reason):
-            audit(conn, operator if operator and operator.strip() else "system",
-                  "REMOTE_OP_MANUAL_RESOLUTION_REJECTED", op_id,
-                  {"reason": reason}, now)
-            return {"ok": False, "blocked_reason": reason}
-
         op = get_op(conn, op_id)
         if op is None:
-            return reject("OP_NOT_FOUND")
-        if op["state"] != "MANUAL":
-            return reject("OP_NOT_MANUAL")
-        if not operator or not operator.strip():
-            return reject("OPERATOR_MISSING")
-        if executor != op["executor"]:
-            return reject("EXECUTOR_MISMATCH")
-        if int(execution_epoch) != int(op["execution_epoch"]):
-            return reject("EPOCH_MISMATCH")
-        if not isinstance(evidence, dict):
-            return reject("EVIDENCE_MISSING")
-        terminal = evidence.get("terminal_state")
-        if terminal not in ("APPLIED", "NOT_APPLIED"):
-            return reject("EVIDENCE_TERMINAL_STATE_INVALID")
-        if not _evidence_text(evidence, "source") \
-                or not _evidence_text(evidence, "observed_at") \
-                or not _evidence_text(evidence, "readback"):
-            return reject("EVIDENCE_INCOMPLETE")
-        new_state = "DONE" if terminal == "APPLIED" else "FAILED"
-        detail = json.loads(op["detail_json"])
-        detail["manual_resolution"] = {
-            "operator": operator,
-            "executor": executor,
-            "execution_epoch": int(execution_epoch),
-            "terminal_state": terminal,
-            "evidence": evidence,
-            "resolved_at": utc_iso(now),
-        }
-        changed = conn.execute(
-            "UPDATE account_remote_ops SET state=?, detail_json=?, updated_at=? "
-            "WHERE id=? AND state='MANUAL' AND executor=? AND execution_epoch=?",
-            (new_state, json.dumps(detail), utc_iso(now),
-             op_id, op["executor"], op["execution_epoch"]),
+            raise ValueError("op not found")
+        if op["state"] not in ("UNKNOWN", "MANUAL"):
+            raise ValueError("op is not unresolved")
+        if op["executor"] != expected_executor:
+            raise ValueError(
+                "current executor does not match the verified executor")
+        if int(op["execution_epoch"]) != int(expected_epoch):
+            raise ValueError(
+                "current execution epoch does not match the verified generation")
+        conn.execute(
+            "INSERT INTO remote_op_termination_records (id, account_id, "
+            "op_id, executor, execution_epoch, kind, detail, recorded_by, "
+            "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (record_id, op["account_id"], op_id, expected_executor,
+             int(expected_epoch), kind, detail.strip(),
+             recorded_by.strip(), utc_iso(now)),
         )
-        if changed.rowcount != 1:
-            raise LostExecution()
-        audit(conn, operator, "REMOTE_OP_MANUAL_RESOLVED", op_id, {
-            "executor": executor,
-            "execution_epoch": int(execution_epoch),
-            "terminal_state": terminal,
-            "source": evidence["source"],
-        }, now)
-        return {"ok": True, "state": new_state, "op": dict(get_op(conn, op_id))}
+    return record_id
+
+
+def find_op_termination_record(conn, record_id):
+    if not isinstance(record_id, str) or not record_id.strip():
+        return None
+    return conn.execute(
+        "SELECT * FROM remote_op_termination_records WHERE id=?",
+        (record_id.strip(),),
+    ).fetchone()
+
+
+def termination_record_matches(record, op):
+    """A record releases ONLY its own op, executor and generation, once."""
+    return (
+        record is not None
+        and record["op_id"] == op["id"]
+        and record["account_id"] == op["account_id"]
+        and record["executor"] == op["executor"]
+        and int(record["execution_epoch"]) == int(op["execution_epoch"])
+        and record["consumed_at"] is None
+    )
+
+
+def consume_op_termination_record(conn, record_id, now):
+    changed = conn.execute(
+        "UPDATE remote_op_termination_records SET consumed_at=? "
+        "WHERE id=? AND consumed_at IS NULL",
+        (utc_iso(now), record_id),
+    )
+    if changed.rowcount != 1:
+        raise LostExecution()
 
 
 def renewal_binding_error(conn, order):

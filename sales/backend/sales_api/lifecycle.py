@@ -398,6 +398,90 @@ def _fail_or_retry(conn, job, exc, now):
                    {"reason": error}, now)
 
 
+def _converge_renewal(conn, job, order, account, sub, op, now, address):
+    """Business convergence for a RENEWAL_APPLY op whose remote write
+    is confirmed applied: finish the op, roll the subscription, the
+    entitlement ledger, the price lock, and the order/job states.
+
+    Shared by the renewal worker (its own write confirmed by readback
+    in _apply_renewal) and by resolve_remote_op (an operator APPLIED
+    resolution backed by a consumed termination record) — exactly one
+    convergence path, so an evidence resolution cannot drift from the
+    worker's semantics or merely close the op record.
+    """
+    _finish_restriction_op(conn, op, now)
+    paid_at = parse_iso(order["paid_at"])
+    phase = phase_of(sub, paid_at)
+    continuity = phase in ("ACTIVE", "GRACE")
+    months = order["duration_months"]
+    if continuity:
+        starts = parse_iso(sub["expires_at"])
+        anchor = sub["anchor_jst"] or parse_iso(sub["starts_at"]).astimezone(JST).isoformat()
+        expires = _add_months_anchored(parse_iso(anchor), starts, months)
+    else:
+        starts = now
+        anchor = starts.astimezone(JST).isoformat()
+        expires = _add_months(starts, months)
+
+    ts = utc_iso(now)
+    start_ts, expiry_ts = utc_iso(starts), utc_iso(expires)
+    conn.execute(
+        "INSERT OR IGNORE INTO entitlement_ledger (id, account_id, order_id, entry_type, "
+        "quota_bytes, starts_at, expires_at, idempotency_key, created_at) "
+        "VALUES (?, ?, ?, 'RENEWAL', ?, ?, ?, ?, ?)",
+        (uuid.uuid4().hex, account["id"], job["order_id"], order["quota_bytes"], start_ts,
+         expiry_ts, f"{job['order_id']}:RENEWAL", ts),
+    )
+    conn.execute(
+        "UPDATE subscriptions SET lifecycle_status='SUPERSEDED', lifecycle_changed_at=? WHERE id=?",
+        (ts, sub["id"]),
+    )
+    conn.execute(
+        "INSERT INTO subscriptions (id, account_id, order_id, plan_code, plan_version, "
+        "quota_bytes, starts_at, expires_at, status, created_at, anchor_jst, "
+        "lifecycle_status, lifecycle_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
+        "'ACTIVE', ?, ?, 'ACTIVE', ?)",
+        (uuid.uuid4().hex, account["id"], job["order_id"], order["plan_code"],
+         order["plan_version"], order["quota_bytes"], start_ts, expiry_ts, ts, anchor, ts),
+    )
+    conn.execute("UPDATE mail_accounts SET status='ACTIVE', updated_at=? WHERE id=?", (ts, account["id"]))
+    lock = get_price_lock(conn, account["id"])
+    if continuity and lock and lock["price_lock_status"] == "ACTIVE":
+        if paid_at < parse_iso(lock["price_lock_expires_at"]):
+            _lock_history(conn, account["id"], "PRESERVED", order, now, _saved_snapshot(lock))
+            _audit(conn, job["lease_owner"], "RENEWAL_LOCK_PRESERVED", account["id"], {}, now)
+        else:
+            _lock_history(conn, account["id"], "EXPIRED", order, now, _saved_snapshot(lock))
+            start_price_lock(conn, account["id"], order, paid_at, now, event="RELOCKED")
+            _audit(conn, job["lease_owner"], "RENEWAL_LOCK_RELOCKED", account["id"], {}, now)
+    else:
+        if lock and not continuity:
+            _lock_history(conn, account["id"], "BROKEN", order, now, _saved_snapshot(lock))
+            _audit(conn, job["lease_owner"], "PRICE_LOCK_BROKEN", account["id"], {}, now)
+        if not continuity or not lock:
+            start_price_lock(conn, account["id"], order, starts, now)
+
+    cancelled = conn.execute(
+        "UPDATE deletion_cases SET status='CANCELLED' WHERE account_id=? "
+        "AND status IN ('PENDING', 'APPROVED') RETURNING id", (account["id"],),
+    ).fetchall()
+    for case in cancelled:
+        _audit(conn, job["lease_owner"], "DELETION_CANCELLED_BY_RENEWAL", case["id"],
+               {"account_id": account["id"]}, now)
+    orders.set_fulfillment(conn, job["order_id"], "COMPLETED", now,
+                           order_status="COMPLETED", account_id=account["id"])
+    notified = _notify_account(conn, account, "RENEWAL_APPLIED", {
+        "event": "RENEWAL_APPLIED", "address": address, "starts_at": start_ts,
+        "expires_at": expiry_ts, "login_url": LOGIN_URL,
+    }, now)
+    _finish_job(conn, job, "SUCCEEDED", now)
+    _audit(conn, job["lease_owner"], "RENEWAL_APPLIED", account["id"], {
+        "phase": phase, "continuity": continuity, "old_expires_at": sub["expires_at"],
+        "new_expires_at": expiry_ts, "notice_skipped": not notified,
+    }, now)
+    return True
+
+
 def _apply_renewal(conn, client, job, now, domain):
     with immediate(conn):
         _guard(conn, job, now)
@@ -491,77 +575,7 @@ def _apply_renewal(conn, client, job, now, domain):
 
     with immediate(conn):
         _guard(conn, job, now)
-        _finish_restriction_op(conn, op, now)
-        paid_at = parse_iso(order["paid_at"])
-        phase = phase_of(sub, paid_at)
-        continuity = phase in ("ACTIVE", "GRACE")
-        months = order["duration_months"]
-        if continuity:
-            starts = parse_iso(sub["expires_at"])
-            anchor = sub["anchor_jst"] or parse_iso(sub["starts_at"]).astimezone(JST).isoformat()
-            expires = _add_months_anchored(parse_iso(anchor), starts, months)
-        else:
-            starts = now
-            anchor = starts.astimezone(JST).isoformat()
-            expires = _add_months(starts, months)
-
-        ts = utc_iso(now)
-        start_ts, expiry_ts = utc_iso(starts), utc_iso(expires)
-        conn.execute(
-            "INSERT OR IGNORE INTO entitlement_ledger (id, account_id, order_id, entry_type, "
-            "quota_bytes, starts_at, expires_at, idempotency_key, created_at) "
-            "VALUES (?, ?, ?, 'RENEWAL', ?, ?, ?, ?, ?)",
-            (uuid.uuid4().hex, account_id, job["order_id"], order["quota_bytes"], start_ts,
-             expiry_ts, f"{job['order_id']}:RENEWAL", ts),
-        )
-        conn.execute(
-            "UPDATE subscriptions SET lifecycle_status='SUPERSEDED', lifecycle_changed_at=? WHERE id=?",
-            (ts, sub["id"]),
-        )
-        conn.execute(
-            "INSERT INTO subscriptions (id, account_id, order_id, plan_code, plan_version, "
-            "quota_bytes, starts_at, expires_at, status, created_at, anchor_jst, "
-            "lifecycle_status, lifecycle_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, "
-            "'ACTIVE', ?, ?, 'ACTIVE', ?)",
-            (uuid.uuid4().hex, account_id, job["order_id"], order["plan_code"],
-             order["plan_version"], order["quota_bytes"], start_ts, expiry_ts, ts, anchor, ts),
-        )
-        conn.execute("UPDATE mail_accounts SET status='ACTIVE', updated_at=? WHERE id=?", (ts, account_id))
-        lock = get_price_lock(conn, account_id)
-        if continuity and lock and lock["price_lock_status"] == "ACTIVE":
-            if paid_at < parse_iso(lock["price_lock_expires_at"]):
-                _lock_history(conn, account_id, "PRESERVED", order, now, _saved_snapshot(lock))
-                _audit(conn, job["lease_owner"], "RENEWAL_LOCK_PRESERVED", account_id, {}, now)
-            else:
-                _lock_history(conn, account_id, "EXPIRED", order, now, _saved_snapshot(lock))
-                start_price_lock(conn, account_id, order, paid_at, now, event="RELOCKED")
-                _audit(conn, job["lease_owner"], "RENEWAL_LOCK_RELOCKED", account_id, {}, now)
-        else:
-            if lock and not continuity:
-                _lock_history(conn, account_id, "BROKEN", order, now, _saved_snapshot(lock))
-                _audit(conn, job["lease_owner"], "PRICE_LOCK_BROKEN", account_id, {}, now)
-            if not continuity or not lock:
-                start_price_lock(conn, account_id, order, starts, now)
-
-        cancelled = conn.execute(
-            "UPDATE deletion_cases SET status='CANCELLED' WHERE account_id=? "
-            "AND status IN ('PENDING', 'APPROVED') RETURNING id", (account_id,),
-        ).fetchall()
-        for case in cancelled:
-            _audit(conn, job["lease_owner"], "DELETION_CANCELLED_BY_RENEWAL", case["id"],
-                   {"account_id": account_id}, now)
-        orders.set_fulfillment(conn, job["order_id"], "COMPLETED", now,
-                               order_status="COMPLETED", account_id=account_id)
-        notified = _notify_account(conn, account, "RENEWAL_APPLIED", {
-            "event": "RENEWAL_APPLIED", "address": address, "starts_at": start_ts,
-            "expires_at": expiry_ts, "login_url": LOGIN_URL,
-        }, now)
-        _finish_job(conn, job, "SUCCEEDED", now)
-        _audit(conn, job["lease_owner"], "RENEWAL_APPLIED", account_id, {
-            "phase": phase, "continuity": continuity, "old_expires_at": sub["expires_at"],
-            "new_expires_at": expiry_ts, "notice_skipped": not notified,
-        }, now)
-        return True
+        return _converge_renewal(conn, job, order, account, sub, op, now, address)
 
 
 def run_due_renewals(conn, client, worker_id, now, domain="nopei.com") -> int:
@@ -604,7 +618,104 @@ def _restriction_record(conn, account_id):
     row = conn.execute(
         "SELECT applied_json FROM account_lifecycle_restrictions WHERE account_id=?", (account_id,),
     ).fetchone()
-    return json.loads(row["applied_json"]) if row else {"owned": [], "inherited": False}
+    if row:
+        return json.loads(row["applied_json"])
+    return {"owned": [], "inherited": False, "admin_holds": []}
+
+
+def _permissions_projection(permissions):
+    """Canonical, comparison-stable projection of a permissions object
+    (type + the effectively disabled/enabled permission names), used
+    for the M-09 state fingerprint: immune to key ordering, false
+    entries and unrelated extra fields."""
+    permissions = permissions or {}
+    disabled = permissions.get("disabledPermissions") or {}
+    enabled = permissions.get("enabledPermissions") or {}
+    return {
+        "type": permissions.get("@type"),
+        "disabled": sorted(name for name, on in disabled.items() if on),
+        "enabled": sorted(name for name, on in enabled.items() if on),
+    }
+
+
+def _credential_fingerprint(remote):
+    """Identity fingerprint of the account's expiry-bearing
+    credentials: {key: [type, expiresAt-normalized]}. Any independent
+    change to the credential set — including the freeze marker on the
+    main credential — changes this fingerprint."""
+    credentials = expiry_credentials(remote.get("credentials") or {})
+    fingerprint = {}
+    for key, cred in credentials.items():
+        expires = cred.get("expiresAt")
+        fingerprint[key] = [
+            cred.get("@type"),
+            utc_iso(parse_iso(expires)) if expires else None,
+        ]
+    return fingerprint
+
+
+def _save_restriction_record(conn, account_id, record, now):
+    conn.execute(
+        "INSERT INTO account_lifecycle_restrictions VALUES (?, ?, ?) "
+        "ON CONFLICT(account_id) DO UPDATE SET applied_json=excluded.applied_json, "
+        "updated_at=excluded.updated_at",
+        (account_id, json.dumps(record), utc_iso(now)),
+    )
+
+
+def add_admin_restriction_hold(conn, account_id, permission, *, actor, now):
+    """Register an administrator's INDEPENDENT hold on a permission.
+
+    R5 / M-09-R1-R1-R1 (source preservation): when an administrator
+    independently decides a permission stays disabled — even the very
+    permission the lifecycle itself disabled, with no observable
+    change to the remote disabled set — the hold is recorded HERE, in
+    the restriction ledger, as that decision's source. A later
+    lifecycle restore then preserves the held permission instead of
+    lifting it as lifecycle-owned. Registering a hold writes nothing
+    remotely; it only records provenance. Returns False when the hold
+    already stands.
+    """
+    if not actor or not actor.strip():
+        raise ValueError("actor is required")
+    if not permission or not permission.strip():
+        raise ValueError("permission is required")
+    permission = permission.strip()
+    with immediate(conn):
+        record = _restriction_record(conn, account_id)
+        holds = set(record.get("admin_holds") or [])
+        if permission in holds:
+            return False
+        holds.add(permission)
+        record["admin_holds"] = sorted(holds)
+        record.setdefault("owned", [])
+        record.setdefault("inherited", False)
+        _save_restriction_record(conn, account_id, record, now)
+        _audit(conn, actor, "ADMIN_RESTRICTION_HOLD_ADDED", account_id,
+               {"permission": permission}, now)
+    return True
+
+
+def release_admin_restriction_hold(conn, account_id, permission, *, actor, now):
+    """Withdraw an administrator hold. Only the provenance protection
+    is removed: for a permission the lifecycle itself owns, the next
+    restore may then lift it; remote state is never touched here."""
+    if not actor or not actor.strip():
+        raise ValueError("actor is required")
+    if not permission or not permission.strip():
+        raise ValueError("permission is required")
+    permission = permission.strip()
+    with immediate(conn):
+        record = _restriction_record(conn, account_id)
+        holds = set(record.get("admin_holds") or [])
+        if permission not in holds:
+            return False
+        holds.discard(permission)
+        record["admin_holds"] = sorted(holds)
+        _save_restriction_record(conn, account_id, record, now)
+        _audit(conn, actor, "ADMIN_RESTRICTION_HOLD_RELEASED", account_id,
+               {"permission": permission}, now)
+    return True
 
 
 def _permissions(remote):
@@ -631,10 +742,19 @@ def _restriction_plan(conn, account, target, remote):
     current = _disabled(permissions)
     record = _restriction_record(conn, account["id"])
     owned = set(record["owned"])
+    holds = set(record.get("admin_holds") or [])
     required = {"ACTIVE": frozenset(), "GRACE": GRACE_PERMISSIONS,
                 "SUSPENDED": SUSPENDED_PERMISSIONS}[target]
     next_owned = required - (current - owned)
     desired = (current - owned) | required
+    if target == "ACTIVE":
+        # R5 / M-09-R1-R1-R1: administrator-held permissions are
+        # preserved BY SOURCE — a restore lifts only what the
+        # lifecycle itself owns, never a permission an administrator
+        # independently holds, even when both disabled the very same
+        # permission and the remote disabled set never visibly
+        # changed (the R3 counterexample).
+        desired |= holds
     permission_type = permissions["@type"]
     inherited = permission_type == "Inherit" or record["inherited"]
     if permission_type == "Inherit" and desired:
@@ -672,10 +792,25 @@ def _restriction_plan(conn, account, target, remote):
     # the account during the freeze; auto-restore would risk lifting
     # that independent restriction, so the plan is marked conflicted
     # and the caller routes the op to MANUAL with everything preserved.
+    # R5 / M-09-R1-R1-R1: the disabled-set comparison alone cannot see
+    # an independent change that leaves the set identical, so the
+    # restore additionally verifies the freeze marker and the
+    # credential identity against the state fingerprint recorded at
+    # apply time (full permissions projection + credential
+    # fingerprint). Any mismatch — provenance not determinable —
+    # conflicts the plan in exactly the same way.
+    fingerprint = record.get("state_fingerprint") or {}
+    fingerprint_diverged = target == "ACTIVE" and bool(fingerprint) and (
+        (fingerprint.get("permissions") is not None
+         and fingerprint["permissions"] != _permissions_projection(permissions))
+        or (fingerprint.get("credentials") is not None
+            and fingerprint["credentials"] != _credential_fingerprint(remote))
+    )
     diverged = (
         target == "ACTIVE"
-        and record.get("disabled_after") is not None
-        and set(record["disabled_after"]) != current
+        and ((record.get("disabled_after") is not None
+              and set(record["disabled_after"]) != current)
+             or fingerprint_diverged)
     )
     return {
         "permissions_before": permissions, "permissions_after": after,
@@ -741,7 +876,26 @@ def reconcile_remote_ops(conn, client, op, now):
         if plan:
             remote = _check_principal(client, detail["pid"], detail["address"])
             if _restriction_reached(remote, plan, detail["target"], now):
-                return "READY"
+                # R5 / M-03-R1-R1-R1: a target-state readback is
+                # convergence EVIDENCE, not a resolution. It proves the
+                # remote state currently matches the plan; it does NOT
+                # prove the previous executor has terminated, so the
+                # protection must not lift here — this direct READY
+                # return was the bypass R2/R3/R4 kept flagging. Record
+                # the observation on the plan and park the op in
+                # MANUAL: only an operator resolution that consumes a
+                # registered termination record (resolve_remote_op)
+                # may converge it, business state included.
+                if not plan.get("target_observed_at"):
+                    observed_plan = dict(plan)
+                    observed_plan["target_observed_at"] = utc_iso(now)
+                    observed_detail = {**detail, "plan": observed_plan}
+                    with immediate(conn):
+                        remote_ops.update(conn, op, "MANUAL", now, observed_detail)
+                        _audit(conn, op["executor"], "REMOTE_OP_TARGET_OBSERVED",
+                               op["id"], {"reason": "TARGET_REACHED_TERMINATION_UNPROVEN",
+                                          "target": detail["target"]}, now)
+                return "MANUAL"
             unchanged = _permissions(remote) == plan["permissions_before"] and (
                 plan["expiry_before"] is None or _expiry_snapshot(remote) == plan["expiry_before"]
             )
@@ -868,8 +1022,22 @@ def _claim_restriction_op(conn, client, account, sub, kind, ref, executor, now, 
             raise remote_ops.LostExecution()
         if plan["permissions_before"] != plan["permissions_after"]:
             client.set_account_permissions(pid, plan["permissions_after"])
-        if not _restriction_reached(_check_principal(client, pid, address), plan, target, now):
+        post = _check_principal(client, pid, address)
+        if not _restriction_reached(post, plan, target, now):
             raise StalwartMethodError("生命周期限制读回未通过")
+        # R5 / M-09: fingerprint the remote state this application
+        # actually produced (permissions projection + credential
+        # identity) and persist it on the plan; the restore plan
+        # verifies the freeze marker and the credentials against it
+        # before lifting anything.
+        plan["observed_after"] = {
+            "permissions": _permissions_projection(_permissions(post)),
+            "credentials": _credential_fingerprint(post),
+        }
+        with immediate(conn):
+            if not remote_ops.owns(conn, op, _worker_time(now, started)):
+                raise remote_ops.LostExecution()
+            op = remote_ops.update(conn, op, "RUNNING", now, detail)
     except StalwartError as exc:
         with immediate(conn):
             state = "UNKNOWN" if isinstance(exc, StalwartUnavailable) or "plan" in detail else "FAILED"
@@ -886,11 +1054,39 @@ def _finish_restriction_op(conn, op, now):
     if "plan" not in detail:
         return
     if detail["target"] == "ACTIVE":
-        conn.execute("DELETE FROM account_lifecycle_restrictions WHERE account_id=?", (op["account_id"],))
+        plan = detail["plan"]
+        previous = _restriction_record(conn, op["account_id"])
+        holds = sorted(previous.get("admin_holds") or [])
+        if holds:
+            # R5 / M-09: the lifecycle's own restrictions are lifted,
+            # but administrator holds survive the restore BY SOURCE —
+            # the record stays, holding only the holds, so the held
+            # permissions remain disabled and their provenance is not
+            # lost with the lifecycle state.
+            kept = {
+                "owned": [], "required": [],
+                "inherited": previous.get("inherited", False),
+                "admin_holds": holds,
+                "disabled_after": sorted(_disabled(plan["permissions_after"])),
+                "password_key": previous.get("password_key"),
+            }
+            if plan.get("observed_after"):
+                kept["state_fingerprint"] = plan["observed_after"]
+            _save_restriction_record(conn, op["account_id"], kept, now)
+        else:
+            conn.execute("DELETE FROM account_lifecycle_restrictions WHERE account_id=?", (op["account_id"],))
     else:
         plan = detail["plan"]
         previous = _restriction_record(conn, op["account_id"])
         applied = {key: plan[key] for key in ("owned", "required", "inherited")}
+        # R5 / M-09: administrator holds and the state fingerprint are
+        # provenance data, not lifecycle application state — carry
+        # both across every application.
+        applied["admin_holds"] = sorted(previous.get("admin_holds") or [])
+        if plan.get("observed_after"):
+            applied["state_fingerprint"] = plan["observed_after"]
+        elif previous.get("state_fingerprint"):
+            applied["state_fingerprint"] = previous["state_fingerprint"]
         # R3 / M-09: persist what restore will need later — the exact
         # disabled set applied (divergence check), the pre-freeze
         # credential expiry snapshot and the main credential's key.
@@ -1241,19 +1437,24 @@ def resolve_deletion_case(conn, client, case_id, *, operator, executor,
       the case when the delete was claimed (a resolution written
       against another generation is void);
     - evidence: {"principal_state": "ABSENT" | "PRESENT",
-      "source": ..., "observed_at": ...,
-      "delete_terminated": True (required for PRESENT)}.
+      "source": ..., "observed_at": ...} for ABSENT; for PRESENT,
+      {"principal_state": "PRESENT",
+       "termination_record_id": <id of a remote_op_termination_records
+       row registered against this case's DELETION_EXECUTE op>} —
+      R5 / M-04-R1-R1-R1: the PRESENT release reuses the M-03
+      termination-evidence hard gate; a self-filled flag is not
+      evidence. The record is consumed by the release.
 
     The evidence is always cross-checked against a FRESH principal
     readback before anything changes:
 
     - ABSENT + readback gone -> the deletion is confirmed through
       the normal _confirm_deletion path (tombstone, claim release).
-    - PRESENT + readback present and matching + evidence that the
-      original delete request has terminated -> protection is
-      released: the remote op converges to FAILED, the case returns
-      to APPROVED with execution_state NONE and may be re-executed
-      under a new generation.
+    - PRESENT + readback present and matching + a registered,
+      unconsumed termination record for the original delete
+      operation -> protection is released: the remote op converges
+      to FAILED, the case returns to APPROVED with execution_state
+      NONE and may be re-executed under a new generation.
 
     Any gate failure or evidence/readback mismatch changes nothing
     and is audited; the case keeps blocking exactly as before.
@@ -1283,9 +1484,14 @@ def resolve_deletion_case(conn, client, case_id, *, operator, executor,
         principal_state = evidence.get("principal_state")
         if principal_state not in ("ABSENT", "PRESENT"):
             return reject("EVIDENCE_PRINCIPAL_STATE_INVALID")
-        if not (isinstance(evidence.get("source"), str) and evidence["source"].strip()) \
+        # The ABSENT route is a readback attestation (source +
+        # observed_at, cross-checked live below). The PRESENT route
+        # instead requires a registered termination record (checked
+        # in its branch) — R5 / M-04-R1-R1-R1.
+        if principal_state == "ABSENT" and (
+                not (isinstance(evidence.get("source"), str) and evidence["source"].strip())
                 or not (isinstance(evidence.get("observed_at"), str)
-                        and evidence["observed_at"].strip()):
+                        and evidence["observed_at"].strip())):
             return reject("EVIDENCE_INCOMPLETE")
         op = remote_ops.pending(conn, case["account_id"])
         if (not op or op["op_kind"] != "DELETION_EXECUTE" or op["op_ref"] != case_id
@@ -1315,13 +1521,24 @@ def resolve_deletion_case(conn, client, case_id, *, operator, executor,
             _audit(conn, operator, "DELETION_RESOLVED_CONFIRMED", case_id,
                    resolution_note, now)
             return {"ok": True, "resolution": "CONFIRMED_DELETED", **result}
-        # PRESENT: protection may lift only with termination evidence
-        # for the original delete request, cross-checked live.
-        if evidence.get("delete_terminated") is not True:
+        # PRESENT: protection may lift only with a REGISTERED
+        # termination record for the original delete operation — the
+        # same remote_op_termination_records hard gate as the generic
+        # resolver (M-03) — cross-checked live against the fresh
+        # principal readback. A self-filled "delete_terminated" flag
+        # is not evidence (R5 / M-04-R1-R1-R1).
+        record = remote_ops.find_op_termination_record(
+            conn, evidence.get("termination_record_id"))
+        if record is None:
             return reject("TERMINATION_EVIDENCE_MISSING")
+        if not remote_ops.termination_record_matches(record, op):
+            return reject("TERMINATION_RECORD_MISMATCH")
         detail = json.loads(op["detail_json"])
         if remote is None or not _deletion_principal_matches(remote, detail):
             return reject("EVIDENCE_MISMATCH")
+        remote_ops.consume_op_termination_record(conn, record["id"], now)
+        resolution_note["termination_record_id"] = record["id"]
+        resolution_note["termination_kind"] = record["kind"]
         detail["manual_resolution"] = resolution_note
         remote_ops.update(conn, op, "FAILED", now, detail)
         conn.execute(
@@ -1332,6 +1549,185 @@ def resolve_deletion_case(conn, client, case_id, *, operator, executor,
         _audit(conn, operator, "DELETION_PROTECTION_RELEASED", case_id,
                resolution_note, now)
         return {"ok": True, "resolution": "RELEASED"}
+
+
+_ADVANCE_PREDECESSORS = {
+    "GRACE": frozenset({"ACTIVE"}),
+    "SUSPENDED": frozenset({"GRACE"}),
+    "DELETION_PENDING": frozenset({"SUSPENDED"}),
+    "ACTIVE": frozenset({"GRACE", "SUSPENDED"}),
+}
+
+
+def _claim_job_for_resolution(conn, job, operator, now):
+    """Take a renewal job under the resolving operator so the shared,
+    ownership-guarded convergence path (_converge_renewal /
+    _finish_job) can run outside the worker loop."""
+    changed = conn.execute(
+        "UPDATE renewal_jobs SET job_status='RUNNING', lease_owner=?, "
+        "lease_expires_at=?, execution_epoch=execution_epoch+1, updated_at=? "
+        "WHERE job_id=? AND job_status IN "
+        "('PENDING', 'UNKNOWN', 'RETRY_WAIT', 'MANUAL_REVIEW')",
+        (operator, utc_iso(now + timedelta(seconds=LEASE_SECONDS)),
+         utc_iso(now), job["job_id"]),
+    )
+    if changed.rowcount != 1:
+        raise RuntimeError("续租任务状态已变化，无法由解除流程接管")
+    return conn.execute(
+        "SELECT * FROM renewal_jobs WHERE job_id=?", (job["job_id"],),
+    ).fetchone()
+
+
+def resolve_remote_op(conn, op_id, *, operator, executor, execution_epoch,
+                      evidence, now, domain="nopei.com"):
+    """Unified controlled resolution of an UNKNOWN/MANUAL remote op.
+
+    R5 / M-03-R1-R1-R1. UNKNOWN and MANUAL share ONE way out, and it
+    is an evidence hard gate in the SALES-05 discipline:
+
+    - operator: non-empty operator identity;
+    - executor / execution_epoch: must equal the op's recorded values
+      (a resolution written against another generation is void);
+    - evidence: {"terminal_state": "APPLIED" | "NOT_APPLIED",
+      "termination_record_id": <id>} — the id must name a
+      remote_op_termination_records row registered against THIS op,
+      executor and generation (remote_ops.record_op_termination) and
+      still unconsumed. Self-filled readback text is not evidence.
+      The record is consumed in the same transaction, so one proof
+      releases exactly one operation;
+    - DELETION_EXECUTE ops are refused here: deletion protection is
+      released only through resolve_deletion_case (M-04-R1-R1-R1);
+    - APPLIED converges the BUSINESS state in the same transaction —
+      restriction ledger + subscription advance for LIFECYCLE_ADVANCE
+      (_finish_restriction_op + _record_advance), restriction ledger +
+      the shared renewal convergence for RENEWAL_APPLY
+      (_converge_renewal). Merely closing the op record is not a
+      resolution;
+    - NOT_APPLIED converges the op to FAILED; a renewal job parked in
+      MANUAL_REVIEW returns to PENDING so the worker re-drives the
+      renewal whose write provably never landed.
+
+    Convergence feasibility is validated BEFORE the record is
+    consumed: every rejection changes nothing (the record stays
+    unconsumed, the op stays unresolved) and is audited.
+    """
+    with immediate(conn):
+        def reject(reason):
+            _audit(conn, operator if operator and operator.strip() else "system",
+                   "REMOTE_OP_RESOLUTION_REJECTED", op_id, {"reason": reason}, now)
+            return {"ok": False, "blocked_reason": reason}
+
+        op = remote_ops.get_op(conn, op_id)
+        if op is None:
+            return reject("OP_NOT_FOUND")
+        if op["op_kind"] == "DELETION_EXECUTE":
+            return reject("DELETION_OP_REQUIRES_CASE_RESOLUTION")
+        if op["state"] not in ("UNKNOWN", "MANUAL"):
+            return reject("OP_NOT_UNRESOLVED")
+        if not operator or not operator.strip():
+            return reject("OPERATOR_MISSING")
+        if executor != op["executor"]:
+            return reject("EXECUTOR_MISMATCH")
+        if int(execution_epoch) != int(op["execution_epoch"]):
+            return reject("EPOCH_MISMATCH")
+        if not isinstance(evidence, dict):
+            return reject("EVIDENCE_MISSING")
+        terminal = evidence.get("terminal_state")
+        if terminal not in ("APPLIED", "NOT_APPLIED"):
+            return reject("EVIDENCE_TERMINAL_STATE_INVALID")
+        record = remote_ops.find_op_termination_record(
+            conn, evidence.get("termination_record_id"))
+        if record is None:
+            return reject("TERMINATION_RECORD_NOT_FOUND")
+        if not remote_ops.termination_record_matches(record, op):
+            return reject("TERMINATION_RECORD_MISMATCH")
+
+        detail = json.loads(op["detail_json"])
+        account = conn.execute(
+            "SELECT * FROM mail_accounts WHERE id=?", (op["account_id"],),
+        ).fetchone()
+        if account is None:
+            return reject("ACCOUNT_NOT_FOUND")
+        sub = job = order = None
+        if terminal == "APPLIED" and op["op_kind"] == "LIFECYCLE_ADVANCE":
+            ref_sub_id, _, ref_target = op["op_ref"].rpartition(":")
+            target = detail.get("target")
+            sub = conn.execute(
+                "SELECT * FROM subscriptions WHERE id=?", (ref_sub_id,),
+            ).fetchone()
+            latest = _latest_subscription(conn, op["account_id"])
+            if (sub is None or latest is None or latest["id"] != sub["id"]
+                    or ref_target != target
+                    or (sub["lifecycle_status"] != target
+                        and sub["lifecycle_status"] not in
+                        _ADVANCE_PREDECESSORS.get(target, frozenset()))):
+                return reject("STATE_CHANGED")
+        if terminal == "APPLIED" and op["op_kind"] == "RENEWAL_APPLY":
+            order = orders.get_order(conn, op["op_ref"])
+            job = conn.execute(
+                "SELECT * FROM renewal_jobs WHERE order_id=? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (op["op_ref"],),
+            ).fetchone()
+            sub = _latest_subscription(conn, op["account_id"])
+            if order is None or job is None or sub is None:
+                return reject("CONVERGENCE_CONTEXT_MISSING")
+            if job["job_status"] not in (
+                    "PENDING", "UNKNOWN", "RETRY_WAIT", "MANUAL_REVIEW"):
+                return reject("STATE_CHANGED")
+
+        remote_ops.consume_op_termination_record(conn, record["id"], now)
+        resolution = {
+            "operator": operator,
+            "executor": executor,
+            "execution_epoch": int(execution_epoch),
+            "terminal_state": terminal,
+            "termination_record_id": record["id"],
+            "termination_kind": record["kind"],
+            "resolved_at": utc_iso(now),
+        }
+        detail["manual_resolution"] = resolution
+        if terminal == "NOT_APPLIED":
+            remote_ops.update(conn, op, "FAILED", now, detail)
+            if op["op_kind"] == "RENEWAL_APPLY":
+                conn.execute(
+                    "UPDATE renewal_jobs SET job_status='PENDING', "
+                    "last_error_code=NULL, last_error_at=NULL, updated_at=? "
+                    "WHERE order_id=? AND job_status='MANUAL_REVIEW'",
+                    (utc_iso(now), op["op_ref"]),
+                )
+            _audit(conn, operator, "REMOTE_OP_RESOLVED", op_id, resolution, now)
+            return {"ok": True, "state": "FAILED",
+                    "op": dict(remote_ops.get_op(conn, op_id))}
+
+        # APPLIED: persist the resolution note on the op, then converge
+        # the business state in this same transaction.
+        remote_ops.update(conn, op, op["state"], now, detail)
+        fresh = remote_ops.get_op(conn, op_id)
+        if op["op_kind"] == "LIFECYCLE_ADVANCE":
+            target = detail["target"]
+            _finish_restriction_op(conn, fresh, now)
+            if sub["lifecycle_status"] != target:
+                if not _record_advance(conn, account, sub, target, now,
+                                       detail["pid"], detail["address"]):
+                    raise RuntimeError("生命周期业务收敛失败")
+        else:  # RENEWAL_APPLY
+            claimed_job = _claim_job_for_resolution(conn, job, operator, now)
+            existing = conn.execute(
+                "SELECT 1 FROM subscriptions WHERE order_id=?", (op["op_ref"],),
+            ).fetchone()
+            if existing:
+                _finish_restriction_op(conn, fresh, now)
+                orders.set_fulfillment(conn, op["op_ref"], "COMPLETED", now,
+                                       order_status="COMPLETED",
+                                       account_id=op["account_id"])
+                _finish_job(conn, claimed_job, "SUCCEEDED", now)
+            else:
+                _converge_renewal(conn, claimed_job, order, account, sub,
+                                  fresh, now, detail["address"])
+        _audit(conn, operator, "REMOTE_OP_RESOLVED", op_id, resolution, now)
+        return {"ok": True, "state": "DONE",
+                "op": dict(remote_ops.get_op(conn, op_id))}
 
 
 def _confirm_deletion(conn, case, account, sub, op, now):

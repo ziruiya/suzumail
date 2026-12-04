@@ -1,0 +1,68 @@
+Return-Path: <>
+Delivered-To: r5sender@p0.local
+X-Spam-Status: No
+From: "Mail Delivery Subsystem" <MAILER-DAEMON@localhost.local>
+To: r5sender@p0.local
+Auto-Submitted: auto-generated
+Message-ID: <18edf0c688699950.436150c79548ce65.d8e4e45532dc3a90@36f02d46f68f>
+Subject: Failed to deliver message
+Date: Fri, 4 Dec 2026 03:56:01 +0000
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type="delivery-status";
+ boundary="18edf0c68869ed8b_4dc5b192f3f80a2b_d8e4e45532dc3a90"
+
+--18edf0c68869ed8b_4dc5b192f3f80a2b_d8e4e45532dc3a90
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Your message could not be delivered to the following recipients:
+
+<r5target@p0.local> (host 'localhost' rejected command 'RCPT TO:<r5target@p=
+0.local>' with code 550 (5.5.0) 'This account is not authorized to receive =
+email.')
+
+
+--18edf0c68869ed8b_4dc5b192f3f80a2b_d8e4e45532dc3a90
+Content-Type: message/delivery-status; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Reporting-MTA: dns;36f02d46f68f
+Arrival-Date: Fri, 4 Dec 2026 03:56:01 +0000
+
+Final-Recipient: rfc822;r5target@p0.local
+Action: failed
+Status: 5.5.0
+Diagnostic-Code: smtp;550 This account is not authorized to receive email.
+Remote-MTA: dns;localhost
+
+
+--18edf0c68869ed8b_4dc5b192f3f80a2b_d8e4e45532dc3a90
+Content-Type: message/rfc822; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+DKIM-Signature: v=3D1; a=3Ded25519-sha256; s=3Dv1-ed25519-20261204; d=3Dp0.=
+local; c=3Drelaxed/relaxed; r=3Dy;
+	h=3DSubject:To:From:Date:Message-ID; t=3D1796356561; bh=3DTEYI+5CNQfU08lt/=
+p5lEpSK
+	gSsNA+RC6jrxH0yUeei8=3D; b=3DyG/GWakxSt/0W5s0ctjqZYXGmFZC4jQAnSygC+ZV4zvXh=
+/U7WC
+	NPa2msZWkDVRW0ipA6+EIwWuMhxZTzOu35CA=3D=3D;
+DKIM-Signature: v=3D1; a=3Drsa-sha256; s=3Dv1-rsa-20261204; d=3Dp0.local; c=
+=3Drelaxed/relaxed; r=3Dy;
+	h=3DSubject:To:From:Date:Message-ID; t=3D1796356561; bh=3DTEYI+5CNQfU08lt/=
+p5lEpSK
+	gSsNA+RC6jrxH0yUeei8=3D; b=3DCH35PMGOPQpHC80JoK5aoZkflca8cgbtvQeJuU2vNyGoU=
+Vu6Gi
+	f4GpjDluXFaWp+vT9UVy4FKaKEVgB/Wya30qXAtsAI5GxRdW1qQnvxXVpmzwFL6yuCsX7A+Fyc=
+K
+	0jOH21s3Kyx/J8vRvy0OSfXh0Db709vLfNgvN745TQNCbsnxjn4xO6Zak1+G4X40yilxOMpzPr=
+U
+	isXJvS5FqXb5rpY6zqxVeigdGiwtm3Eh9AZvhh7P/YD2BkqHHyWbt2/8a8XyakRJTR3dS4bftw=
+O
+	8nka/vWxEaMw/VG0TW4FeZwGF6tORDH3ngjNZAyVPN3rdP2TteL63/jAJd2z5TYtFKg=3D=3D;
+From: r5sender@p0.local
+To: r5target@p0.local
+Subject: R5-DSN-SUBMISSION
+
+
+--18edf0c68869ed8b_4dc5b192f3f80a2b_d8e4e45532dc3a90--

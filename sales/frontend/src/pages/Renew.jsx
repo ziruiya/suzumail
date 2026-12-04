@@ -38,6 +38,9 @@ export default function Renew() {
     DELETION_PENDING: "renew.deletionNotice",
     DELETED: "renew.deletedNotice",
   }[info?.lifecycle_status];
+  // 删除执行未决（EXECUTING / UNKNOWN / MANUAL）：明确提示暂不可续租
+  // 并禁用付款入口（后端 renewal_info.deletion_blocked）。
+  const deletionBlocked = !!info?.deletion_blocked;
 
   // 邮件确认链接 /renew?token=... → 绑定会话授权
   useEffect(() => {
@@ -167,10 +170,26 @@ export default function Renew() {
                   {formatMoney(info.monthly_minor, t)}（{t({ locked: "renew.priceLocked", pending_verification: "renew.pricePending" }[info.price_lock_status] ?? "renew.priceNow")}）
                 </span>
               </div>
+              {info.lifecycle_status === "SUSPENDED" && info.restore_starts_jst ? (
+                <div className="summary-row">
+                  <span className="muted">{t("renew.restoreStartsAt")}</span>
+                  <span className="num">{info.restore_starts_jst}</span>
+                </div>
+              ) : null}
             </div>
+            {info.lifecycle_status === "SUSPENDED" && info.restore_starts_jst ? (
+              <p className="small muted" style={{ marginTop: 8 }}>
+                {t("renew.restoreStartNote")}
+              </p>
+            ) : null}
             {lifecycleNotice ? (
               <div className="notice warning" style={{ marginTop: 16 }}>
                 {t(lifecycleNotice)}
+              </div>
+            ) : null}
+            {deletionBlocked ? (
+              <div className="notice danger" style={{ marginTop: 16 }}>
+                {t("renew.deletionBlocked")}
               </div>
             ) : null}
             <h3 style={{ marginTop: 24 }}>{t("checkout.term")}</h3>
@@ -184,7 +203,7 @@ export default function Renew() {
                     key={term.term_code}
                     role="radio"
                     aria-checked={termCode === term.term_code}
-                    disabled={belowMin}
+                    disabled={belowMin || deletionBlocked}
                     className={`term-card${termCode === term.term_code ? " selected" : ""}${belowMin ? " disabled" : ""}`}
                     onClick={() => setTermCode(term.term_code)}
                   >
@@ -212,7 +231,7 @@ export default function Renew() {
             {formError ? <div className="notice danger">{formError}</div> : null}
             <button
               className="btn btn-primary btn-large btn-block"
-              disabled={creating || info.lifecycle_status === "DELETED"}
+              disabled={creating || deletionBlocked || info.lifecycle_status === "DELETED"}
               onClick={create}
             >
               {creating ? <Spinner small /> : null}

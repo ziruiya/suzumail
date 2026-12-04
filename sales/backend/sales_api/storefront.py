@@ -832,6 +832,12 @@ def renewal_info(conn: sqlite3.Connection, session: dict, now: datetime) -> dict
         for code, (months, discount) in pricing_mod.term_discount_map(conn, version).items()
     ]
     phase = lifecycle.phase_of(sub, now) if sub else None
+    deletion_case = conn.execute(
+        "SELECT execution_state FROM deletion_cases WHERE account_id=? "
+        "AND execution_state IN ('EXECUTING', 'UNKNOWN', 'MANUAL') "
+        "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (account_id,),
+    ).fetchone()
     info = {
         "name": name,
         "address": f"{name}@{DOMAIN}",
@@ -851,6 +857,23 @@ def renewal_info(conn: sqlite3.Connection, session: dict, now: datetime) -> dict
         "in_grace": phase == "GRACE",
         "in_retention": phase == "RETENTION",
         "deletion_pending": phase == "DELETION_PENDING",
+        # R5 / SALES06 UI: a deletion case in EXECUTING / UNKNOWN /
+        # MANUAL is an unresolved irreversible operation — the renew
+        # page must say renewal is unavailable right now and disable
+        # the payment entry (the payment-side binding gate in
+        # payments/start_payment_attempt already refuses as well).
+        "deletion_blocked": deletion_case is not None,
+        "deletion_execution_state": (
+            deletion_case["execution_state"] if deletion_case else None
+        ),
+        # R5 / SALES06 UI: for a SUSPENDED account the renewal term
+        # starts at payment confirmation (non-continuity apply), so
+        # the page shows the expected restore start — "now, if you
+        # pay now" — as an explicit timestamp.
+        "restore_starts_jst": (
+            now.astimezone(JST).strftime("%Y-%m-%d %H:%M JST")
+            if sub and sub["lifecycle_status"] == "SUSPENDED" else None
+        ),
     }
     return info
 

@@ -1,0 +1,244 @@
+connect banner ok (465 implicit TLS)
+ehlo: 250
+login: (235, b'2.7.0 Authentication succeeded.')
+SUBMISSION sendmail refused = {}
+sender message ids: [b'1 2 3']
+=== RAW DSN SAVED len: 3135 ===
+Return-Path: <>
+Delivered-To: r5sender@p0.local
+X-Spam-Status: No
+From: "Mail Delivery Subsystem" <MAILER-DAEMON@localhost.local>
+To: r5sender@p0.local
+Auto-Submitted: auto-generated
+Message-ID: <18edf0a668926bc0.43839e2ab1912dba.f3b19adcecf00174@2c5444be9fe8>
+Subject: Failed to deliver message
+Date: Fri, 4 Dec 2026 03:53:43 +0000
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type="delivery-status";
+ boundary="18edf0a668928f6f_59bf7a48e960a57f_f3b19adcecf00174"
+
+--18edf0a668928f6f_59bf7a48e960a57f_f3b19adcecf00174
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Your message could not be delivered to the following recipients:
+
+<r5target@p0.local> (host 'localhost' rejected command 'RCPT TO:<r5target@p=
+0.local>' with code 550 (5.5.0) 'This account is not authorized to receive =
+email.')
+
+
+--18edf0a668928f6f_59bf7a48e960a57f_f3b19adcecf00174
+Content-Type: message/delivery-status; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Reporting-MTA: dns;2c5444be9fe8
+Arrival-Date: Fri, 4 Dec 2026 03:53:43 +0000
+
+Final-Recipient: rfc822;r5target@p0.local
+Action: failed
+Status: 5.5.0
+Diagnostic-Code: smtp;550 This account is not authorized to receive email.
+Remote-MTA: dns;localhost
+
+
+--18edf0a668928f6f_59bf7a48e960a57f_f3b19adcecf00174
+Content-Type: message/rfc822; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Received: from [127.0.1.1] (unknown [172.17.0.1])
+	(using TLSv1.3 with cipher TLS13_AES_256_GCM_SHA384)
+	by 2c5444be9fe8 (SuzuMail SMTP) with ESMTPS id 4C676F031A00000;
+	Fri, 4 Dec 2026 03:53:41 +0000
+Authentication-Results: 2c5444be9fe8;
+	spf=3Dpermerror (2c5444be9fe8: unable to verify SPF record for postmaster@=
+[127.0.1.1]) smtp.helo=3D[127.0.1.1];
+	spf=3Dnone (2c5444be9fe8: no SPF records found for r5sender@p0.local) smtp=
+.mailfrom=3Dr5sender@p0.local;
+	iprev=3Dpermerror (dns record not found) policy.iprev=3D172.17.0.1;
+	dmarc=3Dnone header.from=3Dp0.local policy.dmarc=3Dnone
+Received-SPF: none (2c5444be9fe8: no SPF records found for r5sender@p0.loca=
+l)
+	receiver=3D2c5444be9fe8; client-ip=3D172.17.0.1; envelope-from=3D"r5sender=
+@p0.local"; helo=3D[127.0.1.1];
+X-Spam-Result: ARC_NA (0.00),
+	DKIM2_NA (0.00),
+	DKIM_NA (0.00),
+	FROM_EQ_ENV_FROM (0.00),
+	FROM_NO_DN (0.00),
+	RBL_SENDERSCORE_REPUT_BLOCKED (0.00),
+	RBL_SPAMHAUS_BLOCKED_OPENRESOLVER (0.00),
+	RCPT_COUNT_ONE (0.00),
+	RCVD_TLS_LAST (0.00),
+	SINGLE_SHORT_PART (0.00),
+	SPF_NA (0.00),
+	TO_DN_NONE (0.00),
+	TO_DOM_EQ_FROM_DOM (0.00),
+	TO_MATCH_ENVRCPT_ALL (0.00),
+	RCVD_COUNT_ZERO (0.10),
+	AUTH_NA (1.00),
+	DMARC_NA (1.00),
+	HELO_IP_A (1.00),
+	MISSING_DATE (1.00),
+	ENV_FROM_INVALID (2.00),
+	FROM_INVALID (2.00),
+	RDNS_NONE (2.00),
+	MISSING_MID (2.50),
+	HELO_BAREIP (3.00)
+X-Spam-Score: spam, score=3D15.60
+Return-Path: <r5sender@p0.local>
+Date: Fri, 4 Dec 2026 03:53:43 +0000
+Message-ID: <18edf0a66868fc7b.35f35d4e97674c4d.a5238cc1fcfb0491@2c5444be9fe=
+8>
+From: r5sender@p0.local
+To: r5target@p0.local
+Subject: R5-DSN-PORT25
+
+
+--18edf0a668928f6f_59bf7a48e960a57f_f3b19adcecf00174--
+
+=== RAW DSN SAVED len: 2494 ===
+Return-Path: <>
+Delivered-To: r5sender@p0.local
+X-Spam-Status: No
+From: "Mail Delivery Subsystem" <MAILER-DAEMON@localhost.local>
+To: r5sender@p0.local
+Auto-Submitted: auto-generated
+Message-ID: <18edf0bee2a85eb6.d8dff8e92ab69a1e.8e76f24822d73f75@36f02d46f68f>
+Subject: Failed to deliver message
+Date: Fri, 4 Dec 2026 03:55:29 +0000
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type="delivery-status";
+ boundary="18edf0bee2a89845_f0565c25386ed6de_8e76f24822d73f75"
+
+--18edf0bee2a89845_f0565c25386ed6de_8e76f24822d73f75
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Your message could not be delivered to the following recipients:
+
+<r5target@p0.local> (host 'localhost' rejected command 'RCPT TO:<r5target@p=
+0.local>' with code 550 (5.5.0) 'This account is not authorized to receive =
+email.')
+
+
+--18edf0bee2a89845_f0565c25386ed6de_8e76f24822d73f75
+Content-Type: message/delivery-status; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Reporting-MTA: dns;36f02d46f68f
+Arrival-Date: Fri, 4 Dec 2026 03:55:29 +0000
+
+Final-Recipient: rfc822;r5target@p0.local
+Action: failed
+Status: 5.5.0
+Diagnostic-Code: smtp;550 This account is not authorized to receive email.
+Remote-MTA: dns;localhost
+
+
+--18edf0bee2a89845_f0565c25386ed6de_8e76f24822d73f75
+Content-Type: message/rfc822; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+DKIM-Signature: v=3D1; a=3Ded25519-sha256; s=3Dv1-ed25519-20261204; d=3Dp0.=
+local; c=3Drelaxed/relaxed; r=3Dy;
+	h=3DSubject:To:From:Date:Message-ID; t=3D1796356529; bh=3DTEYI+5CNQfU08lt/=
+p5lEpSK
+	gSsNA+RC6jrxH0yUeei8=3D; b=3D9/E7ZxPQkZLwpQASi81vVkCGiQfBEt30jAL4Ykb/t+kNy=
+6epIk
+	1yBeaDvU+LDsjYsHrDMR1znjatCRqk3uK1Bw=3D=3D;
+DKIM-Signature: v=3D1; a=3Drsa-sha256; s=3Dv1-rsa-20261204; d=3Dp0.local; c=
+=3Drelaxed/relaxed; r=3Dy;
+	h=3DSubject:To:From:Date:Message-ID; t=3D1796356529; bh=3DTEYI+5CNQfU08lt/=
+p5lEpSK
+	gSsNA+RC6jrxH0yUeei8=3D; b=3DhX+WW8ld+OxRXfNeRlDhGe4LvvjAK1n46ifT0wrNpdL0S=
+ir1EH
+	sN5x6H0ijPzvMfwdgBDSv8zAqz2UXMLZjNiM6pLmgRlcafd0jbazx60wEm2u34SyEoM8vqSeHL=
+W
+	1JfcFJtr7JcZoHsE2Fk7rism+EoEIu5r31J51YMmn09f61YFBCtKVu1GihFraP7AL4s2dfhHH/=
+t
+	DrluVwzBjB5EX55+TgLOYBMAZDj1zGgomHYycZMmd1qjy6xzlVj+m33bjO06W41Bxzf3NTcaZf=
+G
+	9IwD5a7Lg9hqprnOwwO/BFwq1zPcyvioSEr++4azfGcL9lTr79h8pehz5QCfbA5LRqQ=3D=3D;
+From: r5sender@p0.local
+To: r5target@p0.local
+Subject: R5-DSN-SUBMISSION
+
+
+--18edf0bee2a89845_f0565c25386ed6de_8e76f24822d73f75--
+
+=== RAW DSN SAVED len: 2494 ===
+Return-Path: <>
+Delivered-To: r5sender@p0.local
+X-Spam-Status: No
+From: "Mail Delivery Subsystem" <MAILER-DAEMON@localhost.local>
+To: r5sender@p0.local
+Auto-Submitted: auto-generated
+Message-ID: <18edf0c688699950.436150c79548ce65.d8e4e45532dc3a90@36f02d46f68f>
+Subject: Failed to deliver message
+Date: Fri, 4 Dec 2026 03:56:01 +0000
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type="delivery-status";
+ boundary="18edf0c68869ed8b_4dc5b192f3f80a2b_d8e4e45532dc3a90"
+
+--18edf0c68869ed8b_4dc5b192f3f80a2b_d8e4e45532dc3a90
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Your message could not be delivered to the following recipients:
+
+<r5target@p0.local> (host 'localhost' rejected command 'RCPT TO:<r5target@p=
+0.local>' with code 550 (5.5.0) 'This account is not authorized to receive =
+email.')
+
+
+--18edf0c68869ed8b_4dc5b192f3f80a2b_d8e4e45532dc3a90
+Content-Type: message/delivery-status; charset="utf-8"
+Content-Transfer-Encoding: 7bit
+
+Reporting-MTA: dns;36f02d46f68f
+Arrival-Date: Fri, 4 Dec 2026 03:56:01 +0000
+
+Final-Recipient: rfc822;r5target@p0.local
+Action: failed
+Status: 5.5.0
+Diagnostic-Code: smtp;550 This account is not authorized to receive email.
+Remote-MTA: dns;localhost
+
+
+--18edf0c68869ed8b_4dc5b192f3f80a2b_d8e4e45532dc3a90
+Content-Type: message/rfc822; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+DKIM-Signature: v=3D1; a=3Ded25519-sha256; s=3Dv1-ed25519-20261204; d=3Dp0.=
+local; c=3Drelaxed/relaxed; r=3Dy;
+	h=3DSubject:To:From:Date:Message-ID; t=3D1796356561; bh=3DTEYI+5CNQfU08lt/=
+p5lEpSK
+	gSsNA+RC6jrxH0yUeei8=3D; b=3DyG/GWakxSt/0W5s0ctjqZYXGmFZC4jQAnSygC+ZV4zvXh=
+/U7WC
+	NPa2msZWkDVRW0ipA6+EIwWuMhxZTzOu35CA=3D=3D;
+DKIM-Signature: v=3D1; a=3Drsa-sha256; s=3Dv1-rsa-20261204; d=3Dp0.local; c=
+=3Drelaxed/relaxed; r=3Dy;
+	h=3DSubject:To:From:Date:Message-ID; t=3D1796356561; bh=3DTEYI+5CNQfU08lt/=
+p5lEpSK
+	gSsNA+RC6jrxH0yUeei8=3D; b=3DCH35PMGOPQpHC80JoK5aoZkflca8cgbtvQeJuU2vNyGoU=
+Vu6Gi
+	f4GpjDluXFaWp+vT9UVy4FKaKEVgB/Wya30qXAtsAI5GxRdW1qQnvxXVpmzwFL6yuCsX7A+Fyc=
+K
+	0jOH21s3Kyx/J8vRvy0OSfXh0Db709vLfNgvN745TQNCbsnxjn4xO6Zak1+G4X40yilxOMpzPr=
+U
+	isXJvS5FqXb5rpY6zqxVeigdGiwtm3Eh9AZvhh7P/YD2BkqHHyWbt2/8a8XyakRJTR3dS4bftw=
+O
+	8nka/vWxEaMw/VG0TW4FeZwGF6tORDH3ngjNZAyVPN3rdP2TteL63/jAJd2z5TYtFKg=3D=3D;
+From: r5sender@p0.local
+To: r5target@p0.local
+Subject: R5-DSN-SUBMISSION
+
+
+--18edf0c68869ed8b_4dc5b192f3f80a2b_d8e4e45532dc3a90--
+
+RENEWAL DONE: 1
+TARGET STATE AFTER: ACTIVE
+TARGET SUBJECTS: []
+MARKER PORT25 INGESTED: False
+MARKER SUBMISSION INGESTED: False

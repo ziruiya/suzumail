@@ -1,0 +1,105 @@
+{
+ "viewport": {
+  "w": 1280,
+  "h": 900
+ },
+ "docHeight": 1040,
+ "items": [
+  {
+   "tag": "A",
+   "cls": "btn btn-primary header-login",
+   "text": "登录",
+   "disabled": null,
+   "box": {
+    "x": 1126,
+    "y": 12,
+    "w": 82,
+    "h": 48
+   }
+  },
+  {
+   "tag": "DIV",
+   "cls": "card result-card",
+   "text": "邮箱地址\nr5ui02@nopei.com\n到期日\n2027-01-04 13:07 JST\n适用月租\n¥9.90（按现行价表）",
+   "disabled": null,
+   "box": {
+    "x": 360,
+    "y": 135,
+    "w": 560,
+    "h": 150
+   }
+  },
+  {
+   "tag": "DIV",
+   "cls": "notice danger",
+   "text": "该邮箱正在执行删除处理，暂不可续租。删除处理完成或解除后即可续租。",
+   "disabled": null,
+   "box": {
+    "x": 360,
+    "y": 301,
+    "w": 560,
+    "h": 46
+   }
+  },
+  {
+   "tag": "BUTTON",
+   "cls": "term-card selected",
+   "text": "月租\n1 个月\n¥9.90",
+   "disabled": true,
+   "box": {
+    "x": 360,
+    "y": 420,
+    "w": 274,
+    "h": 106
+   }
+  },
+  {
+   "tag": "BUTTON",
+   "cls": "term-card",
+   "text": "季租\n3 个月 · 省 5%\n¥28.22",
+   "disabled": true,
+   "box": {
+    "x": 646,
+    "y": 420,
+    "w": 274,
+    "h": 106
+   }
+  },
+  {
+   "tag": "BUTTON",
+   "cls": "term-card",
+   "text": "半年\n6 个月 · 省 10%\n¥53.46",
+   "disabled": true,
+   "box": {
+    "x": 360,
+    "y": 538,
+    "w": 274,
+    "h": 106
+   }
+  },
+  {
+   "tag": "BUTTON",
+   "cls": "term-card",
+   "text": "三年\n36 个月 · 省 20%\n¥285.12",
+   "disabled": true,
+   "box": {
+    "x": 646,
+    "y": 538,
+    "w": 274,
+    "h": 106
+   }
+  },
+  {
+   "tag": "BUTTON",
+   "cls": "btn btn-primary btn-large btn-block",
+   "text": "确认续租并付款 · ¥9.90",
+   "disabled": true,
+   "box": {
+    "x": 360,
+    "y": 690,
+    "w": 560,
+    "h": 52
+   }
+  }
+ ]
+}

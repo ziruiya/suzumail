@@ -95,7 +95,9 @@ def test_0021_migrates_existing_owner_and_restores_principal_uniqueness(tmp_path
     before = dict(conn.execute("SELECT * FROM mail_accounts").fetchone())
     monkeypatch.setattr(db, "MIGRATIONS_DIR", original)
     # R3: 0022 (deletion execution_state widening) applies in the same pass.
-    assert db.migrate(conn) == ["0021_sales06_r2", "0022_sales06_r3", "0023_sales06_r4"]
+    # R5: 0024 (remote-op termination evidence registry) joins it.
+    assert db.migrate(conn) == ["0021_sales06_r2", "0022_sales06_r3", "0023_sales06_r4",
+                                "0024_sales06_r5"]
     assert dict(conn.execute("SELECT * FROM mail_accounts").fetchone()) == before
     assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
     assert lifecycle.list_deletion_manifest(conn)[0]["former_principal_id"] == "principal"
@@ -129,6 +131,14 @@ def test_remote_claim_expiry_and_epoch(conn, active):
 
 
 def test_renewal_timeout_after_remote_apply_reconciles_without_second_write(conn, active, monkeypatch):
+    # SALES-06 R5 / M-03-R1-R1-R1: rewritten — the R2 ending (a
+    # target-state readback auto-converging the op through reconcile's
+    # READY return) is the bypass the R4 verdict ordered sealed: the
+    # readback proves the remote state matches the plan, not that the
+    # old executor has terminated. The op now parks in MANUAL with the
+    # observation recorded, the job waits in MANUAL_REVIEW, and only
+    # an operator resolution consuming a registered termination record
+    # converges the business state — still without a second write.
     _, client, account = active
     now, _ = _advance(conn, active, 1)
     order = _renewal(conn, account, now)
@@ -145,10 +155,31 @@ def test_renewal_timeout_after_remote_apply_reconciles_without_second_write(conn
     assert lifecycle.run_due_renewals(conn, client, "initial", now, DOMAIN) == 0
     op = remote_ops.pending(conn, account["id"])
     assert op["state"] == "UNKNOWN"
-    assert lifecycle.run_due_renewals(conn, client, "second", now + timedelta(seconds=30), DOMAIN) == 1
+    assert lifecycle.run_due_renewals(conn, client, "second", now + timedelta(seconds=30), DOMAIN) == 0
     assert calls == [account["stalwart_principal_id"]]
+    op = remote_ops.pending(conn, account["id"])
+    assert op["state"] == "MANUAL"
+    job = conn.execute("SELECT * FROM renewal_jobs WHERE order_id=?", (order,)).fetchone()
+    assert job["job_status"] == "MANUAL_REVIEW"
+    resolved_at = now + timedelta(seconds=60)
+    record_id = remote_ops.record_op_termination(
+        conn, op["id"], kind="TERMINATED",
+        detail="worker 'initial' confirmed exited; write observed applied",
+        recorded_by="ops-lead", expected_executor=op["executor"],
+        expected_epoch=op["execution_epoch"], now=resolved_at,
+    )
+    result = lifecycle.resolve_remote_op(
+        conn, op["id"], operator="ops-lead", executor=op["executor"],
+        execution_epoch=op["execution_epoch"],
+        evidence={"terminal_state": "APPLIED", "termination_record_id": record_id},
+        now=resolved_at, domain=DOMAIN,
+    )
+    assert result["ok"] and result["state"] == "DONE"
+    assert calls == [account["stalwart_principal_id"]]  # still no second write
     assert remote_ops.pending(conn, account["id"]) is None
     assert lifecycle._latest_subscription(conn, account["id"])["order_id"] == order
+    job = conn.execute("SELECT * FROM renewal_jobs WHERE order_id=?", (order,)).fetchone()
+    assert job["job_status"] == "SUCCEEDED"
 
 
 def test_deletion_crash_after_remote_purge_is_settled_once(conn, active, monkeypatch):

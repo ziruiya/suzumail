@@ -1,0 +1,16 @@
+PROVISIONED r5sendb pid=d
+PROVISIONED r5tgtb pid=e
+TARGET STATE: SUSPENDED
+SENDER INBOX BASELINE: []
+SMTP port=1467 marker=R5-DSN-SUBMISSION: ERROR SMTPServerDisconnected: Connection unexpectedly closed
+SMTP port=10026 marker=R5-DSN-PORT25: ['STARTTLS ok', 'sendmail refused={}']
+POLL DONE. sender inbox subjects: ['Failed to deliver message']
+=== DSN CANDIDATE ===
+SUBJECT: Failed to deliver message
+FROM: [{'name': 'Mail Delivery Subsystem', 'email': 'MAILER-DAEMON@localhost.local'}]
+TEXT: Your message could not be delivered to the following recipients:
+
+<r5tgtb@p0.local> (host 'localhost' rejected command 'RCPT TO:<r5tgtb@p0.local>' with code 550 (5.5.0) 'This account is not authorized to receive email.')
+
+
+RESULT: DSN_FOUND

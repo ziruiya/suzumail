@@ -44,7 +44,7 @@ def test_0023_unique_index_covers_manual(tmp_path, monkeypatch):
     ).fetchone()["sql"]
     assert "MANUAL" not in sql_before
     monkeypatch.setattr(db, "MIGRATIONS_DIR", original)
-    assert db.migrate(conn) == ["0023_sales06_r4"]
+    assert db.migrate(conn) == ["0023_sales06_r4", "0024_sales06_r5"]
     sql_after = conn.execute(
         "SELECT sql FROM sqlite_master WHERE name='idx_account_remote_ops_pending'"
     ).fetchone()["sql"]
@@ -82,57 +82,85 @@ _EVIDENCE = {
 }
 
 
+def _termination_record(conn, op, now=START):
+    return remote_ops.record_op_termination(
+        conn, op["id"], kind="TERMINATED",
+        detail="executor process confirmed exited; outcome verified by operator",
+        recorded_by="ops-lead", expected_executor=op["executor"],
+        expected_epoch=op["execution_epoch"], now=now,
+    )
+
+
 def test_m03_resolve_manual_hard_gate(conn, active):
+    # R5 / M-03-R1-R1-R1: rewritten — the R4 gate accepted self-filled
+    # readback text as termination evidence, which the R4 verdict
+    # rejected. Resolution now runs through lifecycle.resolve_remote_op
+    # (UNKNOWN/MANUAL unified) and the only admissible evidence is a
+    # registered termination record, consumed on use.
     _, client, account = active
     op = _manual_op(conn, client, account)
-    base = dict(op_id=op["id"], operator="ops-lead", executor=op["executor"],
-                execution_epoch=op["execution_epoch"], evidence=dict(_EVIDENCE),
-                now=START)
-    # Wrong executor / wrong generation / incomplete evidence: the op
-    # must stay MANUAL and keep blocking, every time.
-    assert remote_ops.resolve_manual(conn, **{**base, "executor": "someone-else"}) \
+    base = dict(operator="ops-lead", executor=op["executor"],
+                execution_epoch=op["execution_epoch"], now=START)
+    # Self-filled evidence (the R4 shape) names no registered record.
+    assert lifecycle.resolve_remote_op(conn, op["id"], **{**base, "evidence": dict(_EVIDENCE)}) \
+        == {"ok": False, "blocked_reason": "TERMINATION_RECORD_NOT_FOUND"}
+    record_id = _termination_record(conn, op)
+    good = {"terminal_state": "NOT_APPLIED", "termination_record_id": record_id}
+    # Wrong executor / wrong generation / bad terminal state / blank
+    # operator: the op must stay MANUAL and keep blocking, every time.
+    assert lifecycle.resolve_remote_op(conn, op["id"], **{**base, "executor": "someone-else", "evidence": good}) \
         == {"ok": False, "blocked_reason": "EXECUTOR_MISMATCH"}
-    assert remote_ops.resolve_manual(conn, **{**base, "execution_epoch": op["execution_epoch"] + 1}) \
+    assert lifecycle.resolve_remote_op(conn, op["id"], **{**base, "execution_epoch": op["execution_epoch"] + 1, "evidence": good}) \
         == {"ok": False, "blocked_reason": "EPOCH_MISMATCH"}
-    assert remote_ops.resolve_manual(conn, **{**base, "evidence": {"terminal_state": "NOT_APPLIED"}}) \
-        == {"ok": False, "blocked_reason": "EVIDENCE_INCOMPLETE"}
-    assert remote_ops.resolve_manual(conn, **{**base, "evidence": {**_EVIDENCE, "terminal_state": "MAYBE"}}) \
+    assert lifecycle.resolve_remote_op(conn, op["id"], **{**base, "evidence": {**good, "terminal_state": "MAYBE"}}) \
         == {"ok": False, "blocked_reason": "EVIDENCE_TERMINAL_STATE_INVALID"}
-    assert remote_ops.resolve_manual(conn, **{**base, "operator": " "}) \
+    assert lifecycle.resolve_remote_op(conn, op["id"], **{**base, "operator": " ", "evidence": good}) \
         == {"ok": False, "blocked_reason": "OPERATOR_MISSING"}
     assert remote_ops.get_op(conn, op["id"])["state"] == "MANUAL"
     assert remote_ops.claim(conn, account["id"], "RENEWAL_APPLY", "o1", "w", START, {}) is None
     rejected = conn.execute(
         "SELECT COUNT(*) c FROM audit_events "
-        "WHERE event_type='REMOTE_OP_MANUAL_RESOLUTION_REJECTED'"
+        "WHERE event_type='REMOTE_OP_RESOLUTION_REJECTED'"
     ).fetchone()["c"]
     assert rejected == 5
-    # Correct binding + evidence: NOT_APPLIED converges to FAILED and
-    # releases the mutual exclusion for a fresh generation.
-    result = remote_ops.resolve_manual(conn, **base)
+    # The failed attempts did not consume the record: the correctly
+    # bound resolution still succeeds — NOT_APPLIED converges to
+    # FAILED and releases the mutual exclusion for a fresh generation.
+    result = lifecycle.resolve_remote_op(conn, op["id"], **{**base, "evidence": good})
     assert result["ok"] and result["state"] == "FAILED"
     assert remote_ops.pending(conn, account["id"]) is None
     assert remote_ops.claim(conn, account["id"], "RENEWAL_APPLY", "o1", "w", START, {}) is not None
     resolved = conn.execute(
-        "SELECT detail_json FROM audit_events WHERE event_type='REMOTE_OP_MANUAL_RESOLVED'"
+        "SELECT detail_json FROM audit_events WHERE event_type='REMOTE_OP_RESOLVED'"
     ).fetchone()
     assert resolved is not None
+    # The consumed record can never release a second operation.
+    op2 = remote_ops.pending(conn, account["id"])
+    remote_ops.update(conn, op2, "MANUAL", START)
+    assert lifecycle.resolve_remote_op(
+        conn, op2["id"], operator="ops-lead", executor=op2["executor"],
+        execution_epoch=op2["execution_epoch"], evidence=good, now=START,
+    ) == {"ok": False, "blocked_reason": "TERMINATION_RECORD_MISMATCH"}
 
 
-def test_m03_resolve_manual_applied_converges_done(conn, active):
+def test_m03_applied_without_business_context_is_refused(conn, active):
+    # R5: an APPLIED resolution must converge the business state, not
+    # merely close the op record (the R4 behaviour the verdict
+    # rejected). The synthetic op's ref names no real subscription,
+    # so the resolution is refused BEFORE the record is consumed —
+    # the proof survives for a corrected attempt.
     _, client, account = active
     op = _manual_op(conn, client, account)
-    result = remote_ops.resolve_manual(
+    record_id = _termination_record(conn, op)
+    result = lifecycle.resolve_remote_op(
         conn, op["id"], operator="ops-lead", executor=op["executor"],
         execution_epoch=op["execution_epoch"],
-        evidence={**_EVIDENCE, "terminal_state": "APPLIED"}, now=START,
+        evidence={"terminal_state": "APPLIED", "termination_record_id": record_id},
+        now=START,
     )
-    assert result["ok"] and result["state"] == "DONE"
-    # Resolving a non-MANUAL op is refused.
-    assert remote_ops.resolve_manual(
-        conn, op["id"], operator="ops-lead", executor=op["executor"],
-        execution_epoch=op["execution_epoch"], evidence=dict(_EVIDENCE), now=START,
-    ) == {"ok": False, "blocked_reason": "OP_NOT_MANUAL"}
+    assert result == {"ok": False, "blocked_reason": "STATE_CHANGED"}
+    assert remote_ops.get_op(conn, op["id"])["state"] == "MANUAL"
+    assert remote_ops.find_op_termination_record(conn, record_id)["consumed_at"] is None
 
 
 # ---------------------------------------------------------------- M-04
@@ -152,36 +180,60 @@ def _manual_case(conn, active):
 
 
 def test_m04_release_gate_and_reexecution(conn, active):
+    # R5 / M-04-R1-R1-R1: the PRESENT release now reuses the M-03
+    # termination-evidence hard gate — a registered record bound to
+    # the delete operation, consumed on release. A self-filled
+    # "delete_terminated" flag is not evidence, and the generic op
+    # resolver refuses DELETION_EXECUTE ops outright (no bypass
+    # around the case-bound entry).
     emulator, client, account = active
     now, case = _manual_case(conn, active)
     pid = account["stalwart_principal_id"]
-    evidence = {
-        "principal_state": "PRESENT",
-        "source": "x:Account/get readback via recovery admin",
-        "observed_at": utc_iso(now),
-        "delete_terminated": True,
-    }
+    op = remote_ops.pending(conn, account["id"])
+    assert op["op_kind"] == "DELETION_EXECUTE"
     base = dict(operator="ops-lead", executor=case["executor"],
-                execution_epoch=case["execution_epoch"], evidence=evidence, now=now)
+                execution_epoch=case["execution_epoch"], now=now)
     # Wrong generation: nothing lifts.
     assert lifecycle.resolve_deletion_case(
-        conn, client, case["id"], **{**base, "execution_epoch": case["execution_epoch"] + 1},
+        conn, client, case["id"],
+        **{**base, "execution_epoch": case["execution_epoch"] + 1,
+           "evidence": {"principal_state": "PRESENT", "termination_record_id": "x"}},
     ) == {"ok": False, "blocked_reason": "EPOCH_MISMATCH"}
     assert remote_ops.deletion_in_execution(conn, account["id"])
-    # Evidence disagrees with the live readback (address still
-    # tampered): refused, protection intact.
-    assert lifecycle.resolve_deletion_case(conn, client, case["id"], **base) \
-        == {"ok": False, "blocked_reason": "EVIDENCE_MISMATCH"}
-    assert remote_ops.deletion_in_execution(conn, account["id"])
-    # Without termination evidence the PRESENT path stays shut.
+    # Without a registered termination record the PRESENT path stays shut.
     assert lifecycle.resolve_deletion_case(
         conn, client, case["id"],
-        **{**base, "evidence": {k: v for k, v in evidence.items() if k != "delete_terminated"}},
+        **{**base, "evidence": {"principal_state": "PRESENT", "delete_terminated": True,
+                                "source": "readback", "observed_at": utc_iso(now)}},
     ) == {"ok": False, "blocked_reason": "TERMINATION_EVIDENCE_MISSING"}
-    # Repair the principal identity; the bound release now succeeds.
+    assert remote_ops.deletion_in_execution(conn, account["id"])
+    # The generic resolver cannot touch a deletion op at all.
+    assert lifecycle.resolve_remote_op(
+        conn, op["id"], operator="ops-lead", executor=op["executor"],
+        execution_epoch=op["execution_epoch"],
+        evidence={"terminal_state": "NOT_APPLIED", "termination_record_id": "x"},
+        now=now,
+    ) == {"ok": False, "blocked_reason": "DELETION_OP_REQUIRES_CASE_RESOLUTION"}
+    # Register the termination proof against the delete operation.
+    record_id = remote_ops.record_op_termination(
+        conn, op["id"], kind="TERMINATED",
+        detail="delete executor confirmed exited; no purge in flight",
+        recorded_by="ops-lead", expected_executor=case["executor"],
+        expected_epoch=case["execution_epoch"], now=now,
+    )
+    evidence = {"principal_state": "PRESENT", "termination_record_id": record_id}
+    # Evidence disagrees with the live readback (address still
+    # tampered): refused, protection intact, record NOT consumed.
+    assert lifecycle.resolve_deletion_case(conn, client, case["id"], **{**base, "evidence": evidence}) \
+        == {"ok": False, "blocked_reason": "EVIDENCE_MISMATCH"}
+    assert remote_ops.deletion_in_execution(conn, account["id"])
+    assert remote_ops.find_op_termination_record(conn, record_id)["consumed_at"] is None
+    # Repair the principal identity; the bound release now succeeds
+    # and consumes the record.
     emulator.raw_account(pid)["emailAddress"] = ADDRESS
-    result = lifecycle.resolve_deletion_case(conn, client, case["id"], **base)
+    result = lifecycle.resolve_deletion_case(conn, client, case["id"], **{**base, "evidence": evidence})
     assert result == {"ok": True, "resolution": "RELEASED"}
+    assert remote_ops.find_op_termination_record(conn, record_id)["consumed_at"] is not None
     settled = conn.execute("SELECT * FROM deletion_cases WHERE id=?", (case["id"],)).fetchone()
     assert settled["status"] == "APPROVED"
     assert settled["execution_state"] == "NONE"

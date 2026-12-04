@@ -1,0 +1,4 @@
+OK r5ui01-deletion-executing: marker "正在执行删除处理" rendered; layout items=8
+OK r5ui02-deletion-unknown: marker "正在执行删除处理" rendered; layout items=8
+OK r5ui03-deletion-manual: marker "正在执行删除处理" rendered; layout items=8
+OK r5ui04-suspended-restore-start: marker "预计恢复起算" rendered; layout items=8
