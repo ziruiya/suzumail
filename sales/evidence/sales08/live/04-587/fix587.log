@@ -1,0 +1,12 @@
+query listeners: (200, '{"methodResponses":[["x:NetworkListener/query",{"accountId":"d333333","queryState":"n","canCalculateChanges":true,"position":0,"ids":["jrvnpc2cahqb","jrvnpc2cahab","jrvnpc2cagqb","jrvnpc2cagab","jrvnpc2cafqb","jrvnpc2cafab","jrvnpc2aaeqb"]},"q"]],"sessionState":"2c248be3"}')
+get listeners: (200, '{"methodResponses":[["x:NetworkListener/get",{"accountId":"d333333","list":[{"name":"http","bind":{"[::]:8080":true},"protocol":"http","overrideProxyTrustedNetworks":{},"socketBacklog":1024,"socketNoDelay":true,"socketReceiveBufferSize":null,"socketReuseAddress":true,"socketReusePort":true,"socketSendBufferSize":null,"socketTosV4":null,"socketTtl":null,"useTls":true,"tlsDisableCipherSuites":{},"tlsDisableProtocols":{},"tlsIgnoreClientOrder":true,"implicitTls":false,"tlsTimeout":60000,"maxConnections":null,"id":"jrvnpc2cahqb"},{"name":"https","bind":{"[::]:443":true},"protocol":"http","overrideProxyTrustedNetworks":{},"socketBacklog":1024,"socketNoDelay":true,"socketReceiveBufferSize":null,"socketReuseAddress":true,"socketReusePort":true,"socketSendBufferSize":null,"socketTosV4":null,"socketTtl":null,"useTls":true,"tlsDisableCipherSuites":{},"tlsDisableProtocols":{},"tlsIgnoreClientOrder":true,"implicitTls":true,"tlsTimeout":60000,"maxConnections":null,"id":"jrvnpc2cahab"},{"name":"sieve","bind":{"[::]:4190":true},"protocol":"manageSieve","overrideProxyTrustedNetworks":{},"socketBacklog":1024,"socketNoDelay":true,"socketReceiveBufferSize":null,"socketReuseAddress":true,"socketReusePort":true,"socketSendBufferSize":null,"socketTosV4":null,"socketTtl":null,"useTls":true,"tlsDisableCipherSuites":{},"tlsDisableProtocols":{},"tlsIgnoreClientOrder":true,"implicitTls":false,"tlsTimeout":60000,"maxConnections":null,"id":"jrvnpc2cagqb"},{"name":"pop3s","bind":{"[::]:995":true},"protoco')
+create 587 listener: (200, '{"methodResponses":[["x:NetworkListener/set",{"accountId":"d333333","notCreated":{"n":{"type":"invalidPatch","description":"Invalid value for object property","properties":["bind"]}}},"s"]],"sessionState":"2c248be3"}')
+Traceback (most recent call last):
+  File "/work/scripts/fix587.py", line 18, in <module>
+    s=socket.create_connection(("s08a-stalwart",587),timeout=10); f=s.makefile("rb")
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/socket.py", line 865, in create_connection
+    raise exceptions[0]
+  File "/usr/local/lib/python3.12/socket.py", line 850, in create_connection
+    sock.connect(sa)
+ConnectionRefusedError: [Errno 111] Connection refused

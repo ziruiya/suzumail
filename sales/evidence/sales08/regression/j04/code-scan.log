@@ -1,0 +1,24 @@
+== grep -ri xboard sales_api/ (expect 0) ==
+0
+== trial/gift/free-activation scan ==
+1
+== pricing floors ==
+22:TIER_BASE_MINOR: dict[str, int] = {
+23-    "len1_digit": 19900,
+24-    "len1_alpha": 12900,
+25-    "len2_digit": 7900,
+26-    "len2_alpha": 4900,
+27-    "len2_mixed": 3900,
+28-    "len3": 2900,
+29-    "len4": 1900,
+30-    "len5plus": 990,
+31-}
+32-
+33-# 租期：term_code -> (months, discount_bps)
+34-TERM_DATA: dict[str, tuple[int, int]] = {
+--
+67:TIER_MINIMUM_MONTHS: dict[str, int] = {code: 1 for code in TIER_BASE_MINOR}
+68-
+== separate sqlite DB (own connect/migrate, no external user sync) ==
+30:def connect(db_path: str | Path) -> sqlite3.Connection:
+0

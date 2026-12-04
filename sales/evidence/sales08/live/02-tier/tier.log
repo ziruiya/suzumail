@@ -1,0 +1,50 @@
+{"tag": "peer sales tier at start", "status": "PASS", "detail": "tier=L1 created_at=2026-12-04T11:57:25.076205+00:00 status=ACTIVE"}
+{"tag": "TIERS table (sales code)", "status": "PASS", "detail": "{\"L1\": {\"min_age_days\": 0, \"daily\": 50, \"hourly\": 20, \"per_message_recipients\": 20, \"per_minute_sustained\": 5, \"burst\": 20}, \"L2\": {\"min_age_days\": 7, \"daily\": 200, \"hourly\": 50, \"per_message_recipients\": 50, \"per_minute_sustained\": 10, \"burst\": 50}, \"L3\": {\"min_age_days\": 30, \"daily\": 500, \"hourly\": 100, \"per_message_recipients\": 50, \"per_minute_sustained\": 20, \"burst\": 50}}"}
+{"tag": "remote account limit-related keys", "status": "INFO", "detail": "keys=['maxdiskquota', 'quotas', 'useddiskquota']"}
+{"tag": "remote account disk quota", "status": "INFO", "detail": "quota=20000000000"}
+{"tag": "extra recipients provisioned", "status": "PASS", "detail": "total_recipients=21"}
+{"tag": "L1 per-message 21 recipients (limit=20) result", "status": "INFO", "detail": "ACCEPTED_ALL"}
+send_one 8 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 9 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 10 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 11 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 12 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 13 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 14 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 15 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 21 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 22 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 23 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 24 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 25 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 26 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 27 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 28 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 29 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 30 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 42 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 43 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 44 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 45 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 46 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 47 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 48 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 49 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 50 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 51 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+{"tag": "L1 counting: 51 individual sends attempted (daily limit=50, hourly=20)", "status": "INFO", "detail": "accepted=23/51"}
+{"tag": "tier promotion evaluate", "status": "PASS", "detail": "outcome=promoted tier=L2"}
+{"tag": "remote account object before vs after promotion", "status": "INFO", "detail": "sha_before=260dbe1100e7530d sha_after=372e7809f28ebd3d identical=False"}
+{"tag": "after L2 promotion: 21-recipient message result", "status": "INFO", "detail": "PARTIAL refused={'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}"}
+send_one 52 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 53 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 54 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 55 ERROR SMTPRecipientsRefused: {'s08hero@s08.local': (452, b'4.4.5 Rate limit exceeded, try again later.')}
+send_one 56 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 57 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 58 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 59 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 60 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+send_one 61 ERROR SMTPServerDisconnected: Connection unexpectedly closed
+{"tag": "after L2 promotion: 10 more sends", "status": "INFO", "detail": "accepted=0/10 (cumulative today would be 61 > L1 daily 50, < L2 daily 200)"}
+== TIER probe done: 11 cells, 0 FAIL (verdict in SUMMARY) ==

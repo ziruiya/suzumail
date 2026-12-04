@@ -1,0 +1,63 @@
+{"tag": "authority path", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "authority initialized", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "domain created", "status": "PASS", "detail": "s08.local"}
+{"tag": "inventory sync", "status": "PASS", "detail": "ok"}
+Traceback (most recent call last):
+  File "/work/scripts/e2e.py", line 230, in <module>
+    if __name__=="__main__": sys.exit(main())
+                                      ^^^^^^
+  File "/work/scripts/e2e.py", line 104, in main
+    jar=http.cookiejar.CookieJar(); opener=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        ^^^^^^^^^^^^^^
+AttributeError: 'function' object has no attribute 'cookiejar'
+{"tag": "authority path", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "authority initialized", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "domain exists", "status": "PASS", "detail": "s08.local"}
+{"tag": "inventory sync", "status": "PASS", "detail": "ok"}
+{"tag": "HTTP session", "status": "PASS", "detail": "http=200 b'{\"authenticated_checkout\":false}'"}
+{"tag": "HTTP availability hero (before)", "status": "INFO", "detail": "http=200 b'{\"status\":\"available\",\"name\":\"s08hero\",\"address\":\"s08hero@nopei.com\",\"monthly_minor\":990,\"feature_kind\":\"none\",\"minimum_term_months\":1,\"terms\":[{\"term_code\":\"month\",\"months\":1,\"discount_bps\":10000,\"total_minor\":990},{\"term_code\":\"quarter\",\"months\":3,\"discount_bps\":9500,\"total_minor\":2822},{\"term_cod'"}
+{"tag": "HTTP availability reserved 'admin'", "status": "INFO", "detail": "http=200 b'{\"status\":\"occupied\",\"name\":\"admin\"}'"}
+{"tag": "HTTP recovery-verification start", "status": "PASS", "detail": "http=200 b'{\"identity_id\":\"17b373448c54496baf5f84346423c526\",\"verified\":false}'"}
+{"tag": "verification token read from outbox (test-stack readback)", "status": "PASS", "detail": "token_len=43"}
+{"tag": "HTTP recovery-verification confirm", "status": "PASS", "detail": "http=200 b'{\"identity_id\":\"17b373448c54496baf5f84346423c526\",\"verified\":true}'"}
+{"tag": "HTTP create order", "status": "PASS", "detail": "http=200 b'{\"order_no\":\"SM05C95D69FCBBEFE73611C0988D1424F5\",\"order_type\":\"PURCHASE\",\"name\":\"s08hero\",\"address\":\"s08hero@nopei.com\",\"amount_minor\":990,\"currency\":\"CNY\",\"duration_months\":1,\"state\":\"unpaid\",\"order_status\":\"PENDING_PAYMENT\",\"payment_status\":\"UNPAID\",\"fulfillment_status\":\"NOT_STARTED\",\"refund_status\":\"NONE\",\"payment_deadline\":\"2026-12-04T12:08:00.040457+00:00\",\"paid_at\":null,\"claim_expires_at\":\"2'"}
+{"tag": "order_no", "status": "PASS", "detail": "{\"order_no\": \"SM05C95D69FCBBEFE73611C0988D1424F5\", \"order_type\": \"PURCHASE\", \"name\": \"s08hero\", \"address\": \"s08hero@nopei.com\", \"amount_minor\": 990, \"currency\": \"CNY\", \"duration_months\": 1, \"state\": \"unpaid\", \"order_status\": \"PENDING_PAYMENT\", \"payment_status\": \"UNPAID\", \"fulfillment_status\": \"NOT_STARTED\", \"refund_status\": \"NONE\", \"payment_deadline\": \"2026-12-04T12:08:00.040457+00:00\", \"paid_at\":"}
+{"tag": "HTTP payment attempt (mock gateway mapi, real sign)", "status": "PASS", "detail": "http=200 b'{\"attempt_id\":\"e56d6ddf114c47eb97c4bd20c562e020\",\"status\":\"SUBMITTED\",\"pay_kind\":\"payurl\",\"pay_target\":\"/mock-cashier/SM05C95D69FCBBEFE73611C0988D1424F5\",\"out_trade_no\":\"SM05C95D69FCBBEFE73611C0988D1424F5\"}'"}
+Traceback (most recent call last):
+  File "/work/scripts/e2e.py", line 231, in <module>
+    if __name__=="__main__": sys.exit(main())
+                                      ^^^^^^
+  File "/work/scripts/e2e.py", line 129, in main
+    ev("attempt readback","PASS",f"out_trade_no={att['out_trade_no']} gateway_trade_no={att.get('gateway_trade_no')} amount_minor={orow['amount_minor']} status={orow['status']}")
+                                                                                                                                                                 ~~~~^^^^^^^^^^
+KeyError: 'status'
+=== RUN2 ===
+{"tag": "authority path", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "authority initialized", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "domain exists", "status": "PASS", "detail": "s08.local"}
+{"tag": "inventory sync", "status": "PASS", "detail": "ok"}
+{"tag": "HTTP session", "status": "PASS", "detail": "http=200 b'{\"authenticated_checkout\":false}'"}
+{"tag": "HTTP availability hero (before)", "status": "INFO", "detail": "http=200 b'{\"status\":\"available\",\"name\":\"s08hero\",\"address\":\"s08hero@nopei.com\",\"monthly_minor\":990,\"feature_kind\":\"none\",\"minimum_term_months\":1,\"terms\":[{\"term_code\":\"month\",\"months\":1,\"discount_bps\":10000,\"total_minor\":990},{\"term_code\":\"quarter\",\"months\":3,\"discount_bps\":9500,\"total_minor\":2822},{\"term_cod'"}
+{"tag": "HTTP availability reserved 'admin'", "status": "INFO", "detail": "http=200 b'{\"status\":\"occupied\",\"name\":\"admin\"}'"}
+{"tag": "HTTP recovery-verification start", "status": "PASS", "detail": "http=200 b'{\"identity_id\":\"2c2ab42359ee4cedb0504f786c4ebbb9\",\"verified\":false}'"}
+{"tag": "verification token read from outbox (test-stack readback)", "status": "PASS", "detail": "token_len=43"}
+{"tag": "HTTP recovery-verification confirm", "status": "PASS", "detail": "http=200 b'{\"identity_id\":\"2c2ab42359ee4cedb0504f786c4ebbb9\",\"verified\":true}'"}
+{"tag": "HTTP create order", "status": "PASS", "detail": "http=200 b'{\"order_no\":\"SM834F270E8E32C4A400BE8F3EDF7D34FE\",\"order_type\":\"PURCHASE\",\"name\":\"s08hero\",\"address\":\"s08hero@nopei.com\",\"amount_minor\":990,\"currency\":\"CNY\",\"duration_months\":1,\"state\":\"unpaid\",\"order_status\":\"PENDING_PAYMENT\",\"payment_status\":\"UNPAID\",\"fulfillment_status\":\"NOT_STARTED\",\"refund_status\":\"NONE\",\"payment_deadline\":\"2026-12-04T12:09:20.026899+00:00\",\"paid_at\":null,\"claim_expires_at\":\"2'"}
+{"tag": "order_no", "status": "PASS", "detail": "{\"order_no\": \"SM834F270E8E32C4A400BE8F3EDF7D34FE\", \"order_type\": \"PURCHASE\", \"name\": \"s08hero\", \"address\": \"s08hero@nopei.com\", \"amount_minor\": 990, \"currency\": \"CNY\", \"duration_months\": 1, \"state\": \"unpaid\", \"order_status\": \"PENDING_PAYMENT\", \"payment_status\": \"UNPAID\", \"fulfillment_status\": \"NOT_STARTED\", \"refund_status\": \"NONE\", \"payment_deadline\": \"2026-12-04T12:09:20.026899+00:00\", \"paid_at\":"}
+{"tag": "HTTP payment attempt (mock gateway mapi, real sign)", "status": "PASS", "detail": "http=200 b'{\"attempt_id\":\"fcdfedc84f6f430c94432e919b88aff5\",\"status\":\"SUBMITTED\",\"pay_kind\":\"payurl\",\"pay_target\":\"/mock-cashier/SM834F270E8E32C4A400BE8F3EDF7D34FE\",\"out_trade_no\":\"SM834F270E8E32C4A400BE8F3EDF7D34FE\"}'"}
+{"tag": "attempt readback", "status": "PASS", "detail": "out_trade_no=SM834F270E8E32C4A400BE8F3EDF7D34FE gateway_trade_no=MOCK000000000001 amount_minor=990 order_status=PENDING_PAYMENT payment_status=UNPAID"}
+{"tag": "notify WRONG SIGN -> fail", "status": "PASS", "detail": "http=200 body=b'fail'"}
+{"tag": "notify WRONG AMOUNT (signed) -> fail", "status": "PASS", "detail": "http=200 body=b'fail'"}
+{"tag": "notify WRONG PID (signed) -> fail", "status": "PASS", "detail": "http=200 body=b'fail'"}
+{"tag": "order still unpaid after bad notifies", "status": "PASS", "detail": "UNPAID"}
+{"tag": "notify CORRECT -> success", "status": "PASS", "detail": "http=200 body=b'success'"}
+{"tag": "notify DUPLICATE -> success (idempotent)", "status": "PASS", "detail": "http=200 body=b'success'"}
+{"tag": "order PAID readback", "status": "PASS", "detail": "PAID/PROVISIONING"}
+Traceback (most recent call last):
+  File "/work/scripts/e2e.py", line 231, in <module>
+    if __name__=="__main__": sys.exit(main())
+                                      ^^^^^^
+  File "/work/scripts/e2e.py", line 146, in main
+    job=conn.execute("SELECT * FROM provisioning_jobs WHERE order_no=?",(order_no,)).fetchone()
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+sqlite3.OperationalError: no such column: order_no

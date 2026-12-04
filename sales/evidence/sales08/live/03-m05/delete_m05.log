@@ -1,0 +1,13 @@
+{"tag": "DELETION_PENDING state", "status": "PASS", "detail": "DELETION_PENDING counts={'grace': 1, 'suspended': 1, 'deletion_pending': 1, 'failed': 0, 'tier': {'promoted': 0, 'blocked': 0, 'failed': 0}}"}
+{"tag": "deletion case created", "status": "PASS", "detail": "[{\"id\": \"71a8b374923347fc9ff65daec089931b\", \"account_id\": \"fbed64cacc3d47e3b755447ec1c33f6b\", \"normalized_address\": \"s08hero\", \"stalwart_principal_id\": \"b\", \"status\": \"PENDING\", \"blocked_reason\": null, \"created_at\": \"2026-12-04T12:09:49.375638+00:00\", \"decided_by\": null, \"decided_at\": null, \"executed_at\": null, \"purge_verified_at\": null, \"execution_state\": \"NONE\", \"executor\": null, \"execution_epoch\": 0, \"execution_started_at\": null}]"}
+{"tag": "deletion approved", "status": "PASS", "detail": "71a8b374923347fc9ff65daec089931b"}
+{"tag": "execute_deletion", "status": "PASS", "detail": "{\"ok\": true, \"blocked_reason\": null}"}
+{"tag": "sales account DELETED", "status": "PASS", "detail": "DELETED"}
+{"tag": "tombstone with purge proof", "status": "PASS", "detail": "[{\"id\": \"295f147cf10e46be9f573bc9bbd6e2d7\", \"normalized_address\": \"s08hero\", \"former_account_id\": \"fbed64cacc3d47e3b755447ec1c33f6b\", \"former_principal_id\": \"b\", \"ownership_epoch\": 1, \"deleted_at\": \"2026-12-04T12:09:49.537957+00:00\", \"reason_code\": \"EXPIRED_UNRENEWED\", \"reuse_allowed\": 1, \"purged_at\": \"2026-12-04T12:09:49.537957+00:00\", \"purge_verified_at\": \"2026-12-04T12:09:49.537957+00:00\", \"release_approved_at\": \"2026-12-04T12:09:49.535372+00:00\", \"deletion_case_id\": \"71a8b374923347fc9ff65dae"}
+{"tag": "authority ledger contains hero", "status": "PASS", "detail": "records=1"}
+{"tag": "REMOTE admin get_account(deleted pid) -> None", "status": "PASS", "detail": "None"}
+{"tag": "REMOTE jmap login rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "REMOTE imap login rejected", "status": "PASS", "detail": ""}
+{"tag": "REMOTE account list excludes hero", "status": "PASS", "detail": "total_accounts=20"}
+{"tag": "survivor peer still present remotely", "status": "PASS", "detail": ""}
+== DELETE/M05-remote: 12 cells, 0 FAIL ==

@@ -1,0 +1,9 @@
+== baseline 587 (host port 32587) ==
+
+== s08a 587 (host port 34587) ==
+
+== brandrw 587 (31587) ==
+== demo 587 (host 29587) ==
+
+== demo 465 (29465) banner via openssl ==
+220 mail.suzumail-demo.jp Stalwart ESMTP at your service

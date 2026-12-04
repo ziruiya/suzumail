@@ -1,0 +1,30 @@
++ pip install -q -e '/work[dev]'
++ tail -1
+[notice] To update, run: pip install --upgrade pip
++ cd /work
++ nohup python /sales/tools/test_stack.py --work-dir /evidence/sales08/regression/live-stack --port 18094 --frontend-dir /nonexistent
+++ seq 1 60
++ for i in $(seq 1 60)
++ grep -q READY /tmp/test_stack.log
++ sleep 1
++ for i in $(seq 1 60)
++ grep -q READY /tmp/test_stack.log
++ sleep 1
++ for i in $(seq 1 60)
++ grep -q READY /tmp/test_stack.log
++ break
++ cat /tmp/test_stack.log
+READY http://127.0.0.1:18094 db=/evidence/sales08/regression/live-stack/sales.db mailbox=/evidence/sales08/regression/live-stack/mailbox.jsonl
++ python /s08b_live.py /evidence/sales08/regression/live-results.json
+PASS payfail_cashier_fail {'order_status': 'PENDING_PAYMENT', 'fulfillment': 'NOT_STARTED', 'applied_events': 0, 'jobs': 0, 'accounts': 0}
+DEBUG single notify: (200, 'success') events: [{'disposition': 'APPLIED', 'rejection_reason': None, 'amount_minor': 990, 'pid': '2001', 'out_trade_no': 'SM83EBA1675DE020D320968683CCBFC4CB'}] attempt: [{'id': '4f4cb3f9071c49da86740ca1692cc48d', 'order_no': 'SM83EBA1675DE020D320968683CCBFC4CB', 'out_trade_no': 'SM83EBA1675DE020D320968683CCBFC4CB', 'payment_type': 'alipay', 'amount_minor': 990, 'currency': 'CNY', 'attempt_status': 'SUBMITTED', 'gateway_trade_no': 'MOCK000000000002', 'pay_kind': 'payurl', 'pay_target': '/mock-cashier/SM83EBA1675DE020D320968683CCBFC4CB', 'client_ip': '127.0.0.1', 'last_query_at': None, 'submitted_at': '2026-12-04T12:03:55.575000+00:00', 'paid_at': None, 'version': 3, 'created_at': '2026-12-04T12:03:55.575000+00:00', 'updated_at': '2026-12-04T12:03:55.575000+00:00', 'submit_generation': 1, 'resubmit_guard': 0, 'resubmit_guard_evidence_ref': None, 'resubmit_guard_released_by': None, 'resubmit_guard_released_at': None}] params: {'pid': '2001', 'trade_no': 'MOCK000000000002', 'out_trade_no': 'SM83EBA1675DE020D320968683CCBFC4CB', 'type': 'alipay', 'name': 'mail', 'money': '9.90', 'trade_status': 'TRADE_SUCCESS', 'sign': '8ad14273a35732d758729d5ecea47d44', 'sign_type': 'MD5'}
+PASS duplicate_notify_concurrent_20 {'success_responses': 21, 'total_fired': 21, 'single_debug': (200, 'success'), 'responses_sample': [(200, 'success'), (200, 'success'), (200, 'success')], 'order_status': 'COMPLETED', 'applied_events': 1, 'jobs': 1, 'accounts': 1}
+PASS forged_notify_rejected {'responses': {'bad_sign': (200, 'fail'), 'wrong_amount': (200, 'fail'), 'wrong_pid': (200, 'fail'), 'zero_amount': (200, 'fail')}, 'order_status': 'PENDING_PAYMENT', 'applied_events': 0, 'jobs': 0, 'accounts': 0}
+PASS featured_preclaim_concurrency_20 {'status_codes': [409, 409, 409, 409, 409, 409, 200, 409, 409, 409, 409, 409, 409, 409, 409, 409, 409, 409, 409, 409], 'winners': 1, 'active_claims': 1}
+PASS pressure {'availability': {'requests': 300, 'concurrency': 30, 'errors': 0, 'p95_s': 2.6509, 'mean_s': 0.5431, 'wall_s': 5.98, 'throughput_rps': 50.2}, 'orders': {'attempted': 6, 'concurrency': 6, 'succeeded': 6, 'p95_s': 1.52, 'failures': []}, 'note': 'stack1 order pressure hit CAPACITY admission at ~9 committed orders x20GB vs 200GB fake disk (gate working); clean order pressure measured on fresh stack2'}
+WROTE /evidence/sales08/regression/live-results.json
++ echo LIVE_RC=0
++ pkill -f test_stack.py
+LIVE_RC=0
+/run.sh: line 10: pkill: command not found
++ true

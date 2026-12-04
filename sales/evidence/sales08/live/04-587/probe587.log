@@ -1,0 +1,4 @@
+[FAIL] 587 raw probe :: ConnectionRefusedError: [Errno 111] Connection refused
+[INFO] note :: compare: 465 implicit TLS and 993/443 use server cert directly; probe those banners
+[PASS] 465 implicit TLS handshake :: version=TLSv1.3
+[PASS] 993 implicit TLS handshake :: version=TLSv1.3

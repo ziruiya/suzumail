@@ -1,0 +1,35 @@
+{
+ "name": "s08peer",
+ "domainId": "b",
+ "credentials": {
+  "0": {
+   "credentialId": "a",
+   "secret": "****",
+   "expiresAt": null,
+   "allowedIps": {},
+   "@type": "Password"
+  }
+ },
+ "createdAt": "2026-12-04T11:57:25Z",
+ "memberGroupIds": {},
+ "roles": {
+  "@type": "User"
+ },
+ "permissions": {
+  "@type": "Inherit"
+ },
+ "quotas": {
+  "maxDiskQuota": 20000000000
+ },
+ "aliases": {},
+ "description": "suzumail-sales order SM51A26B065339537B0D64F194B40BDAD9",
+ "locale": "en-US",
+ "timeZone": null,
+ "encryptionAtRest": {
+  "@type": "Disabled"
+ },
+ "@type": "User",
+ "usedDiskQuota": 7292,
+ "emailAddress": "s08peer@s08.local",
+ "id": "c"
+}

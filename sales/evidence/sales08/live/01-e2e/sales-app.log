@@ -1,0 +1,41 @@
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+
+[notice] A new release of pip is available: 25.0.1 -> 26.3
+[notice] To update, run: pip install --upgrade pip
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8094 (Press CTRL+C to quit)
+INFO:     10.200.88.1:42128 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     10.200.88.2:59614 - "GET /api/v1/sales/session HTTP/1.1" 200 OK
+INFO:     10.200.88.2:59618 - "GET /api/v1/sales/availability?name=s08hero HTTP/1.1" 200 OK
+INFO:     10.200.88.2:59624 - "GET /api/v1/sales/availability?name=admin HTTP/1.1" 200 OK
+INFO:     10.200.88.2:59632 - "POST /api/v1/sales/recovery-verifications HTTP/1.1" 200 OK
+INFO:     10.200.88.2:59646 - "POST /api/v1/sales/recovery-verifications/confirm HTTP/1.1" 200 OK
+INFO:     10.200.88.2:59656 - "POST /api/v1/sales/orders HTTP/1.1" 200 OK
+INFO:     10.200.88.2:37586 - "POST /api/v1/sales/orders/SM05C95D69FCBBEFE73611C0988D1424F5/payment-attempts HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+INFO:     Application shutdown complete.
+INFO:     Finished server process [1]
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+
+[notice] A new release of pip is available: 25.0.1 -> 26.3
+[notice] To update, run: pip install --upgrade pip
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://0.0.0.0:8094 (Press CTRL+C to quit)
+INFO:     10.200.88.1:36802 - "GET /healthz HTTP/1.1" 200 OK
+INFO:     10.200.88.2:50602 - "GET /api/v1/sales/session HTTP/1.1" 200 OK
+INFO:     10.200.88.2:50610 - "GET /api/v1/sales/availability?name=s08hero HTTP/1.1" 200 OK
+INFO:     10.200.88.2:50620 - "GET /api/v1/sales/availability?name=admin HTTP/1.1" 200 OK
+INFO:     10.200.88.2:50624 - "POST /api/v1/sales/recovery-verifications HTTP/1.1" 200 OK
+INFO:     10.200.88.2:50640 - "POST /api/v1/sales/recovery-verifications/confirm HTTP/1.1" 200 OK
+INFO:     10.200.88.2:50650 - "POST /api/v1/sales/orders HTTP/1.1" 200 OK
+INFO:     10.200.88.2:49270 - "POST /api/v1/sales/orders/SM834F270E8E32C4A400BE8F3EDF7D34FE/payment-attempts HTTP/1.1" 200 OK
+INFO:     10.200.88.2:49284 - "GET /api/v1/payments/cilipay/notify?pid=1003&trade_no=MOCK000000000001&out_trade_no=SM834F270E8E32C4A400BE8F3EDF7D34FE&type=alipay&name=SuzuMail+%E9%82%AE%E7%AE%B1%E6%9C%8D%E5%8A%A1+mail20&money=9.90&trade_status=TRADE_SUCCESS&sign=03964890e181641aee580f82aaf47384&sign_type=MD5 HTTP/1.1" 200 OK
+INFO:     10.200.88.2:49300 - "GET /api/v1/payments/cilipay/notify?pid=1003&trade_no=MOCK000000000001&out_trade_no=SM834F270E8E32C4A400BE8F3EDF7D34FE&type=alipay&name=SuzuMail+%E9%82%AE%E7%AE%B1%E6%9C%8D%E5%8A%A1+mail20&money=9.91&trade_status=TRADE_SUCCESS&sign=05a4fa71dd73d01d22243defa50ebdb2&sign_type=MD5 HTTP/1.1" 200 OK
+INFO:     10.200.88.2:49306 - "GET /api/v1/payments/cilipay/notify?pid=9999&trade_no=MOCK000000000001&out_trade_no=SM834F270E8E32C4A400BE8F3EDF7D34FE&type=alipay&name=SuzuMail+%E9%82%AE%E7%AE%B1%E6%9C%8D%E5%8A%A1+mail20&money=9.90&trade_status=TRADE_SUCCESS&sign=45f8e579377c4f1e59f7153ef8368a8c&sign_type=MD5 HTTP/1.1" 200 OK
+INFO:     10.200.88.2:49320 - "GET /api/v1/payments/cilipay/notify?pid=1003&trade_no=MOCK000000000001&out_trade_no=SM834F270E8E32C4A400BE8F3EDF7D34FE&type=alipay&name=SuzuMail+%E9%82%AE%E7%AE%B1%E6%9C%8D%E5%8A%A1+mail20&money=9.90&trade_status=TRADE_SUCCESS&sign=65c3ab4e9e1338c891143dd945bb6599&sign_type=MD5 HTTP/1.1" 200 OK
+INFO:     10.200.88.2:49334 - "GET /api/v1/payments/cilipay/notify?pid=1003&trade_no=MOCK000000000001&out_trade_no=SM834F270E8E32C4A400BE8F3EDF7D34FE&type=alipay&name=SuzuMail+%E9%82%AE%E7%AE%B1%E6%9C%8D%E5%8A%A1+mail20&money=9.90&trade_status=TRADE_SUCCESS&sign=65c3ab4e9e1338c891143dd945bb6599&sign_type=MD5 HTTP/1.1" 200 OK

@@ -1,0 +1,109 @@
+{
+ "payfail_cashier_fail": {
+  "ok": true,
+  "order_status": "PENDING_PAYMENT",
+  "fulfillment": "NOT_STARTED",
+  "applied_events": 0,
+  "jobs": 0,
+  "accounts": 0
+ },
+ "duplicate_notify_concurrent_20": {
+  "ok": true,
+  "success_responses": 21,
+  "total_fired": 21,
+  "single_debug": [
+   200,
+   "success"
+  ],
+  "responses_sample": [
+   [
+    200,
+    "success"
+   ],
+   [
+    200,
+    "success"
+   ],
+   [
+    200,
+    "success"
+   ]
+  ],
+  "order_status": "COMPLETED",
+  "applied_events": 1,
+  "jobs": 1,
+  "accounts": 1
+ },
+ "forged_notify_rejected": {
+  "ok": true,
+  "responses": {
+   "bad_sign": [
+    200,
+    "fail"
+   ],
+   "wrong_amount": [
+    200,
+    "fail"
+   ],
+   "wrong_pid": [
+    200,
+    "fail"
+   ],
+   "zero_amount": [
+    200,
+    "fail"
+   ]
+  },
+  "order_status": "PENDING_PAYMENT",
+  "applied_events": 0,
+  "jobs": 0,
+  "accounts": 0
+ },
+ "featured_preclaim_concurrency_20": {
+  "ok": true,
+  "status_codes": [
+   409,
+   409,
+   409,
+   409,
+   409,
+   409,
+   200,
+   409,
+   409,
+   409,
+   409,
+   409,
+   409,
+   409,
+   409,
+   409,
+   409,
+   409,
+   409,
+   409
+  ],
+  "winners": 1,
+  "active_claims": 1
+ },
+ "pressure": {
+  "ok": true,
+  "availability": {
+   "requests": 300,
+   "concurrency": 30,
+   "errors": 0,
+   "p95_s": 2.6509,
+   "mean_s": 0.5431,
+   "wall_s": 5.98,
+   "throughput_rps": 50.2
+  },
+  "orders": {
+   "attempted": 6,
+   "concurrency": 6,
+   "succeeded": 6,
+   "p95_s": 1.52,
+   "failures": []
+  },
+  "note": "stack1 order pressure hit CAPACITY admission at ~9 committed orders x20GB vs 200GB fake disk (gate working); clean order pressure measured on fresh stack2"
+ }
+}

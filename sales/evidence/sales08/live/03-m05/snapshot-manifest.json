@@ -1,0 +1,27 @@
+{
+  "snapshot": "/work/snap-predelete.db",
+  "sha256": "940612ef60c708bd205aff0cd6fd468612fc45e8c96ef0ee4c5cbc1a0be831b1",
+  "bytes": 675840,
+  "ledger": {
+    "orders": {
+      "rows": 2,
+      "sha256": "fd4a0bf003dae87cc627184b3dc94e3c839ad167e60163a22158652f98d6db18"
+    },
+    "refunds": {
+      "rows": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    "payment_events": {
+      "rows": 5,
+      "sha256": "40830472c76a52832f33732abe2c101a9e7020c6b24d4b1c5a27e3e693d85679"
+    },
+    "subscriptions": {
+      "rows": 2,
+      "sha256": "269eb6ec4445cf5d37334d760bc83ac4d8c1d1228187d37f9c2a4639f5e61dd2"
+    },
+    "mail_accounts": {
+      "rows": 2,
+      "sha256": "3ddd68b437be046a30ee9528015d3910ade22fb5ae8cfe7c2eb95d5598faffe0"
+    }
+  }
+}

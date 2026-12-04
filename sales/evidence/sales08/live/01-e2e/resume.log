@@ -1,0 +1,89 @@
+{"tag": "resume: provisioning job found (enqueued by notify)", "status": "PASS", "detail": "job=8c0a48e727ff4b539f4e404c74370b11 order=SM834F270E8E32C4A400BE8F3EDF7D34FE status=PENDING"}
+Traceback (most recent call last):
+  File "/work/scripts/resume.py", line 99, in <module>
+    if __name__=="__main__": sys.exit(main())
+                                      ^^^^^^
+  File "/work/scripts/resume.py", line 16, in main
+    status=provisioning.run_job(conn,ADMIN,job["job_id"],"s08-worker",now(),DOMAIN)
+                                                                      ^^^
+NameError: name 'now' is not defined. Did you mean: 'pow'?
+{"tag": "resume: provisioning job found (enqueued by notify)", "status": "PASS", "detail": "job=8c0a48e727ff4b539f4e404c74370b11 order=SM834F270E8E32C4A400BE8F3EDF7D34FE status=PENDING"}
+{"tag": "provisioning Saga run_job", "status": "PASS", "detail": "SUCCEEDED"}
+{"tag": "provisioning steps recorded", "status": "PASS", "detail": "[{\"step_no\": 1, \"step_name\": \"VERIFY_PRECONDITIONS\", \"status\": \"OK\"}, {\"step_no\": 2, \"step_name\": \"AUTHORITATIVE_CHECK\", \"status\": \"OK\"}, {\"step_no\": 3, \"step_name\": \"CREATE_ACCOUNT\", \"status\": \"OK\"}, {\"step_no\": 4, \"step_name\": \"SET_QUOTA\", \"status\": \"OK\"}, {\"step_no\": 5, \"step_name\": \"VERIFY_PRINCIPAL\", \"status\": \"OK\"}, {\"step_no\": 6, \"step_name\": \"RECORD_ACCOUNT\", \"status\": \"OK\"}]"}
+{"tag": "hero account row", "status": "PASS", "detail": "acct=fbed64cacc3d47e3b755447ec1c33f6b pid=b tier=L1 status=ACTIVE"}
+{"tag": "peer provisioned (library flow, real server)", "status": "PASS", "detail": "pid=c"}
+{"tag": "hero JMAP session login", "status": "PASS", "detail": "http=200"}
+{"tag": "hero IMAP login", "status": "PASS", "detail": ""}
+{"tag": "peer JMAP session login", "status": "PASS", "detail": ""}
+{"tag": "hero->peer submission send (465)", "status": "PASS", "detail": "{}"}
+{"tag": "peer inbox receives hero mail", "status": "PASS", "detail": ""}
+{"tag": "peer->hero submission send (465)", "status": "PASS", "detail": "{}"}
+{"tag": "hero inbox receives peer mail", "status": "PASS", "detail": ""}
+Traceback (most recent call last):
+  File "/work/scripts/resume.py", line 99, in <module>
+    if __name__=="__main__": sys.exit(main())
+                                      ^^^^^^
+  File "/work/scripts/resume.py", line 35, in main
+    with smtplib.SMTP(HOST,25,timeout=25) as s:
+                      ^^^^
+NameError: name 'HOST' is not defined
+=== RESUME3 ===
+{"tag": "resume: provisioning job found (enqueued by notify)", "status": "PASS", "detail": "job=8c0a48e727ff4b539f4e404c74370b11 order=SM834F270E8E32C4A400BE8F3EDF7D34FE status=SUCCEEDED"}
+{"tag": "provisioning Saga run_job", "status": "PASS", "detail": "SUCCEEDED"}
+{"tag": "provisioning steps recorded", "status": "PASS", "detail": "[{\"step_no\": 1, \"step_name\": \"VERIFY_PRECONDITIONS\", \"status\": \"OK\"}, {\"step_no\": 2, \"step_name\": \"AUTHORITATIVE_CHECK\", \"status\": \"OK\"}, {\"step_no\": 3, \"step_name\": \"CREATE_ACCOUNT\", \"status\": \"OK\"}, {\"step_no\": 4, \"step_name\": \"SET_QUOTA\", \"status\": \"OK\"}, {\"step_no\": 5, \"step_name\": \"VERIFY_PRINCIPAL\", \"status\": \"OK\"}, {\"step_no\": 6, \"step_name\": \"RECORD_ACCOUNT\", \"status\": \"OK\"}]"}
+{"tag": "hero account row", "status": "PASS", "detail": "acct=fbed64cacc3d47e3b755447ec1c33f6b pid=b tier=L1 status=ACTIVE"}
+{"tag": "peer provisioned (library flow, real server)", "status": "PASS", "detail": "pid=c"}
+{"tag": "hero JMAP session login", "status": "PASS", "detail": "http=200"}
+{"tag": "hero IMAP login", "status": "PASS", "detail": ""}
+{"tag": "peer JMAP session login", "status": "PASS", "detail": ""}
+{"tag": "hero->peer submission send (465)", "status": "PASS", "detail": "{}"}
+{"tag": "peer inbox receives hero mail", "status": "PASS", "detail": ""}
+{"tag": "peer->hero submission send (465)", "status": "PASS", "detail": "{}"}
+{"tag": "hero inbox receives peer mail", "status": "PASS", "detail": ""}
+{"tag": "external port25 inbound accepted", "status": "PASS", "detail": "{}"}
+{"tag": "hero inbox receives external inbound", "status": "PASS", "detail": ""}
+{"tag": "secondary credentials seeded", "status": "PASS", "detail": "app_pw_len=40 api_key_len=42"}
+Traceback (most recent call last):
+  File "/work/scripts/resume.py", line 100, in <module>
+    if __name__=="__main__": sys.exit(main())
+                                      ^^^^^^
+  File "/work/scripts/resume.py", line 48, in main
+    conn=connect(dbp); man=backup.create_snapshot(dbp,"/work/snap-predelete.db"); conn.close()
+                 ^^^
+NameError: name 'dbp' is not defined
+=== RESUME4 ===
+{"tag": "resume: provisioning job found (enqueued by notify)", "status": "PASS", "detail": "job=8c0a48e727ff4b539f4e404c74370b11 order=SM834F270E8E32C4A400BE8F3EDF7D34FE status=SUCCEEDED"}
+{"tag": "provisioning Saga run_job", "status": "PASS", "detail": "SUCCEEDED"}
+{"tag": "provisioning steps recorded", "status": "PASS", "detail": "[{\"step_no\": 1, \"step_name\": \"VERIFY_PRECONDITIONS\", \"status\": \"OK\"}, {\"step_no\": 2, \"step_name\": \"AUTHORITATIVE_CHECK\", \"status\": \"OK\"}, {\"step_no\": 3, \"step_name\": \"CREATE_ACCOUNT\", \"status\": \"OK\"}, {\"step_no\": 4, \"step_name\": \"SET_QUOTA\", \"status\": \"OK\"}, {\"step_no\": 5, \"step_name\": \"VERIFY_PRINCIPAL\", \"status\": \"OK\"}, {\"step_no\": 6, \"step_name\": \"RECORD_ACCOUNT\", \"status\": \"OK\"}]"}
+{"tag": "hero account row", "status": "PASS", "detail": "acct=fbed64cacc3d47e3b755447ec1c33f6b pid=b tier=L1 status=ACTIVE"}
+{"tag": "peer provisioned (library flow, real server)", "status": "PASS", "detail": "pid=c"}
+{"tag": "hero JMAP session login", "status": "PASS", "detail": "http=200"}
+{"tag": "hero IMAP login", "status": "PASS", "detail": ""}
+{"tag": "peer JMAP session login", "status": "PASS", "detail": ""}
+{"tag": "hero->peer submission send (465)", "status": "PASS", "detail": "{}"}
+{"tag": "peer inbox receives hero mail", "status": "PASS", "detail": ""}
+{"tag": "peer->hero submission send (465)", "status": "PASS", "detail": "{}"}
+{"tag": "hero inbox receives peer mail", "status": "PASS", "detail": ""}
+{"tag": "external port25 inbound accepted", "status": "PASS", "detail": "{}"}
+{"tag": "hero inbox receives external inbound", "status": "PASS", "detail": ""}
+{"tag": "secondary credentials seeded", "status": "PASS", "detail": "app_pw_len=40 api_key_len=42"}
+{"tag": "pre-deletion snapshot created", "status": "PASS", "detail": "sha256=940612ef60c708bd bytes=675840 ledger={\"orders\": {\"rows\": 2, \"sha256\": \"fd4a0bf003dae87cc627184b3dc94e3c839ad167e60163a22158652f98d6db18\"}, \"refunds\": {\"rows\": 0, \"sha256\": \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}, \"payment_events\": {\"rows\": 5, \"sha256\": \"40830472c76a52832f33732abe2c101a9e7020c6b24d4b1c5a27e3e"}
+{"tag": "GRACE state", "status": "PASS", "detail": "GRACE counts={'grace': 1, 'suspended': 0, 'deletion_pending': 0, 'failed': 0, 'tier': {'promoted': 0, 'blocked': 0, 'failed': 0}}"}
+{"tag": "GRACE jmap login ok", "status": "PASS", "detail": ""}
+{"tag": "GRACE imap login ok", "status": "PASS", "detail": ""}
+{"tag": "GRACE smtp send blocked", "status": "PASS", "detail": ""}
+{"tag": "GRACE inbound still lands", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED state", "status": "PASS", "detail": "SUSPENDED counts={'grace': 0, 'suspended': 1, 'deletion_pending': 0, 'failed': 0, 'tier': {'promoted': 0, 'blocked': 0, 'failed': 0}}"}
+{"tag": "SUSPENDED jmap main rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "SUSPENDED imap main rejected", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED jmap app-password rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "SUSPENDED jmap api-key rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "SUSPENDED smtp submission rejected", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED inbound smtp accepts (ingest deferred)", "status": "PASS", "detail": "{}"}
+{"tag": "SUSPENDED inbound DSN to peer (delivery refused 550)", "status": "PASS", "detail": ""}
+{"tag": "RESTORED renewal applied", "status": "PASS", "detail": "done=1 state=ACTIVE"}
+{"tag": "RESTORED jmap login ok", "status": "PASS", "detail": ""}
+{"tag": "RESTORED imap login ok", "status": "PASS", "detail": ""}
+{"tag": "RESTORED suspended-period inbound NOT ingested", "status": "PASS", "detail": ""}
+{"tag": "RESTORED send works", "status": "PASS", "detail": "{}"}
+== E2E-RESUME: 34 cells, 0 FAIL ==

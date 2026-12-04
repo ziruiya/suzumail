@@ -1,0 +1,4 @@
+{"to": "fail08@example.com", "payload": {"token": "60U219AEZmOkxi8zYsfkPanGi-SzYmFf5NJPpdr325I", "email": "fail08@example.com"}}
+{"to": "dup08@example.com", "payload": {"token": "TCcBA5yQ4hjddqknCr5ZC9JsaPNp8cO9QOVynuFBdU4", "email": "dup08@example.com"}}
+{"to": "dup08@example.com", "payload": {"address": "s08bdup@nopei.com", "plan_code": "mail20", "starts_at": "2026-12-04T12:03:56.325814+00:00", "expires_at": "2027-01-04T12:03:56.325814+00:00", "login_url": "https://login.nopei.com"}}
+{"to": "forge08@example.com", "payload": {"token": "t0Tl6wlKssYsC3CmwJ_wKk_Nh_eqN_xnQWxc-txRs8E", "email": "forge08@example.com"}}

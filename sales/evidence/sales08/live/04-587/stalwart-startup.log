@@ -1,0 +1,1 @@
+⚠️ Startup failed: Failed to open database: Error { message: "IO error: While open a file for appending: /var/lib/stalwart//LOG: Permission denied" }

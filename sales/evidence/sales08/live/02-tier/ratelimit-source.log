@@ -1,0 +1,2 @@
+crates/smtp/src/inbound/rcpt.rs:365:                .write(b"452 4.4.5 Rate limit exceeded, try again later.\r\n")
+crates/smtp/src/inbound/mail.rs:522:            self.write(b"452 4.4.5 Rate limit exceeded, try again later.\r\n")

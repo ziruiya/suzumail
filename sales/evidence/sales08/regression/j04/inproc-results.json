@@ -1,0 +1,57 @@
+{
+ "projection_staleness_gate": {
+  "ok": true,
+  "fresh_state": "AVAILABLE",
+  "stale_state": "UNKNOWN_STALE",
+  "claim_under_stale_ok": false,
+  "claim_under_stale_reason": "INVENTORY_STALE"
+ },
+ "kill9_lease_recovery": {
+  "ok": true,
+  "after_kill": {
+   "status": "RUNNING",
+   "lease_owner": "s08b-dead-worker"
+  },
+  "recovered_status": "SUCCEEDED",
+  "emu_accounts": 1,
+  "mail_accounts": 1,
+  "subscriptions": 1,
+  "entitlement_rows": 1,
+  "rerun_results": "[]"
+ },
+ "backup_restore_consistency": {
+  "ok": true,
+  "verify_snapshot_file": true,
+  "verify_restore_ok": true,
+  "resurrections": [],
+  "restored_counts": {
+   "orders": 1,
+   "payment_events": 0,
+   "subscriptions": 0,
+   "recovery_identities": 1,
+   "mail_accounts": 0
+  },
+  "ledger_orders": {
+   "rows": 1,
+   "sha256": "def12c0a9c51d3a0362dd9931db2dec98b73d689ba0a1f96f52b4f50bf572d4a"
+  }
+ },
+ "capacity_disk_threshold": {
+  "ok": true,
+  "full_disk_admitted": false,
+  "full_disk_reason": "DISK_THRESHOLD",
+  "ok_disk_admitted": true
+ },
+ "internal_account_immune": {
+  "ok": true,
+  "status_after": "ACTIVE",
+  "tier_after": "L1",
+  "tier_evaluate": "skipped",
+  "lifecycle_counts": {
+   "grace": 0,
+   "suspended": 0,
+   "deletion_pending": 0,
+   "failed": 0
+  }
+ }
+}
