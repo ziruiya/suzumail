@@ -120,7 +120,7 @@ def test_resolve_unknown_state_uses_the_same_gate(conn, active):
         expected_epoch=op["execution_epoch"], now=START,
     )
     result = lifecycle.resolve_remote_op(
-        conn, op["id"], operator="ops-lead", executor=op["executor"],
+        conn, client, op["id"], operator="ops-lead", executor=op["executor"],
         execution_epoch=op["execution_epoch"],
         evidence={"terminal_state": "NOT_APPLIED",
                   "termination_record_id": record_id},
@@ -130,7 +130,7 @@ def test_resolve_unknown_state_uses_the_same_gate(conn, active):
     assert remote_ops.pending(conn, account["id"]) is None
     # A resolved op is no longer unresolved: the gate refuses it.
     assert lifecycle.resolve_remote_op(
-        conn, op["id"], operator="ops-lead", executor=op["executor"],
+        conn, client, op["id"], operator="ops-lead", executor=op["executor"],
         execution_epoch=op["execution_epoch"],
         evidence={"terminal_state": "NOT_APPLIED",
                   "termination_record_id": record_id},
@@ -157,7 +157,7 @@ def test_resolve_applied_lifecycle_advance_converges_business_state(conn, active
         expected_epoch=op["execution_epoch"], now=START,
     )
     result = lifecycle.resolve_remote_op(
-        conn, op["id"], operator="ops-lead", executor=op["executor"],
+        conn, client, op["id"], operator="ops-lead", executor=op["executor"],
         execution_epoch=op["execution_epoch"],
         evidence={"terminal_state": "APPLIED",
                   "termination_record_id": record_id},
@@ -202,7 +202,7 @@ def test_resolve_not_applied_requeues_manual_review_job(conn, active):
         expected_epoch=op["execution_epoch"], now=now,
     )
     result = lifecycle.resolve_remote_op(
-        conn, op["id"], operator="ops-lead", executor=op["executor"],
+        conn, client, op["id"], operator="ops-lead", executor=op["executor"],
         execution_epoch=op["execution_epoch"],
         evidence={"terminal_state": "NOT_APPLIED",
                   "termination_record_id": record_id},

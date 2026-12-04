@@ -663,6 +663,26 @@ def _save_restriction_record(conn, account_id, record, now):
     )
 
 
+def _assert_no_restriction_write_in_flight(conn, account_id):
+    """R6 / M-09-R1-R1-R1-R1(B): hold registration and a restriction
+    write on the same account are mutually exclusive. While an op is
+    RUNNING with its plan already committed, a remote write is in
+    flight; a hold registered (or released) in that window could be
+    overwritten by the in-flight plan. The registration is refused —
+    the operator retries once the op settles (RUNNING leases are
+    short). Ops that are merely unresolved (INTENT/UNKNOWN/MANUAL)
+    have no write in flight: registration is safe then, and any later
+    re-drive plans from the fresh ledger, holds included."""
+    op = remote_ops.pending(conn, account_id)
+    if op is not None and op["state"] == "RUNNING":
+        detail = json.loads(op["detail_json"] or "{}")
+        if "plan" in detail:
+            raise ValueError(
+                "RESTRICTION_WRITE_IN_FLIGHT: hold registration is "
+                "refused while a restriction write is in flight for "
+                "this account; retry after the operation settles")
+
+
 def add_admin_restriction_hold(conn, account_id, permission, *, actor, now):
     """Register an administrator's INDEPENDENT hold on a permission.
 
@@ -675,6 +695,15 @@ def add_admin_restriction_hold(conn, account_id, permission, *, actor, now):
     lifting it as lifecycle-owned. Registering a hold writes nothing
     remotely; it only records provenance. Returns False when the hold
     already stands.
+
+    R6 / M-09-R1-R1-R1-R1: registration is the MANDATORY entry for any
+    administrator restriction on a sales-managed account (controlled
+    ops procedure: sales/docs/admin-restriction-holds-runbook.md) —
+    an unregistered direct change in Stalwart Admin is
+    indistinguishable from lifecycle state and may be lifted by a
+    restore. Registration bumps the ledger holds_version (a plan
+    computed from an older version is never written) and is refused
+    while a restriction write is in flight on the account.
     """
     if not actor or not actor.strip():
         raise ValueError("actor is required")
@@ -682,12 +711,14 @@ def add_admin_restriction_hold(conn, account_id, permission, *, actor, now):
         raise ValueError("permission is required")
     permission = permission.strip()
     with immediate(conn):
+        _assert_no_restriction_write_in_flight(conn, account_id)
         record = _restriction_record(conn, account_id)
         holds = set(record.get("admin_holds") or [])
         if permission in holds:
             return False
         holds.add(permission)
         record["admin_holds"] = sorted(holds)
+        record["holds_version"] = int(record.get("holds_version") or 0) + 1
         record.setdefault("owned", [])
         record.setdefault("inherited", False)
         _save_restriction_record(conn, account_id, record, now)
@@ -699,19 +730,25 @@ def add_admin_restriction_hold(conn, account_id, permission, *, actor, now):
 def release_admin_restriction_hold(conn, account_id, permission, *, actor, now):
     """Withdraw an administrator hold. Only the provenance protection
     is removed: for a permission the lifecycle itself owns, the next
-    restore may then lift it; remote state is never touched here."""
+    restore may then lift it; remote state is never touched here.
+    R6: a release is a ledger mutation like a registration — it bumps
+    holds_version and is refused while a restriction write is in
+    flight, so a plan computed with the hold standing is never
+    written after the hold was withdrawn."""
     if not actor or not actor.strip():
         raise ValueError("actor is required")
     if not permission or not permission.strip():
         raise ValueError("permission is required")
     permission = permission.strip()
     with immediate(conn):
+        _assert_no_restriction_write_in_flight(conn, account_id)
         record = _restriction_record(conn, account_id)
         holds = set(record.get("admin_holds") or [])
         if permission not in holds:
             return False
         holds.discard(permission)
         record["admin_holds"] = sorted(holds)
+        record["holds_version"] = int(record.get("holds_version") or 0) + 1
         _save_restriction_record(conn, account_id, record, now)
         _audit(conn, actor, "ADMIN_RESTRICTION_HOLD_RELEASED", account_id,
                {"permission": permission}, now)
@@ -816,6 +853,11 @@ def _restriction_plan(conn, account, target, remote):
         "permissions_before": permissions, "permissions_after": after,
         "required": sorted(required), "owned_before": sorted(owned), "owned": sorted(next_owned),
         "inherited": inherited,
+        # R6 / M-09-R1-R1-R1-R1(B): the ledger version this plan was
+        # computed from. A hold registered or released after planning
+        # bumps the version, and the executor refuses to write a plan
+        # whose version is stale (see _claim_restriction_op).
+        "holds_version": int(record.get("holds_version") or 0),
         "expiry_before": expiry_before,
         # R3 / M-01+M-09: the freeze marker is the main password
         # credential's expiresAt; ACTIVE restores that one key from the
@@ -984,6 +1026,24 @@ def _claim_restriction_op(conn, client, account, sub, kind, ref, executor, now, 
             if not remote_ops.owns(conn, op, _worker_time(now, started)):
                 raise remote_ops.LostExecution()
             op = remote_ops.update(conn, op, "RUNNING", now, detail)
+        # R6 / M-09-R1-R1-R1-R1(B): the race the R5 verdict named — a
+        # hold registered after this plan was computed (but before the
+        # remote write) is not in the plan's desired set, so writing
+        # the plan would lift a permission an administrator has just
+        # independently held, while the ledger still records the
+        # hold. The plan carries the holds_version it was computed
+        # from; if the ledger has moved since, abort BEFORE any
+        # remote write and park the op in MANUAL: a re-drive plans
+        # from the fresh ledger, holds included.
+        if int(_restriction_record(conn, aid).get("holds_version") or 0) \
+                != int(plan.get("holds_version") or 0):
+            with immediate(conn):
+                if not remote_ops.owns(conn, op, _worker_time(now, started)):
+                    raise remote_ops.LostExecution()
+                remote_ops.update(conn, op, "MANUAL", now)
+                _audit(conn, executor, "REMOTE_OP_MANUAL", op["id"],
+                       {"reason": "ADMIN_HOLD_CHANGED_DURING_EXECUTION"}, now)
+            return None, "MANUAL"
         if plan.get("conflict"):
             # R3 / M-09-R1(B): remote restriction state diverged from
             # what the lifecycle applied; do not write anything, keep
@@ -1067,6 +1127,7 @@ def _finish_restriction_op(conn, op, now):
                 "owned": [], "required": [],
                 "inherited": previous.get("inherited", False),
                 "admin_holds": holds,
+                "holds_version": int(previous.get("holds_version") or 0),
                 "disabled_after": sorted(_disabled(plan["permissions_after"])),
                 "password_key": previous.get("password_key"),
             }
@@ -1083,6 +1144,7 @@ def _finish_restriction_op(conn, op, now):
         # provenance data, not lifecycle application state — carry
         # both across every application.
         applied["admin_holds"] = sorted(previous.get("admin_holds") or [])
+        applied["holds_version"] = int(previous.get("holds_version") or 0)
         if plan.get("observed_after"):
             applied["state_fingerprint"] = plan["observed_after"]
         elif previous.get("state_fingerprint"):
@@ -1578,7 +1640,7 @@ def _claim_job_for_resolution(conn, job, operator, now):
     ).fetchone()
 
 
-def resolve_remote_op(conn, op_id, *, operator, executor, execution_epoch,
+def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoch,
                       evidence, now, domain="nopei.com"):
     """Unified controlled resolution of an UNKNOWN/MANUAL remote op.
 
@@ -1595,6 +1657,17 @@ def resolve_remote_op(conn, op_id, *, operator, executor, execution_epoch,
       still unconsumed. Self-filled readback text is not evidence.
       The record is consumed in the same transaction, so one proof
       releases exactly one operation;
+    - R6 / M-03-R1-R1-R1-R1: the claimed terminal_state is ADDITIONALLY
+      cross-checked against a fresh principal readback before the
+      record is consumed (dual verification — the termination record
+      proves the executor ended, the readback proves what its write
+      did). APPLIED requires the op's committed plan to be remotely
+      reached; NOT_APPLIED requires the remote state to still equal
+      the plan's before-state (or no plan at all: no write can precede
+      the plan commit). Any mismatch, indeterminate state or failed
+      readback rejects the resolution and consumes nothing. The
+      verified readback is bound into the resolution record
+      (remote_verification);
     - DELETION_EXECUTE ops are refused here: deletion protection is
       released only through resolve_deletion_case (M-04-R1-R1-R1);
     - APPLIED converges the BUSINESS state in the same transaction —
@@ -1676,6 +1749,58 @@ def resolve_remote_op(conn, op_id, *, operator, executor, execution_epoch,
                     "PENDING", "UNKNOWN", "RETRY_WAIT", "MANUAL_REVIEW"):
                 return reject("STATE_CHANGED")
 
+        # R6 / M-03-R1-R1-R1-R1: dual verification, BEFORE the record
+        # is consumed. The termination record proves the old executor
+        # terminated or was isolated; it does NOT prove the remote
+        # write landed (the R5 counterexample: executor terminated,
+        # write never executed, operator claims APPLIED and the
+        # business state converges on a claim). The claimed terminal
+        # state must match a FRESH principal readback — the same
+        # discipline resolve_deletion_case applies to deletion
+        # evidence. A mismatch or an unavailable readback changes
+        # nothing and consumes nothing.
+        plan = detail.get("plan")
+        try:
+            remote = _check_principal(client, detail["pid"], detail["address"])
+            if terminal == "APPLIED":
+                # Provable only against a committed plan whose
+                # postcondition the remote state now satisfies
+                # (remote writes are issued only after the plan is
+                # stored on the op, so no plan means no write).
+                if plan is None or not _restriction_reached(
+                        remote, plan, detail["target"], now):
+                    return reject("REMOTE_RESULT_MISMATCH")
+                verification = {
+                    "terminal_state": "APPLIED",
+                    "verified_at": utc_iso(now),
+                    "permissions": _permissions_projection(_permissions(remote)),
+                    "credentials": _credential_fingerprint(remote),
+                }
+            elif plan is None:
+                # No plan was ever committed, so no remote write can
+                # be in flight: NOT_APPLIED is proven by construction.
+                verification = {
+                    "terminal_state": "NOT_APPLIED",
+                    "verified_at": utc_iso(now),
+                    "basis": "NO_PLAN_COMMITTED",
+                }
+            elif (_permissions(remote) == plan["permissions_before"]
+                  and (plan["expiry_before"] is None
+                       or _expiry_snapshot(remote) == plan["expiry_before"])):
+                verification = {
+                    "terminal_state": "NOT_APPLIED",
+                    "verified_at": utc_iso(now),
+                    "basis": "REMOTE_UNCHANGED_VS_PLAN",
+                }
+            else:
+                # The remote state is neither the plan's before-state
+                # nor (as claimed) safely unexecuted: the outcome is
+                # indeterminate and NOT_APPLIED is not provable.
+                # Protection stays; the evidence is not consumed.
+                return reject("REMOTE_RESULT_MISMATCH")
+        except (StalwartError, ValueError, TypeError):
+            return reject("READBACK_UNAVAILABLE")
+
         remote_ops.consume_op_termination_record(conn, record["id"], now)
         resolution = {
             "operator": operator,
@@ -1684,6 +1809,7 @@ def resolve_remote_op(conn, op_id, *, operator, executor, execution_epoch,
             "terminal_state": terminal,
             "termination_record_id": record["id"],
             "termination_kind": record["kind"],
+            "remote_verification": verification,
             "resolved_at": utc_iso(now),
         }
         detail["manual_resolution"] = resolution

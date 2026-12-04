@@ -169,7 +169,7 @@ def test_renewal_timeout_after_remote_apply_reconciles_without_second_write(conn
         expected_epoch=op["execution_epoch"], now=resolved_at,
     )
     result = lifecycle.resolve_remote_op(
-        conn, op["id"], operator="ops-lead", executor=op["executor"],
+        conn, client, op["id"], operator="ops-lead", executor=op["executor"],
         execution_epoch=op["execution_epoch"],
         evidence={"terminal_state": "APPLIED", "termination_record_id": record_id},
         now=resolved_at, domain=DOMAIN,
