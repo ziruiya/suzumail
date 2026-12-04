@@ -1,0 +1,100 @@
+{"cell": "setup.authority", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"cell": "setup.domain", "status": "PASS", "detail": "s08.local"}
+{"cell": "setup.provision", "status": "PASS", "detail": "hero/peer/cap1/cap2 provisioned"}
+{"cell": "setup.local-delivery", "status": "PASS", "detail": "250 accepted"}
+{"cell": "setup.local-inbox", "status": "PASS", "detail": "subjects=['SETUP-LOCAL-1']"}
+{"cell": "m01.per-message-20-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.per-message-21-rejected", "status": "PASS", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L1 per-message cap)."}
+{"cell": "setup.587-listener-created", "status": "PASS", "detail": "{\"accountId\": \"d333333\", \"created\": {\"n\": {\"id\": \"jrwfp9illdaa\"}}}"}
+{"cell": "m01.587-submission-works", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.587-per-message-enforced", "status": "PASS", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L1 per-message cap)."}
+{"cell": "m04.l1.drain-20-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.l1.next-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 13 seconds."}
+{"cell": "m02.restart-no-reset", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 6 seconds."}
+{"cell": "m04.l1.hourly-boundary", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 hourly limit), please retry after 2305 seconds."}
+{"cell": "m04.l1.hour2-20-ok", "status": "FAIL", "detail": "oks=0 last=452 4.7.1 Sending limit exceeded (SuzuMail tier L1 hourly limit), please retry after 2289 seconds."}
+{"cell": "m04.l1.hour2-next-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 hourly limit), please retry after 2289 seconds."}
+{"cell": "m04.l1.hour2-20-ok", "status": "FAIL", "detail": "oks=11 last=452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 2 seconds."}
+{"cell": "m04.l1.hour2-next-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 2 seconds."}
+{"cell": "m04.l1.hour2-20-ok", "status": "FAIL", "detail": "oks=19 last=452 4.7.1 Sending limit exceeded (SuzuMail tier L1 daily limit), please retry after 31024 seconds."}
+{"cell": "m04.l1.hour2-next-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 daily limit), please retry after 31024 seconds."}
+{"cell": "m04.l1.hour2-20-ok", "status": "PASS", "detail": "oks=20 last=250 accepted"}
+{"cell": "m04.l1.hour2-next-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 4 seconds."}
+{"cell": "m04.l1.day-49-ok", "status": "FAIL", "detail": "oks=1 last=452 4.7.1 Sending limit exceeded (SuzuMail tier L1 daily limit), please retry after 30992 seconds."}
+{"cell": "m04.l1.day-50-ok", "status": "FAIL", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 daily limit), please retry after 30992 seconds."}
+{"cell": "m04.l1.daily-boundary", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 daily limit), please retry after 30992 seconds."}
+{"cell": "m04.l1.day-49-ok", "status": "PASS", "detail": "oks=9 last=250 accepted"}
+{"cell": "m04.l1.day-50-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.l1.daily-boundary", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 daily limit), please retry after 30964 seconds."}
+{"cell": "m03.promote-to-l3", "status": "PASS", "detail": "evaluate=promoted sync=APPLIED"}
+{"cell": "m03.l3-marker-on-server", "status": "PASS", "detail": "enabled={'suzuTierL3'}"}
+{"cell": "m04.l3.burst-50-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.l3.per-minute-boundary", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L3 per-minute limit), please retry after 3 seconds."}
+{"cell": "m04.l3.refill-20-ok", "status": "PASS", "detail": "oks=20 last=250 accepted"}
+{"cell": "m04.l3.refill-next-rejected", "status": "FAIL", "detail": "250 accepted"}
+{"cell": "m04.l3.refill-20-ok", "status": "PASS", "detail": "oks=20 last=250 accepted"}
+{"cell": "m04.l3.refill-next-rejected", "status": "PASS", "detail": "total=24 last=452 4.7.1 Sending limit exceeded (SuzuMail tier L3 per-minute limit), please retry after 1 seconds."}
+{"cell": "m02.mixed.smtp-15-ok", "status": "PASS", "detail": "oks=15 last=250 accepted"}
+{"cell": "m02.mixed.jmap-5-ok", "status": "FAIL", "detail": "oks=0 last=submission notCreated: {\"accountId\": \"i\", \"oldState\": \"n\", \"newState\": \"n\", \"notCreated\": {\"s\": {\"type\": \"invalidProperties\", \"description\": \"emailId and identityId properties are required.\", \"properties\": [\"emailId\", \"identityId\"]}}}"}
+{"cell": "m02.mixed.jmap-next-rejected", "status": "PASS", "detail": "submission notCreated: {\"accountId\": \"i\", \"oldState\": \"n\", \"newState\": \"n\", \"notCreated\": {\"s\": {\"type\": \"invalidProperties\", \"description\": \"emailId and identityId properties are required.\", \"properties\": [\"emailId\", \"identityId\"]}}}"}
+{"cell": "m02.mixed.smtp-shares-quota", "status": "FAIL", "detail": "250 accepted"}
+{"cell": "m04.concurrent.preset-19-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.concurrent.exactly-one-wins", "status": "PASS", "detail": "results=[(True, 250, 'accepted'), (False, 452, '4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 13 seconds.'), (False, 452, '4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 13 seconds.'), (False, 452, '4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 13 seconds.')]"}
+{"cell": "m04.concurrent.losers-quota-rejected", "status": "PASS", "detail": "results=[(True, 250, 'accepted'), (False, 452, '4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 13 seconds.'), (False, 452, '4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 13 seconds.'), (False, 452, '4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 13 seconds.')]"}
+{"cell": "m02.mixed.smtp-15-ok", "status": "PASS", "detail": "oks=15 last=250 accepted"}
+{"cell": "m02.mixed.jmap-5-ok", "status": "PASS", "detail": "oks=5 last=submission created"}
+{"cell": "m02.mixed.jmap-next-rejected", "status": "FAIL", "detail": "submission notCreated: {\"accountId\": \"k\", \"oldState\": \"sau\", \"newState\": \"sau\", \"notCreated\": {\"s\": {\"type\": \"forbiddenToSend\", \"description\": \"Server rejected DATA: 452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 4 seconds.\"}}}"}
+{"cell": "m02.mixed.smtp-shares-quota", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 4 seconds."}
+{"cell": "m02.mixed.smtp-15-ok", "status": "PASS", "detail": "oks=15 last=250 accepted"}
+{"cell": "m02.mixed.jmap-5-ok", "status": "PASS", "detail": "oks=5 last=submission created"}
+{"cell": "m02.mixed.jmap-next-rejected", "status": "PASS", "detail": "submission notCreated: {\"accountId\": \"l\", \"oldState\": \"sau\", \"newState\": \"sau\", \"notCreated\": {\"s\": {\"type\": \"forbiddenToSend\", \"description\": \"Server rejected DATA: 452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 5 seconds.\"}}}"}
+{"cell": "m02.mixed.smtp-shares-quota", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 5 seconds."}
+{"cell": "m03.before-promotion-21-rejected", "status": "PASS", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L1 per-message cap)."}
+{"cell": "m03.promotion-syncs", "status": "PASS", "detail": "evaluate=promoted sync=APPLIED"}
+{"cell": "m03.l2-marker-on-server", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}
+{"cell": "m03.after-promotion-21-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m03.after-promotion-51-rejected", "status": "PASS", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L2 per-message cap)."}
+{"cell": "m03.sync7-ledger-l2-unsynced", "status": "PASS", "detail": "evaluate=promoted"}
+{"cell": "m03.abuse-applied", "status": "PASS", "detail": "outcome=APPLIED"}
+{"cell": "m03.abuse-send-rejected-not-quota", "status": "PASS", "detail": "550 5.7.1 Your account is not authorized to use this service."}
+{"cell": "m03.sync-after-abuse", "status": "PASS", "detail": "sync=NOOP"}
+{"cell": "m03.abuse-not-lifted-by-sync", "status": "PASS", "detail": "disabled={'emailSend'} enabled={'suzuTierL2'}"}
+{"cell": "m03.grace-reached", "status": "PASS", "detail": "status=GRACE counts={'grace': 1, 'suspended': 0, 'deletion_pending': 0, 'failed': 0, 'tier': {'promoted': 0, 'blocked': 0, 'failed': 0}}"}
+{"cell": "m03.grace-marker-preserved", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}
+{"cell": "m03.grace-login-still-ok", "status": "PASS", "detail": "SUCCESS"}
+{"cell": "m03.suspended-reached", "status": "PASS", "detail": "status=SUSPENDED"}
+{"cell": "m03.suspended-not-lifted-by-sync", "status": "FAIL", "detail": "login=SUCCESS sync=NOOP"}
+{"cell": "m03.suspended-marker-preserved", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}
+{"cell": "m03.p6b.promoted-l2", "status": "FAIL", "detail": "sync=APPLIED"}
+{"cell": "m03.p6b.abuse-preserved-by-sync", "status": "PASS", "detail": "out=APPLIED sync=APPLIED"}
+{"cell": "m03.p6b.suspended-reached", "status": "PASS", "detail": "status=SUSPENDED"}
+{"cell": "m03.p6b.suspended-not-lifted-by-sync", "status": "PASS", "detail": "login=AUTH_FAILED sync=NOOP"}
+{"cell": "m03.p6b.suspended-marker-and-abuse-preserved", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}
+{"cell": "m03.sync-outage-not-done", "status": "FAIL", "detail": "out=UNKNOWN ops=['DONE', 'DONE', 'DONE', 'DONE', 'UNKNOWN']"}
+{"cell": "m03.sync-converges-after-recovery", "status": "FAIL", "detail": "out=WAIT"}
+{"cell": "m03.sync7-marker-on-server", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}
+{"cell": "m03.sync8-ledger-l2-unsynced", "status": "PASS", "detail": "evaluate=promoted"}
+{"cell": "m03.sync-outage-not-done", "status": "PASS", "detail": "out=UNKNOWN ops=['UNKNOWN']"}
+{"cell": "m03.sync-converges-after-recovery", "status": "PASS", "detail": "out=APPLIED"}
+{"cell": "m03.sync8-marker-on-server", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}
+{"cell": "m03.internal-sync-skipped", "status": "PASS", "detail": "out=SKIPPED ops=0"}
+{"cell": "m03.internal-exempt-25-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m03.internal-exempt-30singles-ok", "status": "PASS", "detail": "oks=30 last=250 accepted"}
+{"cell": "m04.inbound-accepted-despite-full-quota", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.inbound-delivered", "status": "PASS", "detail": "subjects=['P9-INBOUND-MARKER', 'Failed to deliver message', 'Failed to deliver message', 'Failed to deliver message', 'Failed to deliver message']"}
+{"cell": "m01.alias-debits-same-account", "status": "FAIL", "detail": "501 5.5.4 You are not allowed to send from this address."}
+{"cell": "m01.main-blocked-after-alias-drain", "status": "FAIL", "detail": "250 accepted"}
+{"cell": "m01.app-password-shares-quota", "status": "FAIL", "detail": "535 5.7.8 Authentication credentials invalid."}
+{"cell": "m01.extra-credentials-landed", "status": "FAIL", "detail": "aliases={} cred_types=['Password']"}
+{"cell": "m01.alias-debits-same-account", "status": "FAIL", "detail": "501 5.5.4 You are not allowed to send from this address."}
+{"cell": "m01.main-blocked-after-alias-drain", "status": "FAIL", "detail": "250 accepted"}
+{"cell": "m01.app-password-shares-quota", "status": "FAIL", "detail": "535 5.7.8 Authentication credentials invalid."}
+{"cell": "m01.alias-landed", "status": "PASS", "detail": "aliases={'0': {'enable': True, 'name': 'cred3alias', 'domainId': 'b', 'description': None}}"}
+{"cell": "m01.alias-debits-same-account", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.main-blocked-after-alias-drain", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 12 seconds."}
+{"cell": "m01.app-password-created", "status": "PASS", "detail": "len=40"}
+{"cell": "m01.app-password-shares-quota", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 12 seconds."}
+{"cell": "m01.api-key-created", "status": "PASS", "detail": "len=42"}
+{"cell": "m01.api-key-created", "status": "PASS", "detail": "len=42"}
+{"cell": "m01.api-key-shares-quota", "status": "PASS", "detail": "submission notCreated: {\"accountId\": \"u\", \"oldState\": \"n\", \"newState\": \"n\", \"notCreated\": {\"s\": {\"type\": \"forbiddenToSend\", \"description\": \"Server rejected DATA: 452 4.7.1 Sending limit exceeded (SuzuMail tier L1 hourly limit), please retry after 1556 seconds.\"}}}"}
+{"cell": "m02.corrupt-state-fails-closed", "status": "PASS", "detail": "451 4.3.5 Sending quota could not be verified, please retry later."}

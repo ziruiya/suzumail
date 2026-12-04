@@ -1,0 +1,12 @@
+   Compiling common v1.2.0 (/src/crates/common)
+    Finished `release` profile [optimized] target(s) in 38.42s
+     Running unittests src/lib.rs (target/release/build/common/344035b87c287b41/out/common-344035b87c287b41)
+
+running 3 tests
+test send_quota::tests::state_roundtrip ... ok
+test send_quota::tests::frozen_table ... ok
+test send_quota::tests::tier_resolution_priority ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+TEST_EXIT=0

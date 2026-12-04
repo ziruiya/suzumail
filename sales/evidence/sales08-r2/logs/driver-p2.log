@@ -1,0 +1,4 @@
+{"cell": "m03.promote-to-l3", "status": "PASS", "detail": "evaluate=promoted sync=APPLIED"}
+{"cell": "m03.l3-marker-on-server", "status": "PASS", "detail": "enabled={'suzuTierL3'}"}
+{"cell": "m04.l3.burst-50-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.l3.per-minute-boundary", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L3 per-minute limit), please retry after 3 seconds."}

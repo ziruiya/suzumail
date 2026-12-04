@@ -1,0 +1,2 @@
+{"cell": "m01.api-key-created", "status": "PASS", "detail": "len=42"}
+{"cell": "m01.api-key-shares-quota", "status": "PASS", "detail": "submission notCreated: {\"accountId\": \"u\", \"oldState\": \"n\", \"newState\": \"n\", \"notCreated\": {\"s\": {\"type\": \"forbiddenToSend\", \"description\": \"Server rejected DATA: 452 4.7.1 Sending limit exceeded (SuzuMail tier L1 hourly limit), please retry after 1556 seconds.\"}}}"}

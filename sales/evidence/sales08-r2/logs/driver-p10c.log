@@ -1,0 +1,21 @@
+{"cell": "m01.alias-landed", "status": "PASS", "detail": "aliases={'0': {'enable': True, 'name': 'cred3alias', 'domainId': 'b', 'description': None}}"}
+{"cell": "m01.alias-debits-same-account", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.main-blocked-after-alias-drain", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 12 seconds."}
+{"cell": "m01.app-password-created", "status": "PASS", "detail": "len=40"}
+{"cell": "m01.app-password-shares-quota", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 12 seconds."}
+{"cell": "m01.api-key-created", "status": "PASS", "detail": "len=42"}
+Traceback (most recent call last):
+  File "/work/scripts/matrix.py", line 1034, in <module>
+    PHASES[phase]()
+    ~~~~~~~~~~~~~^^
+  File "/work/scripts/matrix.py", line 1016, in phase_p10c
+    ok, raw = jmap_submit(f"cred3@{DOMAIN}", api_secret,
+              ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                          exts(1, "k4"), "P10C-APIKEY")
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/scripts/matrix.py", line 196, in jmap_submit
+    aid = jmap_account_id(addr, pw)
+  File "/work/scripts/matrix.py", line 175, in jmap_account_id
+    return sess["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+           ~~~~^^^^^^^^^^^^^^^^^^^
+KeyError: 'primaryAccounts'

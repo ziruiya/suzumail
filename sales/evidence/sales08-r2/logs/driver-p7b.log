@@ -1,0 +1,2 @@
+{"cell": "m03.sync-converges-after-recovery", "status": "PASS", "detail": "out=APPLIED"}
+{"cell": "m03.sync8-marker-on-server", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}

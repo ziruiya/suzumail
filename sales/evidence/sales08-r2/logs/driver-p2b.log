@@ -1,0 +1,2 @@
+{"cell": "m04.l3.refill-20-ok", "status": "PASS", "detail": "oks=20 last=250 accepted"}
+{"cell": "m04.l3.refill-next-rejected", "status": "PASS", "detail": "total=24 last=452 4.7.1 Sending limit exceeded (SuzuMail tier L3 per-minute limit), please retry after 1 seconds."}

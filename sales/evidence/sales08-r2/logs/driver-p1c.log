@@ -1,0 +1,2 @@
+{"cell": "m04.l1.hour2-20-ok", "status": "PASS", "detail": "oks=20 last=250 accepted"}
+{"cell": "m04.l1.hour2-next-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 4 seconds."}

@@ -1,0 +1,10 @@
+{"cell": "m03.abuse-applied", "status": "PASS", "detail": "outcome=APPLIED"}
+{"cell": "m03.abuse-send-rejected-not-quota", "status": "PASS", "detail": "550 5.7.1 Your account is not authorized to use this service."}
+{"cell": "m03.sync-after-abuse", "status": "PASS", "detail": "sync=NOOP"}
+{"cell": "m03.abuse-not-lifted-by-sync", "status": "PASS", "detail": "disabled={'emailSend'} enabled={'suzuTierL2'}"}
+{"cell": "m03.grace-reached", "status": "PASS", "detail": "status=GRACE counts={'grace': 1, 'suspended': 0, 'deletion_pending': 0, 'failed': 0, 'tier': {'promoted': 0, 'blocked': 0, 'failed': 0}}"}
+{"cell": "m03.grace-marker-preserved", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}
+{"cell": "m03.grace-login-still-ok", "status": "PASS", "detail": "SUCCESS"}
+{"cell": "m03.suspended-reached", "status": "PASS", "detail": "status=SUSPENDED"}
+{"cell": "m03.suspended-not-lifted-by-sync", "status": "FAIL", "detail": "login=SUCCESS sync=NOOP"}
+{"cell": "m03.suspended-marker-preserved", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}

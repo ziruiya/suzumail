@@ -1,0 +1,2 @@
+{"cell": "m04.l1.drain-20-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.l1.next-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 13 seconds."}

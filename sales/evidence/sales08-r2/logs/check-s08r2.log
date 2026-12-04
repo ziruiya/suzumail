@@ -1,0 +1,7 @@
+    Checking common v1.2.0 (/src/crates/common)
+    Checking groupware v1.2.0 (/src/crates/groupware)
+    Checking spam-filter v1.2.0 (/src/crates/spam-filter)
+    Checking email v1.2.0 (/src/crates/email)
+    Checking smtp v1.2.0 (/src/crates/smtp)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 01s
+CHECK_EXIT=0

@@ -1,0 +1,76 @@
+55801532e53091124ed525f661b203e39d4b4d43668d926f1f5c4055d73e3e7c
+docker: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint s08b-stalwart (8e7dd609da3c13da223d88a53b90a6e9fa5d455d680dbc374113261f5793f8e7): Bind for 127.0.0.1:18993 failed: port is already allocated
+
+Run 'docker run --help' for more information
+[orch start] stalwart ready fake=1796400600 after 1x2s
+a7062df54d22e2762e1850c2bab9c8817c0aefdeae1cb0fd0f8d3c72073604cb
+docker: Error response from daemon: failed to set up container networking: driver failed programming external connectivity on endpoint s08b-stalwart (e0bd5dd714cd7c12679f32a68248c820190b8049492d37ed5c9fd10f7de3eca3): Bind for 127.0.0.1:18993 failed: port is already allocated
+
+Run 'docker run --help' for more information
+[orch start] stalwart ready fake=1796400600 after 1x2s
+21887cedf6636357c7893ff64d5ec1d5c421f6fbc8796ef537308db84790c761
+[orch start] stalwart FAILED to become ready fake=1796400600
+ERROR: ld.so: object '/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1' from LD_PRELOAD cannot be preloaded (cannot open shared object file): ignored.
+ad33a189de2e1d0b7e38a52b92dc12a58f8b31e5ddb0ed148f7990de28754437
+[orch start] stalwart FAILED to become ready fake=1796400600
+ERROR: ld.so: object '/usr/lib/x86_64-linux-gnu/faketime/libfaketime.so.1' from LD_PRELOAD cannot be preloaded (cannot open shared object file): ignored.
+ff7a238096dce7c87178a36b8b3220b281e0095fababed7dc0fe03f5a9600f5a
+[orch start] stalwart ready after 1x2s
+1718dd5a7b4afea2fd657e33328bfa48c92db6abb46faa7640b7de75f98c75ef
+[orch start] app ready
+[orch stop] app stopped
+[orch stop] stalwart stopped
+2b0724957db87bc504a4a16f29962cdee442976a2d6f41f917b3020d3aaf9fdb
+[orch start] stalwart ready after 2x2s
+186ac171def5117366d0e0ac00b636acca0efe50aea6cf45834a4cbb8e95b42b
+[orch start] app ready
+[orch stop] app stopped
+[orch stop] stalwart stopped
+9e5786fd3ea6a9e87afeb1b2afdcd0bb464404f4bfde0329d46691b8a4e0821a
+[orch start] stalwart ready after 1x2s
+412322628f81bfaad8776969fb8ab9d4b030a9f1dd45718cc1491646f183a518
+[orch start] app ready
+[orch stop] app stopped
+26c8987ade0faa86146bd39fb5177a2eeef59cce70911cc08e1d4801d4e8885c
+[orch start] stalwart ready after 1x2s
+a2905fe8f036536ad689dd2d6792364e0ae681b4446da4cd567e12629fd9dbbd
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+fad1918a71103c8e36535114bcfae1be062cf9449a9a748bf5a12e102b1e0cf2
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+8dc19f08af58569ed50367226354897593039771d7fc319e3a03d4c330477135
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+c3c07a9b5ed86fa143a358145355c35ae03fded3617d6b3fa97ed147d72887e5
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+17afc071a79f1366ef8021564e05eec3a3cff5cca469e6a11e40290bd5a8c26c
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+62ff580a74568530d32794a6dd0a8e62d9f67ad699d53496a765cd41dbe12459
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+f685c69f902946e0f8d85526474c9656b415f8a3565c9d0a1d22bee5190cae4c
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+d45f1b5d3d631da9e67644f16a784f34dd2e17c0df166a8169c7b8dfeb706f68
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+df599a4344fa559d7f0fef9cf8a1a052f0f460391156f217aa45298e3a868aec
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+7739171f0fbda73fef3ef8e68b9bf8fcd2167f98e66830fa37163285ce7c1a01
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+b6f56b2253d1087ce93c343d6b91952dd81c4b26cf421ed0d2b3ca20d1e80ffe
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+ee90bc6d31988156ef9ae187213c3411539f53106003087e0cad62eea482906f
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+e74c78117ab8cfb0822c3bc5c4be08a1ab8e6fd5b80c53f465bf57f48de11d3c
+[orch start] stalwart ready after 1x2s
+[orch stop] stalwart stopped
+21f87df67900f0365467b3f2167fea35b93d6b0955fa881c019c531c13f75d1e
+[orch start] stalwart ready after 1x2s

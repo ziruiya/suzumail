@@ -1,0 +1,18 @@
+{"cell": "m01.alias-debits-same-account", "status": "FAIL", "detail": "501 5.5.4 You are not allowed to send from this address."}
+{"cell": "m01.main-blocked-after-alias-drain", "status": "FAIL", "detail": "250 accepted"}
+{"cell": "m01.app-password-shares-quota", "status": "FAIL", "detail": "535 5.7.8 Authentication credentials invalid."}
+Traceback (most recent call last):
+  File "/work/scripts/matrix.py", line 941, in <module>
+    PHASES[phase]()
+    ~~~~~~~~~~~~~^^
+  File "/work/scripts/matrix.py", line 924, in phase_p10
+    ok, raw = jmap_submit(f"cred1@{DOMAIN}", "Api-Key-42!x",
+              ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                          exts(1, "k4"), "P10-APIKEY")
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/work/scripts/matrix.py", line 196, in jmap_submit
+    aid = jmap_account_id(addr, pw)
+  File "/work/scripts/matrix.py", line 175, in jmap_account_id
+    return sess["primaryAccounts"]["urn:ietf:params:jmap:mail"]
+           ~~~~^^^^^^^^^^^^^^^^^^^
+KeyError: 'primaryAccounts'

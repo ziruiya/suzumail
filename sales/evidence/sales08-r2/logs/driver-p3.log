@@ -1,0 +1,4 @@
+{"cell": "m02.mixed.smtp-15-ok", "status": "PASS", "detail": "oks=15 last=250 accepted"}
+{"cell": "m02.mixed.jmap-5-ok", "status": "PASS", "detail": "oks=5 last=submission created"}
+{"cell": "m02.mixed.jmap-next-rejected", "status": "PASS", "detail": "submission notCreated: {\"accountId\": \"l\", \"oldState\": \"sau\", \"newState\": \"sau\", \"notCreated\": {\"s\": {\"type\": \"forbiddenToSend\", \"description\": \"Server rejected DATA: 452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 5 seconds.\"}}}"}
+{"cell": "m02.mixed.smtp-shares-quota", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 per-minute limit), please retry after 5 seconds."}

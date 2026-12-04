@@ -1,0 +1,56 @@
+{"tag": "authority path", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "authority initialized", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "domain created", "status": "PASS", "detail": "s08.local"}
+{"tag": "inventory sync", "status": "PASS", "detail": "ok"}
+{"tag": "HTTP session", "status": "PASS", "detail": "http=200 b'{\"authenticated_checkout\":false}'"}
+{"tag": "HTTP availability hero (before)", "status": "INFO", "detail": "http=200 b'{\"status\":\"available\",\"name\":\"s08hero\",\"address\":\"s08hero@nopei.com\",\"monthly_minor\":990,\"feature_kind\":\"none\",\"minimum_term_months\":1,\"terms\":[{\"term_code\":\"month\",\"months\":1,\"discount_bps\":10000,\"total_minor\":990},{\"term_code\":\"quarter\",\"months\":3,\"discount_bps\":9500,\"total_minor\":2822},{\"term_cod'"}
+{"tag": "HTTP availability reserved 'admin'", "status": "INFO", "detail": "http=200 b'{\"status\":\"occupied\",\"name\":\"admin\"}'"}
+{"tag": "HTTP recovery-verification start", "status": "PASS", "detail": "http=200 b'{\"identity_id\":\"c57bdfd72e6944a6a140b7dd66ec643a\",\"verified\":false}'"}
+{"tag": "verification token read from outbox (test-stack readback)", "status": "PASS", "detail": "token_len=43"}
+{"tag": "HTTP recovery-verification confirm", "status": "PASS", "detail": "http=200 b'{\"identity_id\":\"c57bdfd72e6944a6a140b7dd66ec643a\",\"verified\":true}'"}
+{"tag": "HTTP create order", "status": "PASS", "detail": "http=200 b'{\"order_no\":\"SMCA0D4198AC735B25A9BC1D2BE8275DD9\",\"order_type\":\"PURCHASE\",\"name\":\"s08hero\",\"address\":\"s08hero@nopei.com\",\"amount_minor\":990,\"currency\":\"CNY\",\"duration_months\":1,\"state\":\"unpaid\",\"order_status\":\"PENDING_PAYMENT\",\"payment_status\":\"UNPAID\",\"fulfillment_status\":\"NOT_STARTED\",\"refund_status\":\"NONE\",\"payment_deadline\":\"2026-12-04T15:34:27.676734+00:00\",\"paid_at\":null,\"claim_expires_at\":\"2'"}
+{"tag": "order_no", "status": "PASS", "detail": "{\"order_no\": \"SMCA0D4198AC735B25A9BC1D2BE8275DD9\", \"order_type\": \"PURCHASE\", \"name\": \"s08hero\", \"address\": \"s08hero@nopei.com\", \"amount_minor\": 990, \"currency\": \"CNY\", \"duration_months\": 1, \"state\": \"unpaid\", \"order_status\": \"PENDING_PAYMENT\", \"payment_status\": \"UNPAID\", \"fulfillment_status\": \"NOT_STARTED\", \"refund_status\": \"NONE\", \"payment_deadline\": \"2026-12-04T15:34:27.676734+00:00\", \"paid_at\":"}
+{"tag": "HTTP payment attempt (mock gateway mapi, real sign)", "status": "PASS", "detail": "http=200 b'{\"attempt_id\":\"99522a7b71ff44f690b3aa135fe00152\",\"status\":\"SUBMITTED\",\"pay_kind\":\"payurl\",\"pay_target\":\"/mock-cashier/SMCA0D4198AC735B25A9BC1D2BE8275DD9\",\"out_trade_no\":\"SMCA0D4198AC735B25A9BC1D2BE8275DD9\"}'"}
+{"tag": "attempt readback", "status": "PASS", "detail": "out_trade_no=SMCA0D4198AC735B25A9BC1D2BE8275DD9 gateway_trade_no=MOCK000000000001 amount_minor=990 order_status=PENDING_PAYMENT payment_status=UNPAID"}
+{"tag": "notify WRONG SIGN -> fail", "status": "PASS", "detail": "http=200 body=b'fail'"}
+{"tag": "notify WRONG AMOUNT (signed) -> fail", "status": "PASS", "detail": "http=200 body=b'fail'"}
+{"tag": "notify WRONG PID (signed) -> fail", "status": "PASS", "detail": "http=200 body=b'fail'"}
+{"tag": "order still unpaid after bad notifies", "status": "PASS", "detail": "UNPAID"}
+{"tag": "notify CORRECT -> success", "status": "PASS", "detail": "http=200 body=b'success'"}
+{"tag": "notify DUPLICATE -> success (idempotent)", "status": "PASS", "detail": "http=200 body=b'success'"}
+{"tag": "order PAID readback", "status": "PASS", "detail": "PAID/PROVISIONING"}
+{"tag": "provisioning job enqueued by notify", "status": "PASS", "detail": "{'job_id': '05c748d5f14e48af8f836943db31c0e8', 'order_id': 'SMCA0D4198AC735B25A9BC1D2BE8275DD9', 'operation_id': 'provision:SMCA0D4198AC735B25A9BC1D2BE8275DD9', 'target_address': 's08hero', 'expected_account_ref': None, 'stalwart_principal_id': None, 'current_step': 'QUEUED', 'job_status': 'PENDING', 'attempt_count': 0, 'next_retry_at': None, 'lease_owner': None, 'lease_expires_at': None, 'execution_epoch': 0, 'last_error_code': None, 'last_error_at': None, 'created_at': '2026-12-04T15:19:27.833462+00:00', 'updated_at': '2026-12-04T15:19:27.833462+00:00'}"}
+{"tag": "provisioning Saga run_job", "status": "PASS", "detail": "SUCCEEDED"}
+{"tag": "provisioning steps recorded", "status": "PASS", "detail": "[{\"step_no\": 1, \"step_name\": \"VERIFY_PRECONDITIONS\", \"status\": \"OK\"}, {\"step_no\": 2, \"step_name\": \"AUTHORITATIVE_CHECK\", \"status\": \"OK\"}, {\"step_no\": 3, \"step_name\": \"CREATE_ACCOUNT\", \"status\": \"OK\"}, {\"step_no\": 4, \"step_name\": \"SET_QUOTA\", \"status\": \"OK\"}, {\"step_no\": 5, \"step_name\": \"VERIFY_PRINCIPAL\", \"status\": \"OK\"}, {\"step_no\": 6, \"step_name\": \"RECORD_ACCOUNT\", \"status\": \"OK\"}]"}
+{"tag": "hero account row", "status": "PASS", "detail": "acct=6ce184e0432545019a7501b8f49bf67c pid=b tier=L1 status=ACTIVE"}
+{"tag": "peer provisioned (library flow, real server)", "status": "PASS", "detail": "pid=c"}
+{"tag": "hero JMAP session login", "status": "PASS", "detail": "http=200"}
+{"tag": "hero IMAP login", "status": "PASS", "detail": ""}
+{"tag": "peer JMAP session login", "status": "PASS", "detail": ""}
+{"tag": "hero->peer submission send (465)", "status": "PASS", "detail": "{}"}
+{"tag": "peer inbox receives hero mail", "status": "PASS", "detail": ""}
+{"tag": "peer->hero submission send (465)", "status": "PASS", "detail": "{}"}
+{"tag": "hero inbox receives peer mail", "status": "PASS", "detail": ""}
+{"tag": "external port25 inbound accepted", "status": "PASS", "detail": "{}"}
+{"tag": "hero inbox receives external inbound", "status": "PASS", "detail": ""}
+{"tag": "secondary credentials seeded", "status": "PASS", "detail": "app_pw_len=40 api_key_len=42"}
+{"tag": "pre-deletion snapshot created", "status": "PASS", "detail": "sha256=f12f955e9ed13b23 bytes=684032 ledger={\"orders\": {\"rows\": 2, \"sha256\": \"d3ccf58a60f67202ddcb36e8246445c83f89655d6944a19fc9ea2b7545d903a9\"}, \"refunds\": {\"rows\": 0, \"sha256\": \"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"}, \"payment_events\": {\"rows\": 5, \"sha256\": \"c4027ccadf8a640e654672b6193fd40433c5f7ced4650353556757e"}
+{"tag": "GRACE state", "status": "PASS", "detail": "GRACE counts={'grace': 1, 'suspended': 0, 'deletion_pending': 0, 'failed': 0, 'tier': {'promoted': 0, 'blocked': 0, 'failed': 0}}"}
+{"tag": "GRACE jmap login ok", "status": "PASS", "detail": ""}
+{"tag": "GRACE imap login ok", "status": "PASS", "detail": ""}
+{"tag": "GRACE smtp send blocked", "status": "PASS", "detail": ""}
+{"tag": "GRACE inbound still lands", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED state", "status": "PASS", "detail": "SUSPENDED counts={'grace': 0, 'suspended': 1, 'deletion_pending': 0, 'failed': 0, 'tier': {'promoted': 0, 'blocked': 0, 'failed': 0}}"}
+{"tag": "SUSPENDED jmap main rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "SUSPENDED imap main rejected", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED jmap app-password rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "SUSPENDED jmap api-key rejected", "status": "PASS", "detail": "http=401"}
+{"tag": "SUSPENDED smtp submission rejected", "status": "PASS", "detail": ""}
+{"tag": "SUSPENDED inbound smtp accepts (ingest deferred)", "status": "PASS", "detail": "{}"}
+{"tag": "SUSPENDED inbound DSN to peer (delivery refused 550)", "status": "PASS", "detail": ""}
+{"tag": "RESTORED renewal applied", "status": "PASS", "detail": "done=1 state=ACTIVE"}
+{"tag": "RESTORED jmap login ok", "status": "PASS", "detail": ""}
+{"tag": "RESTORED imap login ok", "status": "PASS", "detail": ""}
+{"tag": "RESTORED suspended-period inbound NOT ingested", "status": "PASS", "detail": ""}
+{"tag": "RESTORED send works", "status": "PASS", "detail": "{}"}
+== E2E: 55 cells, 0 FAIL ==

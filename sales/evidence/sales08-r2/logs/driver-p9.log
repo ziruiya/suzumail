@@ -1,0 +1,2 @@
+{"cell": "m04.inbound-accepted-despite-full-quota", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.inbound-delivered", "status": "PASS", "detail": "subjects=['P9-INBOUND-MARKER', 'Failed to deliver message', 'Failed to deliver message', 'Failed to deliver message', 'Failed to deliver message']"}

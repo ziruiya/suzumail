@@ -1,0 +1,3 @@
+{"cell": "m03.internal-sync-skipped", "status": "PASS", "detail": "out=SKIPPED ops=0"}
+{"cell": "m03.internal-exempt-25-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m03.internal-exempt-30singles-ok", "status": "PASS", "detail": "oks=30 last=250 accepted"}
