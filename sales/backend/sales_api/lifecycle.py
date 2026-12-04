@@ -664,24 +664,28 @@ def _save_restriction_record(conn, account_id, record, now):
 
 
 def _assert_no_restriction_write_in_flight(conn, account_id):
-    """R6 / M-09-R1-R1-R1-R1(B): hold registration and a restriction
-    write on the same account are mutually exclusive. While an op is
-    RUNNING with its plan already committed, a remote write is in
-    flight; a hold registered (or released) in that window could be
-    overwritten by the in-flight plan. The registration is refused —
-    the operator retries once the op settles (RUNNING leases are
-    short). Ops that are merely unresolved (INTENT/UNKNOWN/MANUAL)
-    have no write in flight: registration is safe then, and any later
-    re-drive plans from the fresh ledger, holds included."""
+    """R7 / M-09-R1-R1-R1-R1-R1: hold registration/release and a
+    restriction write on the same account are mutually exclusive for
+    as long as an op with a committed plan is unresolved. RUNNING is
+    the obvious case (a remote write is in flight), but UNKNOWN and
+    MANUAL do not prove the old write terminated — that is exactly
+    why M-03 resolution demands termination evidence plus a fresh
+    readback. A hold registered (or released) while such an op is
+    unresolved could still be overwritten by the op's late write,
+    leaving the ledger and the remote state in disagreement. The
+    mutation is refused until the op safely converges (leaves the
+    pending set by completing, or by an evidence-backed resolution).
+    An op without a committed plan has nothing in flight, so
+    registration stays safe then."""
     op = remote_ops.pending(conn, account_id)
-    if op is not None and op["state"] == "RUNNING":
+    if op is not None and op["state"] in ("RUNNING", "UNKNOWN", "MANUAL"):
         detail = json.loads(op["detail_json"] or "{}")
         if "plan" in detail:
             raise ValueError(
                 "RESTRICTION_WRITE_IN_FLIGHT: hold registration is "
-                "refused while a restriction write is in flight for "
-                "this account; retry after the operation settles")
-
+                "refused while a restriction operation with a "
+                "committed plan is unresolved for this account; "
+                "retry after the operation settles")
 
 def add_admin_restriction_hold(conn, account_id, permission, *, actor, now):
     """Register an administrator's INDEPENDENT hold on a permission.
@@ -703,7 +707,8 @@ def add_admin_restriction_hold(conn, account_id, permission, *, actor, now):
     indistinguishable from lifecycle state and may be lifted by a
     restore. Registration bumps the ledger holds_version (a plan
     computed from an older version is never written) and is refused
-    while a restriction write is in flight on the account.
+    while a restriction operation with a committed plan is
+    unresolved on the account (RUNNING/UNKNOWN/MANUAL, R7).
     """
     if not actor or not actor.strip():
         raise ValueError("actor is required")
@@ -732,8 +737,9 @@ def release_admin_restriction_hold(conn, account_id, permission, *, actor, now):
     is removed: for a permission the lifecycle itself owns, the next
     restore may then lift it; remote state is never touched here.
     R6: a release is a ledger mutation like a registration — it bumps
-    holds_version and is refused while a restriction write is in
-    flight, so a plan computed with the hold standing is never
+    holds_version and is refused while a restriction operation
+    with a committed plan is unresolved (RUNNING/UNKNOWN/MANUAL,
+    R7), so a plan computed with the hold standing is never
     written after the hold was withdrawn."""
     if not actor or not actor.strip():
         raise ValueError("actor is required")

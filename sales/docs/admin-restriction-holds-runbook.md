@@ -39,9 +39,14 @@ registration.
    still stands.
 3. **In-flight refusal is normal.** Registration and release are
    refused with `RESTRICTION_WRITE_IN_FLIGHT` while a restriction
-   write for the account is executing (an op is RUNNING with its
-   plan committed). Wait for the operation to settle (RUNNING leases
-   are 300 seconds) and retry. Do not work around the refusal by
+   operation with a committed plan is unresolved for the account:
+   RUNNING (a write is executing), and equally UNKNOWN or MANUAL —
+   an unresolved operation does not prove its remote write
+   terminated, so the exclusion lasts until the operation safely
+   converges (it completes, or is resolved with termination
+   evidence and a fresh readback). Wait for the operation to settle
+   (RUNNING leases are 300 seconds; UNKNOWN/MANUAL first need an
+   operator resolution) and retry. Do not work around the refusal by
    editing the ledger or the database directly — a hold that lands
    between planning and writing aborts the write by design
    (holds_version check; the op parks in MANUAL with reason

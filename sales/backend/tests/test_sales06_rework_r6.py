@@ -183,7 +183,26 @@ def test_m09_registration_refused_while_write_in_flight(conn, active):
     with pytest.raises(ValueError, match="RESTRICTION_WRITE_IN_FLIGHT"):
         lifecycle.release_admin_restriction_hold(
             conn, account["id"], "emailSend", actor="sec-admin", now=START)
-    remote_ops.update(conn, op, "UNKNOWN", START)
+    # R7 / M-09-R1-R1-R1-R1-R1: the exclusion no longer ends with
+    # RUNNING. An UNKNOWN or MANUAL op with a committed plan has not
+    # proved its remote write terminated, so registration AND release
+    # stay refused until the op safely converges.
+    op = remote_ops.update(conn, op, "UNKNOWN", START)
+    with pytest.raises(ValueError, match="RESTRICTION_WRITE_IN_FLIGHT"):
+        lifecycle.add_admin_restriction_hold(
+            conn, account["id"], "emailReceive", actor="sec-admin", now=START)
+    with pytest.raises(ValueError, match="RESTRICTION_WRITE_IN_FLIGHT"):
+        lifecycle.release_admin_restriction_hold(
+            conn, account["id"], "emailSend", actor="sec-admin", now=START)
+    op = remote_ops.update(conn, op, "MANUAL", START)
+    with pytest.raises(ValueError, match="RESTRICTION_WRITE_IN_FLIGHT"):
+        lifecycle.add_admin_restriction_hold(
+            conn, account["id"], "emailReceive", actor="sec-admin", now=START)
+    with pytest.raises(ValueError, match="RESTRICTION_WRITE_IN_FLIGHT"):
+        lifecycle.release_admin_restriction_hold(
+            conn, account["id"], "emailSend", actor="sec-admin", now=START)
+    # Convergence (the finisher's terminal transition) reopens both.
+    remote_ops.update(conn, op, "DONE", START)
     assert lifecycle.release_admin_restriction_hold(
         conn, account["id"], "emailSend", actor="sec-admin", now=START)
     assert lifecycle.add_admin_restriction_hold(
