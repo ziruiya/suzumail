@@ -177,8 +177,17 @@ def record_authoritative_deletion(
 ) -> bool:
     """删除完成登记（append-only）：账户 ID 在权威记录中唯一，
     重复登记幂等返回 False。记录只增不改不删——它是恢复对账的
-    独立权威，不随销售库快照流转。"""
-    conn = _authority_connect(path, create=True)
+    独立权威，不随销售库快照流转。
+
+    R4 / M05_AUTHORITY_WRITE_FAIL_CLOSED：追加与初始化严格
+    分离——本函数只许向**已初始化**的账本追加（create=False）：
+    文件缺失抛 FileNotFoundError、无权威表抛 ValueError，调用
+    方（删除确认漏斗）据此 fail-closed 拒绝落定。绝不凭追加
+    顺带重建账本：若原权威文件丢失/被替换后靠 create=True 悄
+    悄建出只含新记录的空账本，此前全部删除历史无声消失、后续
+    恢复核验还会把这个残缺账本当完整权威接受。账本的唯一合
+    法诞生点是部署时显式 initialize_authority()。"""
+    conn = _authority_connect(path, create=False)
     try:
         cur = conn.execute(
             "INSERT OR IGNORE INTO authoritative_deletions (account_id, "
@@ -313,7 +322,11 @@ def verify_restore(conn, expected_ledger: dict | None = None, *,
     resolve_authority_path 解析（显式→env→恢复库同目录默认），
     解析不出、文件缺失/未初始化/不可读一律 authority_error 非空
     且 ok=False（fail-closed，禁止上线）；R2 的「不传路径即跳过
-    权威核验、仍可 ok=True」后门已封闭。"""
+    权威核验、仍可 ok=True」后门已封闭。
+
+    R4 / M05_UNPROVEN_PURGE_GATE：ok 还须无未证明清除记录
+    （墓碑 purged_at / purge_verified_at 任一为 NULL）——见
+    下方 unproven_purges 计算处。"""
     resolved = resolve_authority_path(conn, authority_path)
     authority_records = None
     authority_error = None
@@ -334,13 +347,34 @@ def verify_restore(conn, expected_ledger: dict | None = None, *,
             actual = ledger.get(table)
             if actual != expected:
                 ledger_mismatches.append(table)
+    # R4 / M05_UNPROVEN_PURGE_GATE：未证明清除是上线硬门——墓碑
+    # 的 purged_at / purge_verified_at 任一为 NULL，即该删除的
+    # 远端清除未经证明（恢复过滤中和出的墓碑恒属此类：它只证
+    # 明销售侧状态已中和）。这类记录存在时，局部核验（复活、
+    # 账本、权威）全过也不许返回 ok——ok 是「足以授权恢复上
+    # 线」的结论，未证明清除不得搭便车过门。明细逐条列入
+    # unproven_purges 供运营按 SALES-08 演练口径逐项取证。
+    unproven_purges = [
+        {
+            "account_id": row["former_account_id"],
+            "address": row["normalized_address"],
+            "ownership_epoch": row["ownership_epoch"],
+            "reason_code": row["reason_code"],
+        }
+        for row in conn.execute(
+            "SELECT former_account_id, normalized_address, "
+            "ownership_epoch, reason_code FROM tombstones WHERE "
+            "purged_at IS NULL OR purge_verified_at IS NULL "
+            "ORDER BY normalized_address, ownership_epoch")
+    ]
     return {
         "ok": not violations and not ledger_mismatches
-              and authority_error is None,
+              and authority_error is None and not unproven_purges,
         "resurrections": violations,
         "ledger_mismatches": ledger_mismatches,
         "ledger": ledger,
         "authority_records": (
             None if authority_records is None else len(authority_records)),
         "authority_error": authority_error,
+        "unproven_purges": unproven_purges,
     }

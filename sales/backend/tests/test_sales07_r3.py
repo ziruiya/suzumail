@@ -578,7 +578,12 @@ def test_restore_filter_does_not_claim_purge(conn, tmp_path):
 
 def test_deletion_registers_authority_by_default(active):
     """R1：删除完成漏斗在未配 env 时落到销售库同目录的默认
-    权威账本（旧路径直接跳过登记）。"""
+    权威账本（旧路径直接跳过登记）。
+
+    R4 / M05_AUTHORITY_WRITE_FAIL_CLOSED 口径改写：默认账本未
+    经部署初始化时，登记不许顺带建账——删除确认 fail-closed
+    （抛 FileNotFoundError、账户不落定 DELETED）；显式
+    initialize_authority 后经 settle 收敛，登记才落账。"""
     conn = active["conn"]
     client = active["client"]
     emulator = active["emulator"]
@@ -592,11 +597,21 @@ def test_deletion_registers_authority_by_default(active):
     assert counts["deletion_pending"] == 1
     case, = lifecycle.list_deletion_cases(conn, "PENDING")
     assert lifecycle.approve_deletion(conn, case["id"], "admin", now)
-    out = lifecycle.execute_deletion(conn, client, case["id"], now)
-    assert out["ok"], out
     db_path = conn.execute("PRAGMA database_list").fetchone()[2]
     default_authority = Path(db_path).parent / "deletion-authority.db"
-    assert default_authority.exists()
+    assert not default_authority.exists()
+    with pytest.raises(FileNotFoundError):
+        lifecycle.execute_deletion(conn, client, case["id"], now)
+    # fail-closed：删除未落定，账本也未被顺带创建
+    assert not default_authority.exists()
+    row = conn.execute(
+        "SELECT status FROM mail_accounts WHERE id=?",
+        (account["id"],)).fetchone()
+    assert row["status"] != "DELETED"
+    # 部署显式初始化后，同一案件经 settle 收敛并登记
+    backup.initialize_authority(default_authority)
+    out = lifecycle.settle_deletion(conn, client, case["id"], now)
+    assert out["ok"], out
     records = backup.load_authoritative_deletions(default_authority)
     assert len(records) == 1
     assert records[0]["account_id"] == account["id"]

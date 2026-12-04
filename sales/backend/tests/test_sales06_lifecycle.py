@@ -25,6 +25,18 @@ def active(conn):
     assert provisioning.run_job(conn, client, fx["job_id"], "sales06", START, DOMAIN) == "SUCCEEDED"
     account_id = orders.get_order(conn, fx["order_no"])["account_id"]
     account = dict(conn.execute("SELECT * FROM mail_accounts WHERE id=?", (account_id,)).fetchone())
+    # SALES-07 R4 / M05_AUTHORITY_WRITE_FAIL_CLOSED：部署口径下
+    # 权威删除账本在部署时显式初始化、删除确认只追加（追加不再
+    # 顺带建账）。本夹具模拟完整部署，故在此完成初始化（默认
+    # 路径＝销售库同目录 deletion-authority.db）；删除行为断言
+    # 本身不变。
+    from pathlib import Path
+
+    from sales_api import backup as _backup_mod
+
+    _db_path = conn.execute("PRAGMA database_list").fetchone()[2]
+    _backup_mod.initialize_authority(
+        Path(_db_path).parent / "deletion-authority.db")
     return emulator, client, account
 
 

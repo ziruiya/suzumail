@@ -21,12 +21,15 @@ subject_ref/detail_json），detail 脱敏——不含密码、哈希、令牌�
 
 from __future__ import annotations
 
+import json
+import time
 import uuid
 from datetime import datetime
 
 from . import abuse, capacity, lifecycle, remote_ops
 from . import orders as orders_mod, payments, risk
 from .db import immediate, utc_iso
+from .stalwart_client import StalwartError, StalwartUnavailable
 
 MAX_THRESHOLD = 10_000_000
 
@@ -158,8 +161,10 @@ def register_quota_grant(conn, account_id: str, extra_bytes: int, *,
 def apply_quota_grant(conn, client, grant_id: str,
                       now: datetime) -> dict:
     """提额远端应用：写 Stalwart 实际配额并读回核验，一致才
-    APPLIED；不一致/远端异常落 FAILED＋审计，台账不冒称完成，
-    可由运营修复后重跑本函数。
+    APPLIED；写前失败落 FAILED＋审计，台账不冒称完成，可由运
+    营修复后重跑本函数；写已发出而结果不确定时进 UNKNOWN 保
+    护态（台账保持 PENDING_REMOTE、op 不释放），按
+    reconcile/resolve 纪律收敛（R4 / M06，见函数内注）。
 
     R3 / M-06-R1 安全执行（针对 R2 反例：旧提额 A 重试覆盖已生效
     的新提额 B）：①账户级串行化——执行全程持有 remote_ops 的
@@ -196,12 +201,36 @@ def apply_quota_grant(conn, client, grant_id: str,
     op = remote_ops.claim(
         conn, grant["account_id"], "QUOTA_GRANT", grant_id,
         grant["actor"], now,
-        {"grant_id": grant_id, "target_quota_bytes": target})
+        {"grant_id": grant_id, "target_quota_bytes": target,
+         "pid": pid, "address": address})
     if op is None:
         return {"account_id": grant["account_id"],
                 "quota_bytes": target, "grant_id": grant_id,
                 "status": "PENDING_REMOTE",
                 "reason": "REMOTE_OP_IN_FLIGHT"}
+    # R4 / M06_QUOTA_UNCERTAIN_EXECUTION：QUOTA_GRANT 继承
+    # ENFORCE 同一套执行安全纪律（R3 只做了串行化/主体验证/过时
+    # 检查，异常路径仍是旧口径：任何远端异常一律 FAILED＋op 无
+    # 条件 DONE——写已发出而结果未知的提额被冒判失败、账户保护
+    # 随之释放，迟到落地的旧写可覆盖更新的提额，SUPERSEDED 检
+    # 查拦不住已在途的请求）。本轮补齐四件：
+    # ①写前 plan：写前远端配额读数与目标先落 op detail 持久化，
+    #   远端写只在 plan 落盘后发出（resolve 的 APPLIED/
+    #   NOT_APPLIED 双重验证以此为据）；
+    # ②真实时间所有权复核：plan 提交后、写前、收尾前均以
+    #   _worker_time 的实际经过时间调 remote_ops.owns 复核执行
+    #   权，失去执行权立即中止（LostExecution 上抛）；
+    # ③UNKNOWN 保护：plan 已提交或写已发出后的异常（含读回不
+    #   一致）一律 UNKNOWN——op 留在账户互斥集内、台账保持
+    #   PENDING_REMOTE，绝不 FAILED＋DONE 释放保护；
+    # ④证据收敛：UNKNOWN 的出口只有 reconcile 观察停 MANUAL、
+    #   再由 lifecycle.resolve_remote_op 以终止记录＋新鲜读回
+    #   双重验证裁决（APPLIED 时同事务收敛台账为 APPLIED）。
+    # 写前失败（主体核验/读数在 plan 提交前失败）维持 FAILED：
+    # 无写发出，结果确定，保护可释放。
+    started = time.monotonic()
+    plan_committed = False
+    writes_started = False
     status, detail = "APPLIED", {}
     try:
         fresh = conn.execute(
@@ -212,14 +241,46 @@ def apply_quota_grant(conn, client, grant_id: str,
             detail = {"account_quota_bytes": int(fresh["quota_bytes"]),
                       "expected": target}
         else:
-            lifecycle._check_principal(client, pid, address)
+            remote = lifecycle._check_principal(client, pid, address)
+            quota_before = client.disk_quota_of(remote)
+            plan = {"grant_id": grant_id,
+                    "quota_before": quota_before,
+                    "quota_after": target}
+            op = remote_ops.update(
+                conn, op, "RUNNING",
+                lifecycle._worker_time(now, started),
+                {"grant_id": grant_id, "target_quota_bytes": target,
+                 "pid": pid, "address": address, "plan": plan})
+            plan_committed = True
+            if not remote_ops.owns(
+                    conn, op, lifecycle._worker_time(now, started)):
+                raise remote_ops.LostExecution()
+            writes_started = True
             client.set_disk_quota(pid, target)
             remote = lifecycle._check_principal(client, pid, address)
             actual = client.disk_quota_of(remote)
             if actual != target:
-                status = "FAILED"
-                detail = {"remote_quota": actual, "expected": target}
-    except Exception as exc:  # 远端异常如实落 FAILED，不冒泡回滚台账
+                raise StalwartError("提额读回不一致")
+    except remote_ops.LostExecution:
+        raise
+    except Exception as exc:  # 分类口径与 ENFORCE 一致（见上方注）
+        if (plan_committed or writes_started
+                or isinstance(exc, StalwartUnavailable)):
+            tick = lifecycle._worker_time(now, started)
+            with immediate(conn):
+                try:
+                    remote_ops.update(conn, op, "UNKNOWN", tick)
+                except remote_ops.LostExecution:
+                    pass
+                _audit_event(
+                    conn, grant["actor"], "QUOTA_GRANT_UNKNOWN",
+                    grant["account_id"],
+                    {"grant_id": grant_id, "quota_bytes": target,
+                     "reason": type(exc).__name__}, tick)
+            return {"account_id": grant["account_id"],
+                    "quota_bytes": target, "grant_id": grant_id,
+                    "status": "UNKNOWN",
+                    "reason": "REMOTE_OUTCOME_UNCERTAIN"}
         status = "FAILED"
         detail = {"error": type(exc).__name__}
     with immediate(conn):
@@ -234,6 +295,66 @@ def apply_quota_grant(conn, client, grant_id: str,
         remote_ops.update(conn, op, "DONE", now)
     return {"account_id": grant["account_id"], "quota_bytes": target,
             "grant_id": grant_id, "status": status}
+
+
+def reconcile_quota_grant_op(conn, client, op, now):
+    """QUOTA_GRANT 版 reconcile（与 enforcement.reconcile_enforce_op
+    同语义，lifecycle.reconcile_remote_ops 按 op_kind 分发至此）：
+    达标只记观察并停 MANUAL（不自动收敛）、无 plan 且租约过期才
+    回 INTENT 重试、远端未变保持 UNKNOWN、其余不确定进 MANUAL。
+    最终收敛只经 resolve_remote_op 的证据门（终止记录＋新鲜读
+    回双重验证，APPLIED 时同事务收敛提额台账）。"""
+    detail = json.loads(op["detail_json"])
+    plan = detail.get("plan")
+    expired = op["lease_expires_at"] <= utc_iso(now)
+    if op["state"] == "RUNNING" and not expired:
+        return "WAIT"
+    try:
+        if plan:
+            remote = lifecycle._check_principal(
+                client, detail["pid"], detail["address"])
+            actual = client.disk_quota_of(remote)
+            if actual == plan["quota_after"]:
+                if not plan.get("target_observed_at"):
+                    observed_plan = dict(plan)
+                    observed_plan["target_observed_at"] = utc_iso(now)
+                    observed_detail = {**detail, "plan": observed_plan}
+                    with immediate(conn):
+                        remote_ops.update(conn, op, "MANUAL", now,
+                                          observed_detail)
+                        remote_ops.audit(
+                            conn, op["executor"],
+                            "REMOTE_OP_TARGET_OBSERVED", op["id"],
+                            {"reason":
+                             "TARGET_REACHED_TERMINATION_UNPROVEN",
+                             "grant_id": detail.get("grant_id")}, now)
+                return "MANUAL"
+            unchanged = actual == plan["quota_before"]
+        else:
+            unchanged = True  # plan 未落盘前不会有远端写
+    except (StalwartError, ValueError, TypeError):
+        unchanged = False
+    if not expired:
+        return "WAIT"
+    if plan is None:
+        with immediate(conn):
+            remote_ops.update(conn, op, "INTENT", now, detail)
+        return "RETRY"
+    if op["state"] == "MANUAL":
+        return "MANUAL"
+    with immediate(conn):
+        if unchanged:
+            if op["state"] != "UNKNOWN":
+                remote_ops.update(conn, op, "UNKNOWN", now)
+            remote_ops.audit(conn, op["executor"], "REMOTE_OP_UNKNOWN",
+                             op["id"],
+                             {"reason": "QUOTA_OUTCOME_UNOBSERVED"}, now)
+            return "WAIT"
+        remote_ops.update(conn, op, "MANUAL", now)
+        remote_ops.audit(conn, op["executor"], "REMOTE_OP_MANUAL",
+                         op["id"],
+                         {"reason": "QUOTA_OUTCOME_UNCERTAIN"}, now)
+    return "MANUAL"
 
 
 # ------------------------------------------------------------ 人工退款台账

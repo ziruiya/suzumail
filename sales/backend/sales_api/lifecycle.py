@@ -1000,6 +1000,13 @@ def reconcile_remote_ops(conn, client, op, now):
         from . import enforcement as _enf_mod
 
         return _enf_mod.reconcile_enforce_op(conn, client, op, now)
+    if op["op_kind"] == "QUOTA_GRANT":
+        # R4 / SALES-07 M-06: QUOTA_GRANT ops carry a quota plan,
+        # not a lifecycle phase target either; they reconcile
+        # through the ops_admin mirror of these same semantics.
+        from . import ops_admin as _ops_mod
+
+        return _ops_mod.reconcile_quota_grant_op(conn, client, op, now)
     detail = json.loads(op["detail_json"])
     plan = detail.get("plan")
     expired = op["lease_expires_at"] <= utc_iso(now)
@@ -1787,8 +1794,11 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
       the shared renewal convergence for RENEWAL_APPLY
       (_converge_renewal), enforcement marks + freeze-hold ledger for
       ENFORCE (enforcement._converge_enforce_resolution, R2 /
-      SALES-07 M-01). Merely closing the op record is not a
-      resolution;
+      SALES-07 M-01), and the quota_grants ledger reaching APPLIED
+      for QUOTA_GRANT (R4 / SALES-07 M-06; its dual verification
+      compares the remote disk quota against the plan's
+      quota_before / quota_after, not permissions). Merely closing
+      the op record is not a resolution;
     - NOT_APPLIED converges the op to FAILED; a renewal job parked in
       MANUAL_REVIEW returns to PENDING so the worker re-drives the
       renewal whose write provably never landed.
@@ -1890,6 +1900,12 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
                     from . import enforcement as _enf_mod
 
                     reached = _enf_mod._enforce_reached(remote, plan, now)
+                elif op["op_kind"] == "QUOTA_GRANT":
+                    # R4 / SALES-07 M-06: a quota grant's postcondition
+                    # is the remote disk quota equalling the plan's
+                    # target — permissions/expiry are not its state.
+                    reached = (client.disk_quota_of(remote)
+                               == plan.get("quota_after"))
                 else:
                     reached = _restriction_reached(
                         remote, plan, detail["target"], now)
@@ -1901,6 +1917,9 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
                     "permissions": _permissions_projection(_permissions(remote)),
                     "credentials": _credential_fingerprint(remote),
                 }
+                if op["op_kind"] == "QUOTA_GRANT":
+                    verification["quota_bytes"] = client.disk_quota_of(
+                        remote)
             elif plan is None:
                 # No plan was ever committed, so no remote write can
                 # be in flight: NOT_APPLIED is proven by construction.
@@ -1909,6 +1928,20 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
                     "verified_at": utc_iso(now),
                     "basis": "NO_PLAN_COMMITTED",
                 }
+            elif op["op_kind"] == "QUOTA_GRANT":
+                # R4 / SALES-07 M-06: NOT_APPLIED for a quota grant is
+                # proven by the remote disk quota still equalling the
+                # plan's pre-write reading — the permissions/expiry
+                # comparison below is not its state.
+                if client.disk_quota_of(remote) == plan.get("quota_before"):
+                    verification = {
+                        "terminal_state": "NOT_APPLIED",
+                        "verified_at": utc_iso(now),
+                        "basis": "REMOTE_UNCHANGED_VS_PLAN",
+                        "quota_bytes": client.disk_quota_of(remote),
+                    }
+                else:
+                    return reject("REMOTE_RESULT_MISMATCH")
             elif (_permissions(remote) == plan["permissions_before"]
                   and (plan["expiry_before"] is None
                        or _expiry_snapshot(remote) == plan["expiry_before"])):
@@ -1969,6 +2002,26 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
                 if not _record_advance(conn, account, sub, target, now,
                                        detail["pid"], detail["address"]):
                     raise RuntimeError("生命周期业务收敛失败")
+        elif op["op_kind"] == "QUOTA_GRANT":
+            # R4 / SALES-07 M-06: business convergence for a quota
+            # grant is the grant ledger reaching APPLIED on the
+            # strength of the verified readback, inside this same
+            # transaction, with the op itself closing — the account
+            # protection releases only here, never at failure time.
+            # (NOT_APPLIED needs no grant write: the ledger never
+            # left PENDING_REMOTE while the op was unresolved, and
+            # the generic path above converges the op to FAILED,
+            # after which the grant may simply be re-applied.)
+            conn.execute(
+                "UPDATE quota_grants SET status='APPLIED', "
+                "applied_at=? WHERE id=?",
+                (utc_iso(now), detail["grant_id"]))
+            remote_ops.update(conn, fresh, "DONE", now)
+            _audit(conn, operator, "QUOTA_GRANT_APPLIED",
+                   op["account_id"],
+                   {"grant_id": detail["grant_id"],
+                    "quota_bytes": plan["quota_after"],
+                    "via": "REMOTE_OP_RESOLUTION"}, now)
         else:  # RENEWAL_APPLY
             claimed_job = _claim_job_for_resolution(conn, job, operator, now)
             existing = conn.execute(

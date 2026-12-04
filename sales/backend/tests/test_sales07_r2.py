@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import threading
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -621,6 +622,9 @@ def test_authority_record_catches_pre_deletion_backup(conn, tmp_path):
     snap = tmp_path / "t1.db"
     backup.create_snapshot(db_path, snap)
     authority = _authority(tmp_path)
+    # R4 / M05_AUTHORITY_WRITE_FAIL_CLOSED：追加前必须显式初始化
+    # （部署动作），record 不再顺带建账本。
+    backup.initialize_authority(authority)
     assert backup.record_authoritative_deletion(
         authority, account_id="acct-victim",
         normalized_address="victim", principal_id="p-victim",
@@ -648,7 +652,15 @@ def test_authority_record_catches_pre_deletion_backup(conn, tmp_path):
             "'acct-victim'").fetchone()
         assert tomb is not None and tomb["reuse_allowed"] == 0
         result = backup.verify_restore(restored, authority_path=authority)
-        assert result["ok"], result
+        # R4 / M05_UNPROVEN_PURGE_GATE 口径改写（原断言 ok=True）：
+        # 复活已中和（resurrections 空），但过滤墓碑的远端清除未
+        # 证明（purged_at/purge_verified_at 为 NULL）——未证明清
+        # 除是上线硬门，ok 必须为 False 并逐条列出，待 SALES-08
+        # 演练取证后才可能放行。
+        assert result["resurrections"] == []
+        assert not result["ok"], result
+        assert [p["account_id"] for p in result["unproven_purges"]] == \
+            ["acct-victim"]
     finally:
         restored.close()
 
@@ -674,6 +686,10 @@ def test_verify_restore_missing_authority_fails_closed(conn, tmp_path):
 def test_deletion_completion_registers_authority(active, tmp_path,
                                                  monkeypatch):
     authority = _authority(tmp_path)
+    # R4 / M05_AUTHORITY_WRITE_FAIL_CLOSED：账本由部署显式初始化，
+    # 删除漏斗只追加——未初始化时删除确认 fail-closed（专项见
+    # test_sales07_r4）。
+    backup.initialize_authority(authority)
     monkeypatch.setenv(backup.AUTHORITY_ENV, str(authority))
     conn = active["conn"]
     client = active["client"]
@@ -892,6 +908,12 @@ def test_e3_enqueued_on_renewal_manual_review(active):
     client = active["client"]
     emulator = active["emulator"]
     account = active["account"]
+    # R4 / M05_AUTHORITY_WRITE_FAIL_CLOSED：删除确认要求权威账本
+    # 已由部署显式初始化（追加不再顺带建账）——本测试的删除前置
+    # 按部署口径先初始化默认账本。
+    _db_path = conn.execute("PRAGMA database_list").fetchone()[2]
+    backup.initialize_authority(
+        Path(_db_path).parent / "deletion-authority.db")
     # 先把账户真实删除（删除案件批准＋执行）
     expires = conn.execute(
         "SELECT expires_at FROM subscriptions WHERE order_id=?",

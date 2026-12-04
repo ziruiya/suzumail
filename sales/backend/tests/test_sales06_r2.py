@@ -98,11 +98,13 @@ def test_0021_migrates_existing_owner_and_restores_principal_uniqueness(tmp_path
     # R5: 0024 (remote-op termination evidence registry) joins it.
     # SALES-07: 0025-0029 (telegram/risk/tier/abuse/remote-ops kind) join.
     # SALES-07 R3: 0031 (tombstone purge cols nullable / QUOTA_GRANT kind) joins.
+    # SALES-07 R4: 0032 (preexisting restriction provenance ledger) joins.
     assert db.migrate(conn) == ["0021_sales06_r2", "0022_sales06_r3", "0023_sales06_r4",
                                 "0024_sales06_r5", "0025_sales07_telegram",
                                 "0026_sales07_risk", "0027_sales07_tier",
                                 "0028_sales07_abuse", "0029_sales07_remote_ops_kind",
-                                "0030_sales07_r2", "0031_sales07_r3"]
+                                "0030_sales07_r2", "0031_sales07_r3",
+                                "0032_sales07_r4"]
     # 既有列逐字不变（0027 新增冷启动列不在 before 键集内，按键投影
     # 比较）；0027 的 tier_entered_at 回填＝created_at 单独断言。
     after = dict(conn.execute("SELECT * FROM mail_accounts").fetchone())

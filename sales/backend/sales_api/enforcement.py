@@ -17,6 +17,11 @@ R2 口径（与 SALES-06 已签收纪律同一套，不另建弱化路径）：
   需求并集：（现状 − 本来源旧需求）∪ 本来源新需求 ∪ lifecycle
   owned ∪ 另一来源需求。任一来源的解除只撤自己的需求，仍被
   其他来源要求的权限原样保留；
+- R4 / M-02：远端既存限制（任何销售侧来源施加前已存在、无人
+  认领的禁用）记 account_preexisting_restrictions 台账并恒
+  并入目标集——来源归属三分：本系统施加的归各来源 marks，
+  管理员登记的归 admin_holds，此外的既存禁用归台账；解除只
+  动自己名下的那份（见 apply_source_restrictions 内注）；
 - 主凭据冻结经 account_freeze_holds 并集台账协调：先冻者登记
   共享的冻前原始过期值，后冻者采纳同一原始值（不许把已冻结值
   当恢复目标）；任一来源解冻时只要还有其他持有者（含 lifecycle
@@ -66,6 +71,32 @@ def load_marks(conn, account_id: str, source: str) -> dict:
         "freeze_applied": bool(row["freeze_applied"]),
         "expiry_before": row["expiry_before"],
     }
+
+
+# --------------------------------------- 远端既存限制来源台账（R4）
+
+def load_preexisting(conn, account_id: str) -> set:
+    """远端既存限制台账（迁移 0032）：在任何销售侧来源施加之前
+    就已存在于远端的禁用权限集合。它们不归任何销售侧来源所有，
+    任何来源的解除都不许把它们减掉（R3 裁决
+    M02_PREEXISTING_RESTRICTION_PROVENANCE：ABUSE 冒领既存的
+    emailSend 禁用、结案解除时顺带撤销即此谓）。"""
+    row = conn.execute(
+        "SELECT disabled_json FROM account_preexisting_restrictions "
+        "WHERE account_id=?", (account_id,)).fetchone()
+    if row is None:
+        return set()
+    return set(json.loads(row["disabled_json"] or "[]"))
+
+
+def _save_preexisting(conn, account_id: str, disabled: set, now) -> None:
+    conn.execute(
+        "INSERT INTO account_preexisting_restrictions (account_id, "
+        "disabled_json, updated_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(account_id) DO UPDATE SET "
+        "disabled_json=excluded.disabled_json, "
+        "updated_at=excluded.updated_at",
+        (account_id, json.dumps(sorted(disabled)), utc_iso(now)))
 
 
 def _save_marks(conn, account_id: str, source: str, marks: dict, now) -> None:
@@ -168,6 +199,11 @@ def _converge_plan(conn, account_id, source, plan, now) -> None:
         "freeze_applied": bool(marks_after["freeze_applied"]),
         "expiry_before": marks_after["expiry_before"],
     }, now)
+    # R4 / M-02：既存限制台账随后态一并收敛；旧 plan（R4 之前落盘
+    # 的在途 op）无此键时不动台账，绝不凭缺省值清掉既存归属。
+    if plan.get("preexisting_after") is not None:
+        _save_preexisting(conn, account_id,
+                          set(plan["preexisting_after"]), now)
     if marks_after["freeze_applied"]:
         _sync_freeze_hold(conn, account_id, source,
                           plan.get("hold_after"), now)
@@ -221,10 +257,30 @@ def apply_source_restrictions(
         # R3 / M-02-R1：管理员独立 hold 即使与本来源旧需求同名也
         # 必须显式并入——(current − 本来源旧需求) 会把同名项减掉，
         # 若不并回，本来源解除时就会顺带撤销管理员的独立限制。
+        # R4 / M-02（PREEXISTING_RESTRICTION_PROVENANCE）：远端
+        # 现状中无人认领的禁用（不在 lifecycle owned、任一来源
+        # marks、admin_holds 与既存台账之内）＝既存独立限制——
+        # 记入台账并恒并入目标集：本来源的需求增减只动自己的
+        # 那份，绝不冒领既存限制、更不许在解除时把它减掉（R3
+        # 反例：远端原已禁用 emailSend，ABUSE 随后同禁并记满
+        # 需求，结案解除时该权限被减掉）。台账修剪口径：条目既
+        # 不在远端现状、也不被任一来源现行需求要求时才移除
+        # （外部持有者已自行解除且无人需要，不许凭台账重禁）。
+        preexisting = load_preexisting(conn, account_id)
+        claimed = (lifecycle_owned | set(other_marks["disabled"])
+                   | set(record.get("admin_holds") or [])
+                   | set(marks["disabled"]))
+        unattributed = current - claimed - preexisting
+        demands_now = (set(desired) | lifecycle_owned
+                       | set(other_marks["disabled"])
+                       | set(record.get("admin_holds") or []))
+        preexisting_after = ((preexisting | unattributed)
+                             & (current | demands_now))
         desired_total = (
             (current - marks["disabled"]) | set(desired)
             | lifecycle_owned | set(other_marks["disabled"])
-            | set(record.get("admin_holds") or []))
+            | set(record.get("admin_holds") or [])
+            | preexisting_after)
         permission_type = permissions.get("@type") or "Inherit"
         if permission_type == "Inherit" and desired_total:
             permission_type = "Merge"
@@ -291,6 +347,9 @@ def apply_source_restrictions(
                 "expiry_before": new_marks["expiry_before"],
             },
             "hold_after": hold_after,
+            # R4 / M-02：既存限制台账前后态（收敛与裁决都以此为据）
+            "preexisting_before": sorted(preexisting),
+            "preexisting_after": sorted(preexisting_after),
         }
         detail = {**detail, "plan": plan}
         # plan 先行持久化：远端写只在 plan 落盘后发出（resolve 的

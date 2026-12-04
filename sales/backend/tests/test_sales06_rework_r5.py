@@ -48,7 +48,8 @@ def test_0024_creates_termination_record_registry(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "MIGRATIONS_DIR", original)
     assert db.migrate(conn) == ["0024_sales06_r5", "0025_sales07_telegram",
                                 "0026_sales07_risk", "0027_sales07_tier",
-                                "0028_sales07_abuse", "0029_sales07_remote_ops_kind", "0030_sales07_r2", "0031_sales07_r3"]
+                                "0028_sales07_abuse", "0029_sales07_remote_ops_kind", "0030_sales07_r2", "0031_sales07_r3",
+                                "0032_sales07_r4"]
     assert conn.execute(
         "SELECT 1 FROM sqlite_master WHERE name='remote_op_termination_records'"
     ).fetchone()
