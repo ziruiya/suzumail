@@ -114,7 +114,9 @@ def test_recovery_account_cap_counts_accounts_and_paid_pending(conn):
     customer = verification.create_customer(conn, NOW)
     identity = verification.get_or_create_identity(
         conn, customer, "cap@example.com", NOW)
-    # 4 个已开通账户
+    # 4 个已开通账户（其订单已付款已履约——R2/M-03 起未付款未过期
+    # 订单也计入恢复邮箱上限，这 4 张历史单据此口径标为已结清，
+    # 本用例只数「账户」维度本身）
     for i in range(4):
         order_no = orders.create_order(
             conn, customer_id=customer, normalized_address=f"cap{i}",
@@ -123,6 +125,10 @@ def test_recovery_account_cap_counts_accounts_and_paid_pending(conn):
             idempotency_key=f"cap-{i}", recovery_identity_id=identity["id"],
             now=NOW)
         with immediate(conn):
+            conn.execute(
+                "UPDATE orders SET payment_status='PAID', "
+                "fulfillment_status='COMPLETED' WHERE order_no=?",
+                (order_no,))
             conn.execute(
                 "INSERT INTO mail_accounts (id, normalized_address, "
                 "stalwart_principal_id, customer_id, order_id, "

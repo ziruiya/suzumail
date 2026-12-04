@@ -47,7 +47,7 @@ def test_0023_unique_index_covers_manual(tmp_path, monkeypatch):
     assert db.migrate(conn) == ["0023_sales06_r4", "0024_sales06_r5",
                                 "0025_sales07_telegram", "0026_sales07_risk",
                                 "0027_sales07_tier", "0028_sales07_abuse",
-                                "0029_sales07_remote_ops_kind"]
+                                "0029_sales07_remote_ops_kind", "0030_sales07_r2"]
     sql_after = conn.execute(
         "SELECT sql FROM sqlite_master WHERE name='idx_account_remote_ops_pending'"
     ).fetchone()["sql"]

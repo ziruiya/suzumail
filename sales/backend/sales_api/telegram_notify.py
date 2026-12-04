@@ -75,8 +75,14 @@ class TelegramConfig:
 
 # ---------------------------------------------------------------- 入队
 
-def _row_id(order_no: str, event: str) -> str:
-    return hashlib.sha256(f"{KIND}|{order_no}|{event}".encode()).hexdigest()
+def _row_id(order_no: str, event: str, event_ref: str | None = None) -> str:
+    base = f"{KIND}|{order_no}|{event}"
+    if event_ref:
+        # 事件身份下沉到业务记录级（M-07）：如 E4 按退款单逐笔
+        # 通知——同一订单多笔退款各有自己的通知身份，不再被
+        # (订单, 事件) 级去重吞掉后续（含最终）退款通知。
+        base = f"{base}|{event_ref}"
+    return hashlib.sha256(base.encode()).hexdigest()
 
 
 def enqueue_ops_event(
@@ -92,11 +98,15 @@ def enqueue_ops_event(
     reason: str | None = None,
     renewal: bool = False,
     partial: bool = False,
+    event_ref: str | None = None,
 ) -> bool:
     """在调用方事务内入队一条运营通知；返回 True 表示新入队。
 
     必须在 immediate() 事务内调用（与业务状态落定同事务）。同一
-    (订单号, 事件) 重复调用返回 False 且不产生第二行。
+    (订单号, 事件[, event_ref]) 重复调用返回 False 且不产生
+    第二行。event_ref 给出时通知身份细化到该业务记录（如退款
+    单 id）：同订单同事件的不同记录各入一条，同一记录的重放
+    仍被确定性 id 挡住。
     """
     if event not in EVENTS:
         raise ValueError(f"未知运营事件: {event}")
@@ -110,9 +120,10 @@ def enqueue_ops_event(
         "reason": reason,
         "renewal": renewal,
         "partial": partial,
+        "event_ref": event_ref,
         "at": utc_iso(at),
     }
-    row_id = _row_id(order_no, event)
+    row_id = _row_id(order_no, event, event_ref)
     cur = conn.execute(
         "INSERT OR IGNORE INTO notification_outbox (id, kind, recipient, "
         "payload_json, status, attempts, created_at, dedupe_key) VALUES "

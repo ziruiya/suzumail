@@ -1,30 +1,49 @@
-"""来源隔离的远端限制执行（SALES-07-B/C 共用）。
+"""来源隔离的远端限制执行（SALES-07-B/C 共用；R2 按 M-01/M-02 重构）。
 
 TIER（冷启动风险阻断）与 ABUSE（封停）需要在生命周期之外落远端
-限制（权限禁用集＋可选的主凭据冻结），但绝不能与 SALES-05/06 的
-生命周期限制原语互斗。隔离办法：
+限制（权限禁用集＋可选的主凭据冻结），且绝不能与 SALES-05/06 的
+生命周期限制原语互斗。R1 的两处结构缺陷（R1 裁决 M-01/M-02）：
 
-- 串行化复用 remote_ops.claim（同账户同时只有一个远端写操作）；
-- 本模块在 account_restriction_marks 里只记**本来源**实际落下的
-  禁用集与冻结快照；计算目标集时先减掉本来源旧集、再并上新集，
-  其余来源（含 lifecycle）的禁用原样保留；
-- lifecycle 的计划公式 desired=(current-owned)|required 本来就
-  保留「非它拥有」的禁用，故本来源的禁用不会被生命周期恢复
-  静默解除；反过来本来源解除时也只动自己的集；
-- 主凭据冻结用本来源自己的 expiry 快照恢复；若 lifecycle 侧冻结
-  尚未解除（其簿记 freeze 未清），本来源的解冻让位、不写凭据
-  过期时间（避免把生命周期冻结一并解掉）。
+- marks 只记**增量所有权**（desired 减去他人已落位部分）——双来源
+  同禁一个权限时后到来源记空集，先解除的一方会把仍被另一来源
+  要求的限制误解掉；
+- ENFORCE 操作没有 plan 持久化、最终所有权检查用固定 now、普通
+  远端异常一律 FAILED（前一写可能已成功），也没有 UNKNOWN 的
+  对账/收敛出口。
+
+R2 口径（与 SALES-06 已签收纪律同一套，不另建弱化路径）：
+
+- marks.disabled 记本来源的**完整需求集**；远端目标集恒为独立
+  需求并集：（现状 − 本来源旧需求）∪ 本来源新需求 ∪ lifecycle
+  owned ∪ 另一来源需求。任一来源的解除只撤自己的需求，仍被
+  其他来源要求的权限原样保留；
+- 主凭据冻结经 account_freeze_holds 并集台账协调：先冻者登记
+  共享的冻前原始过期值，后冻者采纳同一原始值（不许把已冻结值
+  当恢复目标）；任一来源解冻时只要还有其他持有者（含 lifecycle
+  冻结未清）就让位不写凭据，全部持有者解除后才由最后执行者
+  恢复共享原始值；
+- 远端写之前先把 plan 持久化进 op detail（写前/目标权限集、
+  过期快照、冻结写、marks 前后态、共享原始值），写后读回核验，
+  最终所有权检查用实际经过时间（lifecycle._worker_time 同口径）；
+- 异常分类：plan 已提交或任一远端写已发出后的异常一律 UNKNOWN
+  （不许 FAILED 释放保护），写前失败才是 FAILED；
+- UNKNOWN/MANUAL 的 ENFORCE op 与 lifecycle 同一出口：
+  reconcile_enforce_op 对账（达标只记观察并停 MANUAL，绝不自动
+  收敛），最终由 lifecycle.resolve_remote_op 以终止记录＋新鲜
+  读回双重验证裁决，APPLIED 时经 _converge_enforce_resolution
+  在同一事务内收敛 marks 与冻结台账。
 
 返回值：'APPLIED' 已落并读回核验 / 'NOOP' 目标与现状一致 /
-'WAIT' 账户有其他远端操作在途 / 'FAILED' 远端异常（op 已记
-FAILED/UNKNOWN，审计已落）。
+'WAIT' 账户有其他远端操作在途 / 'UNKNOWN' 远端结果未定（op 已
+记 UNKNOWN，保护不释放）/ 'FAILED' 写前失败（op 已记 FAILED，
+审计已落）。
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import uuid
+import time
 from datetime import datetime, timedelta
 
 from . import lifecycle, remote_ops
@@ -76,6 +95,95 @@ def _lifecycle_freeze_outstanding(conn, account_id: str) -> bool:
     return bool(record.get("freeze_applied") or record.get("expiry_before"))
 
 
+# ------------------------------------------------------- 冻结并集台账
+
+def external_freeze_holds(conn, account_id: str) -> list[dict]:
+    """ENFORCE 来源的主凭据冻结持有登记（account_freeze_holds）。
+
+    每行＝一个来源仍在要求冻结，original_expiry 是全并集共享的
+    冻前原始过期值。lifecycle 计划据此采纳共享原始值并抑制凭据
+    恢复写（见 lifecycle._restriction_plan）。"""
+    return [dict(row) for row in conn.execute(
+        "SELECT * FROM account_freeze_holds WHERE account_id=? "
+        "ORDER BY source", (account_id,))]
+
+
+def _shared_original_expiry(conn, account_id, marks, record, snapshot,
+                            password_key):
+    """冻前原始过期值的唯一裁定顺序：已有持有行 → lifecycle 冻结
+    快照 → 本来源既有 marks → 远端当前值（确未冻结时）。"""
+    holds = external_freeze_holds(conn, account_id)
+    if holds:
+        return holds[0]["original_expiry"]
+    if record.get("expiry_before"):
+        return record["expiry_before"].get(password_key)
+    if marks["expiry_before"] is not None:
+        return marks["expiry_before"]
+    return snapshot.get(password_key)
+
+
+def _sync_freeze_hold(conn, account_id, source, original_expiry, now):
+    conn.execute(
+        "INSERT OR IGNORE INTO account_freeze_holds (account_id, "
+        "source, original_expiry, created_at, updated_at) VALUES "
+        "(?, ?, ?, ?, ?)",
+        (account_id, source, original_expiry, utc_iso(now),
+         utc_iso(now)))
+
+
+def _drop_freeze_hold(conn, account_id, source):
+    conn.execute(
+        "DELETE FROM account_freeze_holds WHERE account_id=? AND "
+        "source=?", (account_id, source))
+
+
+# ------------------------------------------------------- plan 收敛
+
+def _enforce_reached(remote, plan, now) -> bool:
+    """ENFORCE plan 的远端后置条件（resolve/reconcile 共用）：
+    权限集恰为目标集，且冻结写已落位（或冻结需求下主凭据已过期）。"""
+    observed = lifecycle._permissions(remote)
+    desired = plan["permissions_after"]
+    if (observed["@type"] != desired["@type"]
+            or lifecycle._disabled(observed) != lifecycle._disabled(desired)
+            or (observed.get("enabledPermissions") or {})
+            != (desired.get("enabledPermissions") or {})):
+        return False
+    freeze_write = plan.get("freeze_write")
+    if freeze_write is not None:
+        snapshot = lifecycle._expiry_snapshot(remote)
+        return snapshot.get(plan["password_key"]) == freeze_write[1]
+    if plan.get("freeze"):
+        snapshot = lifecycle._expiry_snapshot(remote)
+        current = snapshot.get(plan["password_key"])
+        return current is not None and parse_iso(current) <= now
+    return True
+
+
+def _converge_plan(conn, account_id, source, plan, now) -> None:
+    """把 plan 的 marks 后态与冻结台账落账（调用方事务内）。"""
+    marks_after = plan["marks_after"]
+    _save_marks(conn, account_id, source, {
+        "disabled": set(marks_after["disabled"]),
+        "freeze_applied": bool(marks_after["freeze_applied"]),
+        "expiry_before": marks_after["expiry_before"],
+    }, now)
+    if marks_after["freeze_applied"]:
+        _sync_freeze_hold(conn, account_id, source,
+                          plan.get("hold_after"), now)
+    else:
+        _drop_freeze_hold(conn, account_id, source)
+
+
+def _converge_enforce_resolution(conn, op, detail, now) -> None:
+    """resolve_remote_op 的 ENFORCE 业务收敛（同事务）：marks 与
+    冻结台账收敛到 plan 后态——只关 op 记录不算裁决完成。"""
+    _converge_plan(conn, op["account_id"], detail["source"],
+                   detail["plan"], now)
+
+
+# ------------------------------------------------------- 执行
+
 def apply_source_restrictions(
     conn, client, account: dict, source: str, desired: set[str],
     freeze: bool, now: datetime, *, executor: str,
@@ -89,28 +197,29 @@ def apply_source_restrictions(
         return "NOOP"
     digest = hashlib.sha256(
         f"{source}|{sorted(desired)}|{freeze}".encode()).hexdigest()[:12]
-    ref = f"{source}:{account_id}:{digest}:{uuid.uuid4().hex[:8]}"
-    detail = {"source": source, "desired": sorted(desired), "freeze": freeze}
-    op = remote_ops.claim(conn, account_id, "ENFORCE", ref, executor, now, detail)
+    ref = f"{source}:{account_id}:{digest}"
+    detail = {"source": source, "desired": sorted(desired),
+              "freeze": freeze, "pid": pid, "address": address}
+    op = remote_ops.claim(conn, account_id, "ENFORCE", ref, executor,
+                          now, detail)
     if op is None:
         return "WAIT"
+    started = time.monotonic()
+    writes_started = False
     try:
         remote = lifecycle._check_principal(client, pid, address)
         permissions = lifecycle._permissions(remote)
         current = lifecycle._disabled(permissions)
-        # 归属计算（来源隔离的核心）：他人已禁用的部分不归我——
-        # 我只「拥有」自己期望集里、他人未先行禁用的那部分；解除
-        # 时也只撤这部分，且 lifecycle 台账与另一来源声称拥有的
-        # 权限一律受保护不撤（防把生命周期 SUSPENDED 的 emailSend
-        # 在 TIER 解除时误 lifting）。
-        others_remote = current - marks["disabled"]
         other_source = SOURCE_ABUSE if source == SOURCE_TIER else SOURCE_TIER
-        protected = set(
-            lifecycle._restriction_record(conn, account_id).get("owned") or []
-        ) | load_marks(conn, account_id, other_source)["disabled"]
-        removable = (marks["disabled"] - set(desired)) - protected
-        desired_total = (current - removable) | set(desired)
-        owned_after = set(desired) - others_remote
+        other_marks = load_marks(conn, account_id, other_source)
+        record = lifecycle._restriction_record(conn, account_id)
+        lifecycle_owned = set(record.get("owned") or [])
+        # 目标集＝独立需求并集（M-02）：撤本来源旧需求、并上全部
+        # 来源现行需求；远端既有的非需求禁用（管理员独立持有等）
+        # 经 current 基底原样保留。
+        desired_total = (
+            (current - marks["disabled"]) | set(desired)
+            | lifecycle_owned | set(other_marks["disabled"]))
         permission_type = permissions.get("@type") or "Inherit"
         if permission_type == "Inherit" and desired_total:
             permission_type = "Merge"
@@ -125,53 +234,92 @@ def apply_source_restrictions(
         password_key = _password_key(remote)
         snapshot = lifecycle._expiry_snapshot(remote)
         new_marks = {
-            "disabled": owned_after,
+            "disabled": set(desired),
             "freeze_applied": marks["freeze_applied"],
             "expiry_before": marks["expiry_before"],
         }
-        freeze_write = None  # (key, datetime|None) 待写凭据过期
+        freeze_write = None  # (key, iso|None) 待写凭据过期
+        hold_after = None
         if freeze and not marks["freeze_applied"]:
-            new_marks["expiry_before"] = snapshot.get(password_key)
+            shared = _shared_original_expiry(
+                conn, account_id, marks, record, snapshot, password_key)
             new_marks["freeze_applied"] = True
-            freeze_write = (password_key, now - timedelta(seconds=1))
+            new_marks["expiry_before"] = shared
+            hold_after = shared
+            freeze_write = (password_key,
+                            utc_iso(now - timedelta(seconds=1)))
         elif not freeze and marks["freeze_applied"]:
-            if _lifecycle_freeze_outstanding(conn, account_id):
-                # lifecycle 的冻结还没解除：本来源解冻让位，凭据保持
-                # 冻结；本来源标记保留 freeze_applied，待 lifecycle
-                # 解除后由下一次 apply 收尾。
-                pass
-            else:
-                original = marks["expiry_before"]
-                freeze_write = (
-                    password_key, parse_iso(original) if original else None)
+            others_hold = any(
+                hold["source"] != source
+                for hold in external_freeze_holds(conn, account_id)
+            ) or _lifecycle_freeze_outstanding(conn, account_id)
+            if others_hold:
+                # 仍有其他持有者要求冻结：本来源的**需求**到此
+                # 结束（marks 与 hold 立即收敛），只是凭据恢复写
+                # 让位不发——远端冻结由其他持有者的需求继续支撑，
+                # 其解除时按共享原始值恢复。若簿记不收敛，残留
+                # hold 会反过来阻挡 lifecycle 的正常恢复路径。
                 new_marks["freeze_applied"] = False
                 new_marks["expiry_before"] = None
+            else:
+                freeze_write = (password_key, marks["expiry_before"])
+                new_marks["freeze_applied"] = False
+                new_marks["expiry_before"] = None
+        plan = {
+            "permissions_before": permissions,
+            "permissions_after": after,
+            "expiry_before": snapshot,
+            "password_key": password_key,
+            "desired": sorted(desired),
+            "desired_total": sorted(desired_total),
+            "freeze": freeze,
+            "freeze_write": (list(freeze_write)
+                             if freeze_write is not None else None),
+            "marks_before": {
+                "disabled": sorted(marks["disabled"]),
+                "freeze_applied": marks["freeze_applied"],
+                "expiry_before": marks["expiry_before"],
+            },
+            "marks_after": {
+                "disabled": sorted(new_marks["disabled"]),
+                "freeze_applied": new_marks["freeze_applied"],
+                "expiry_before": new_marks["expiry_before"],
+            },
+            "hold_after": hold_after,
+        }
+        detail = {**detail, "plan": plan}
+        # plan 先行持久化：远端写只在 plan 落盘后发出（resolve 的
+        # NOT_APPLIED 证明与 APPLIED 后置条件都以此为据）。
+        op = remote_ops.update(
+            conn, op, "RUNNING", lifecycle._worker_time(now, started),
+            detail)
         if freeze_write is not None:
-            client.set_credentials_expiry_map(pid, {freeze_write[0]: freeze_write[1]})
+            writes_started = True
+            client.set_credentials_expiry_map(
+                pid, {freeze_write[0]: (parse_iso(freeze_write[1])
+                                        if freeze_write[1] else None)})
         if after != permissions:
+            writes_started = True
             client.set_account_permissions(pid, after)
-        # 读回核验：本来源目标集必须恰好落位（并集口径），冻结标记
-        # 以主凭据已过期为准。
         post = lifecycle._check_principal(client, pid, address)
-        post_disabled = lifecycle._disabled(lifecycle._permissions(post))
-        if post_disabled != desired_total:
+        if not _enforce_reached(
+                post, plan, lifecycle._worker_time(now, started)):
             raise StalwartError("限制读回不一致")
-        if new_marks["freeze_applied"]:
-            post_snapshot = lifecycle._expiry_snapshot(post)
-            current_expiry = post_snapshot.get(password_key)
-            if current_expiry is None or parse_iso(current_expiry) > now:
-                raise StalwartError("冻结读回未生效")
         with immediate(conn):
-            if not remote_ops.owns(conn, op, now):
+            tick = lifecycle._worker_time(now, started)
+            if not remote_ops.owns(conn, op, tick):
                 raise remote_ops.LostExecution()
-            _save_marks(conn, account_id, source, new_marks, now)
-            remote_ops.update(conn, op, "DONE", now)
+            _converge_plan(conn, account_id, source, plan, tick)
+            remote_ops.update(conn, op, "DONE", tick)
         return "APPLIED"
     except remote_ops.LostExecution:
         raise
     except StalwartError as exc:
         with immediate(conn):
-            state = "UNKNOWN" if isinstance(exc, StalwartUnavailable) else "FAILED"
+            # plan 已提交或任一写已发出 → 结果未定，UNKNOWN 不释放；
+            # 只有写前失败（读回/校验在写之前）才 FAILED。
+            state = ("UNKNOWN" if (isinstance(exc, StalwartUnavailable)
+                                   or writes_started) else "FAILED")
             try:
                 remote_ops.update(conn, op, state, now)
             except remote_ops.LostExecution:
@@ -179,4 +327,64 @@ def apply_source_restrictions(
             remote_ops.audit(conn, executor, "REMOTE_OP_" + state,
                              account_id, {"source": source,
                                           "reason": type(exc).__name__}, now)
-        return "FAILED"
+        return state
+
+
+def reconcile_enforce_op(conn, client, op, now):
+    """ENFORCE 版 reconcile（与 lifecycle.reconcile_remote_ops 同
+    语义）：达标只记观察并停 MANUAL（不自动收敛）、无 plan 且租约
+    过期才回 INTENT 重试、远端未变保持 UNKNOWN、其余不确定进
+    MANUAL。最终收敛只经 resolve_remote_op 的证据门。"""
+    detail = json.loads(op["detail_json"])
+    plan = detail.get("plan")
+    expired = op["lease_expires_at"] <= utc_iso(now)
+    if op["state"] == "RUNNING" and not expired:
+        return "WAIT"
+    try:
+        if plan:
+            remote = lifecycle._check_principal(
+                client, detail["pid"], detail["address"])
+            if _enforce_reached(remote, plan, now):
+                if not plan.get("target_observed_at"):
+                    observed_plan = dict(plan)
+                    observed_plan["target_observed_at"] = utc_iso(now)
+                    observed_detail = {**detail, "plan": observed_plan}
+                    with immediate(conn):
+                        remote_ops.update(conn, op, "MANUAL", now,
+                                          observed_detail)
+                        remote_ops.audit(
+                            conn, op["executor"],
+                            "REMOTE_OP_TARGET_OBSERVED", op["id"],
+                            {"reason": "TARGET_REACHED_TERMINATION_UNPROVEN",
+                             "source": detail.get("source")}, now)
+                return "MANUAL"
+            unchanged = (
+                lifecycle._permissions(remote) == plan["permissions_before"]
+                and (plan["expiry_before"] is None
+                     or lifecycle._expiry_snapshot(remote)
+                     == plan["expiry_before"]))
+        else:
+            unchanged = True  # plan 未落盘前不会有远端写
+    except (StalwartError, ValueError, TypeError):
+        unchanged = False
+    if not expired:
+        return "WAIT"
+    if plan is None:
+        with immediate(conn):
+            remote_ops.update(conn, op, "INTENT", now, detail)
+        return "RETRY"
+    if op["state"] == "MANUAL":
+        return "MANUAL"
+    with immediate(conn):
+        if unchanged:
+            if op["state"] != "UNKNOWN":
+                remote_ops.update(conn, op, "UNKNOWN", now)
+            remote_ops.audit(conn, op["executor"], "REMOTE_OP_UNKNOWN",
+                             op["id"],
+                             {"reason": "ENFORCE_OUTCOME_UNOBSERVED"}, now)
+            return "WAIT"
+        remote_ops.update(conn, op, "MANUAL", now)
+        remote_ops.audit(conn, op["executor"], "REMOTE_OP_MANUAL",
+                         op["id"],
+                         {"reason": "ENFORCE_OUTCOME_UNCERTAIN"}, now)
+    return "MANUAL"

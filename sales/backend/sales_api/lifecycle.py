@@ -369,6 +369,18 @@ def _manual_review(conn, job, error, now, status="MANUAL_REVIEW"):
     _finish_job(conn, job, status, now, error)
     orders.set_fulfillment(conn, job["order_id"], "MANUAL_REVIEW", now)
     _audit(conn, job["lease_owner"], "RENEWAL_" + status, job["order_id"], {"reason": error}, now)
+    # E3 运营通知（SALES-07 R2 / M-07）：续租执行失败/转人工是正式
+    # 业务入口，R1 未接入——订单进 MANUAL_REVIEW 的同一事务入队。
+    _order = orders.get_order(conn, job["order_id"])
+    if _order is not None:
+        telegram_notify.enqueue_ops_event(
+            conn,
+            event=telegram_notify.EVENT_MANUAL_REVIEW,
+            order_no=job["order_id"],
+            address_local=_order["normalized_address"],
+            at=now,
+            reason=f"RENEWAL_{status}:{error}",
+        )
 
 
 def _defer_job(conn, job, now, reason):
@@ -796,6 +808,16 @@ def _restriction_plan(conn, account, target, remote):
     record = _restriction_record(conn, account["id"])
     owned = set(record["owned"])
     holds = set(record.get("admin_holds") or [])
+    # R2 / SALES-07 M-02: ENFORCE sources (TIER/ABUSE) register their
+    # main-credential freeze demands in account_freeze_holds. The
+    # lifecycle must read them when planning: a restore that ignores
+    # them would lift a freeze another source still demands, and a
+    # SUSPENDED plan would snapshot the already-frozen value as its
+    # restore target. Restriction state is a union of independent
+    # demands, lifecycle-owned ones included.
+    from . import enforcement as _enf_mod
+
+    ext_holds = _enf_mod.external_freeze_holds(conn, account["id"])
     required = {"ACTIVE": frozenset(), "GRACE": GRACE_PERMISSIONS,
                 "SUSPENDED": SUSPENDED_PERMISSIONS}[target]
     next_owned = required - (current - owned)
@@ -839,6 +861,14 @@ def _restriction_plan(conn, account, target, remote):
             **expiry_before,
             password_key: record["expiry_before"].get(password_key),
         }
+    if target == "SUSPENDED" and ext_holds and not record.get("expiry_before"):
+        # R2 / M-02: an ENFORCE source froze first — adopt the union's
+        # shared pre-freeze original as the restore target instead of
+        # the frozen value the snapshot just captured.
+        expiry_before = {
+            **expiry_before,
+            password_key: ext_holds[0]["original_expiry"],
+        }
     # R3 / M-09-R1(B): restoring may only undo exactly what the lifecycle
     # itself applied. If the remote disabled set no longer equals the
     # set recorded at apply time, an independent decision has touched
@@ -853,11 +883,26 @@ def _restriction_plan(conn, account, target, remote):
     # fingerprint). Any mismatch — provenance not determinable —
     # conflicts the plan in exactly the same way.
     fingerprint = record.get("state_fingerprint") or {}
+    cred_fp = fingerprint.get("credentials")
+    cred_diverged = (cred_fp is not None
+                     and cred_fp != _credential_fingerprint(remote))
+    if cred_diverged and ext_holds:
+        # R2 / M-02: a registered external freeze explains exactly one
+        # credential difference — the main credential's expiry (the
+        # freeze marker itself). Mask that field on both sides; any
+        # remaining difference is a genuine divergence and still
+        # conflicts the plan to MANUAL.
+        def _mask(fp):
+            masked = {k: list(v) for k, v in fp.items()}
+            if password_key in masked:
+                masked[password_key][1] = None
+            return masked
+
+        cred_diverged = _mask(cred_fp) != _mask(_credential_fingerprint(remote))
     fingerprint_diverged = target == "ACTIVE" and bool(fingerprint) and (
         (fingerprint.get("permissions") is not None
          and fingerprint["permissions"] != _permissions_projection(permissions))
-        or (fingerprint.get("credentials") is not None
-            and fingerprint["credentials"] != _credential_fingerprint(remote))
+        or cred_diverged
     )
     diverged = (
         target == "ACTIVE"
@@ -885,8 +930,13 @@ def _restriction_plan(conn, account, target, remote):
         # main credential survives.
         "password_key": password_key,
         "freeze_outstanding": freeze_outstanding,
+        # R2 / M-02: while an ENFORCE source's freeze demand stands,
+        # the lifecycle restore must not write the credential expiry
+        # at all (the freeze survives; its shared original lives in
+        # account_freeze_holds), so no restore target is issued.
+        "external_freeze": bool(ext_holds),
         "expiry_restore": record.get("expiry_before")
-        if target == "ACTIVE" and freeze_outstanding else None,
+        if target == "ACTIVE" and freeze_outstanding and not ext_holds else None,
         "conflict": "RESTRICTION_DIVERGED" if diverged else None,
     }
 
@@ -902,6 +952,15 @@ def _restriction_reached(remote, plan, target, now):
         return True
     if target == "ACTIVE":
         if plan.get("freeze_outstanding"):
+            if plan.get("external_freeze"):
+                # R2 / M-02: the expiry write was suppressed because an
+                # ENFORCE source still demands the freeze; restore is
+                # complete when permissions match and the main
+                # credential is still frozen.
+                snapshot = _expiry_snapshot(remote)
+                current_expiry = snapshot.get(plan["password_key"])
+                return (current_expiry is not None
+                        and parse_iso(current_expiry) <= now)
             # R3 / M-09-R1(A): restore is complete only when the main
             # credential's expiry is back at its pre-freeze snapshot
             # value (which may itself be an independent expiry).
@@ -925,6 +984,13 @@ def reconcile_remote_ops(conn, client, op, now):
     """Read the intended postcondition before allowing replacement of an uncertain write."""
     if op["op_kind"] == "DELETION_EXECUTE":
         return settle_deletion(conn, client, op["op_ref"], now)
+    if op["op_kind"] == "ENFORCE":
+        # R2 / SALES-07 M-01: ENFORCE ops carry an enforcement plan,
+        # not a lifecycle phase target; they reconcile through the
+        # enforcement module's mirror of these same semantics.
+        from . import enforcement as _enf_mod
+
+        return _enf_mod.reconcile_enforce_op(conn, client, op, now)
     detail = json.loads(op["detail_json"])
     plan = detail.get("plan")
     expired = op["lease_expires_at"] <= utc_iso(now)
@@ -1080,7 +1146,7 @@ def _claim_restriction_op(conn, client, account, sub, kind, ref, executor, now, 
             client.set_credentials_expiry_map(
                 pid, {plan["password_key"]: now - timedelta(seconds=1)})
         elif target == "ACTIVE":
-            if plan.get("freeze_outstanding"):
+            if plan.get("freeze_outstanding") and not plan.get("external_freeze"):
                 # Restore the main credential's own pre-freeze expiry
                 # from the snapshot (None clears it only if it had
                 # none before the freeze).
@@ -1710,7 +1776,9 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
       restriction ledger + subscription advance for LIFECYCLE_ADVANCE
       (_finish_restriction_op + _record_advance), restriction ledger +
       the shared renewal convergence for RENEWAL_APPLY
-      (_converge_renewal). Merely closing the op record is not a
+      (_converge_renewal), enforcement marks + freeze-hold ledger for
+      ENFORCE (enforcement._converge_enforce_resolution, R2 /
+      SALES-07 M-01). Merely closing the op record is not a
       resolution;
     - NOT_APPLIED converges the op to FAILED; a renewal job parked in
       MANUAL_REVIEW returns to PENDING so the worker re-drives the
@@ -1803,8 +1871,20 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
                 # postcondition the remote state now satisfies
                 # (remote writes are issued only after the plan is
                 # stored on the op, so no plan means no write).
-                if plan is None or not _restriction_reached(
-                        remote, plan, detail["target"], now):
+                if plan is None:
+                    return reject("REMOTE_RESULT_MISMATCH")
+                if op["op_kind"] == "ENFORCE":
+                    # R2 / SALES-07 M-01: ENFORCE ops resolve through
+                    # this same gate; their postcondition is the
+                    # enforcement plan's reached check, not a lifecycle
+                    # phase target.
+                    from . import enforcement as _enf_mod
+
+                    reached = _enf_mod._enforce_reached(remote, plan, now)
+                else:
+                    reached = _restriction_reached(
+                        remote, plan, detail["target"], now)
+                if not reached:
                     return reject("REMOTE_RESULT_MISMATCH")
                 verification = {
                     "terminal_state": "APPLIED",
@@ -1866,7 +1946,14 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
         # the business state in this same transaction.
         remote_ops.update(conn, op, op["state"], now, detail)
         fresh = remote_ops.get_op(conn, op_id)
-        if op["op_kind"] == "LIFECYCLE_ADVANCE":
+        if op["op_kind"] == "ENFORCE":
+            # R2 / SALES-07 M-01: business convergence for ENFORCE is
+            # the enforcement marks + freeze-hold ledger converging
+            # to the plan, inside this same transaction.
+            from . import enforcement as _enf_mod
+
+            _enf_mod._converge_enforce_resolution(conn, fresh, detail, now)
+        elif op["op_kind"] == "LIFECYCLE_ADVANCE":
             target = detail["target"]
             _finish_restriction_op(conn, fresh, now)
             if sub["lifecycle_status"] != target:
@@ -1922,6 +2009,22 @@ def _confirm_deletion(conn, case, account, sub, op, now):
     _audit(conn, case["decided_by"], "ACCOUNT_DELETED", account_id, {
         "principal_id": pid, "ownership_epoch": epoch,
     }, now)
+    # R2 / SALES-07 M-05: deletion completion is registered in the
+    # INDEPENDENT authoritative deletion record (separate file,
+    # never part of a sales-db snapshot) so a restore of a pre-
+    # deletion backup can be reconciled against it. Path comes from
+    # the deployment env; unconfigured environments skip here and
+    # the restore side stays fail-closed (backup.verify_restore
+    # refuses go-live when the authority file is required but
+    # missing/unreadable).
+    from . import backup as _backup_mod
+
+    _authority = _backup_mod.authority_path_from_env()
+    if _authority:
+        _backup_mod.record_authoritative_deletion(
+            _authority, account_id=account_id, normalized_address=name,
+            principal_id=pid, ownership_epoch=epoch, deleted_at=ts,
+            actor=case["decided_by"], deletion_case_id=case_id)
     return {"ok": True, "blocked_reason": None}
 
 

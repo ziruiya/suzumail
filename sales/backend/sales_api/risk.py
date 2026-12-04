@@ -173,17 +173,21 @@ def _count_ip_pending_claims(conn: sqlite3.Connection, ip: str) -> int:
 
 
 def _count_recovery_accounts(
-    conn: sqlite3.Connection, recovery_identity_id: str
+    conn: sqlite3.Connection, recovery_identity_id: str, now: datetime
 ) -> int:
     """同恢复邮箱已关联的有效商业邮箱：已开通账户（未删除）＋已付款
-    待开通订单（§H：限购统计含已付款待开通账户）。"""
+    待开通订单＋**未付款但仍可支付的订单**（M-03：只数已付款单时，
+    多个未付款订单随后集中付款即可突破上限——未付款订单是有效
+    预留，付款截止已过的自动出局）。"""
     row = conn.execute(
         "SELECT (SELECT COUNT(*) FROM mail_accounts WHERE "
         "recovery_identity_id=? AND status<>'DELETED') + "
         "(SELECT COUNT(*) FROM orders WHERE recovery_identity_id=? "
-        "AND payment_status='PAID' AND fulfillment_status<>'COMPLETED' "
-        "AND account_id IS NULL) AS n",
-        (recovery_identity_id, recovery_identity_id),
+        "AND account_id IS NULL AND ("
+        "(payment_status='PAID' AND fulfillment_status<>'COMPLETED') "
+        "OR (payment_status IN ('UNPAID', 'UNKNOWN') AND "
+        "(payment_deadline IS NULL OR payment_deadline>?)))) AS n",
+        (recovery_identity_id, recovery_identity_id, utc_iso(now)),
     ).fetchone()
     return int(row["n"])
 
@@ -267,7 +271,7 @@ def admit(
             if bought_30d >= get_limit(conn, "risk_purchase_per_payer_30d"):
                 return _deny("PURCHASE_PAYER_30D", HARD_CAP_RETRY_AFTER)
         if recovery_identity_id:
-            if _count_recovery_accounts(conn, recovery_identity_id) >= get_limit(
+            if _count_recovery_accounts(conn, recovery_identity_id, now) >= get_limit(
                 conn, "risk_recovery_max_accounts"
             ):
                 return _deny("RECOVERY_ACCOUNT_LIMIT", HARD_CAP_RETRY_AFTER)
@@ -305,6 +309,62 @@ def admit(
         return AdmitResult(True, None, "OK")
 
     raise ValueError(f"未知风控动作: {action}")
+
+
+def enforce_purchase_caps(
+    conn: sqlite3.Connection,
+    *,
+    ip: str | None = None,
+    payer_key: str | None = None,
+    recovery_identity_id: str | None = None,
+    session_id: str | None = None,
+    address: str | None = None,
+    now: datetime,
+) -> AdmitResult:
+    """建单事务内的硬顶复核（M-03）：必须由建单方在自己的
+    immediate() 写事务内、幂等核验之后、业务落账之前调用。
+
+    admit() 是事务外的先行门：并发请求可以同时读到未耗尽的额度
+    并全部通过。本函数与业务提交同事务执行——SQLite 写锁把建单
+    事务串行化，后到者读到的是先到者已提交的计数桶与订单行，
+    硬顶不可穿透。检查口径与 admit 的限购段一致（计数达上限即
+    拒，本单计入即超顶）；不开新事务、不碰频率桶（频率的近似
+    时间桶口径按裁决保留在 admit 先行门）。"""
+    if ip:
+        bought_24h = _sum_window(conn, f"purchase|ip|{ip}", now, 86400, 3600)
+        if bought_24h >= get_limit(conn, "risk_purchase_per_ip_24h"):
+            return _deny("PURCHASE_IP_24H", HARD_CAP_RETRY_AFTER)
+        bought_30d = _sum_window(
+            conn, f"purchase|ip|{ip}", now, 30 * 86400, 3600)
+        if bought_30d >= get_limit(conn, "risk_purchase_per_ip_30d"):
+            return _deny("PURCHASE_IP_30D", HARD_CAP_RETRY_AFTER)
+        if _count_ip_pending_claims(conn, ip) >= get_limit(
+            conn, "risk_ip_max_pending_claims"
+        ):
+            return _deny("IP_PENDING_CLAIMS", HARD_CAP_RETRY_AFTER)
+    if payer_key:
+        bought_24h = _sum_window(
+            conn, f"purchase|payer|{payer_key}", now, 86400, 3600)
+        if bought_24h >= get_limit(conn, "risk_purchase_per_payer_24h"):
+            return _deny("PURCHASE_PAYER_24H", HARD_CAP_RETRY_AFTER)
+        bought_30d = _sum_window(
+            conn, f"purchase|payer|{payer_key}", now, 30 * 86400, 3600)
+        if bought_30d >= get_limit(conn, "risk_purchase_per_payer_30d"):
+            return _deny("PURCHASE_PAYER_30D", HARD_CAP_RETRY_AFTER)
+    if recovery_identity_id:
+        if _count_recovery_accounts(conn, recovery_identity_id, now) >= get_limit(
+            conn, "risk_recovery_max_accounts"
+        ):
+            return _deny("RECOVERY_ACCOUNT_LIMIT", HARD_CAP_RETRY_AFTER)
+    if session_id:
+        claims = _count_active_session_claims(conn, session_id, now)
+        others = [
+            c for c in claims
+            if address is None or c["normalized_address"] != address
+        ]
+        if len(others) >= get_limit(conn, "risk_session_max_claims"):
+            return _deny("SESSION_CLAIM_LIMIT", HARD_CAP_RETRY_AFTER)
+    return AdmitResult(True, None, "OK")
 
 
 def record_outcome(

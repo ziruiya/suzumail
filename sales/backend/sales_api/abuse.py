@@ -14,8 +14,10 @@ ACTIVE → SEND_RESTRICTED → SECURITY_LOCKED / ABUSE_SUSPENDED
 
 执法经 enforcement 来源 ABUSE 落远端，与 lifecycle / TIER 隔离：
 封停不改订阅状态、不延长租期、不删数据；未裁决案件一直保持
-限制。案件打开同时登记冷启动风险阻断（未处理滥用事件阻断升档，
-§H 升档闸门）；全部案件裁决解除后才清阻断。
+限制。案件打开同时登记冷启动风险阻断（与开案同事务，§H 升档
+闸门）；风险来源按案件独立保存（M-04）——本案 LIFT 只清本案
+来源，全部来源清完才解除阻断；UPHOLD 是已裁决但限制持续生效
+的独立维度，计入 effective_scope。
 
 申诉通道（§H）：已验证恢复邮箱的运营流程（非新页面）——运营在
 ops_admin 侧登记申诉与裁决，本模块只提供状态机原语。
@@ -99,9 +101,11 @@ def open_case(conn, account_id: str, trigger_type: str, evidence_ref: str,
         _audit(conn, "ABUSE_CASE_OPENED", account_id,
                {"case_id": case_id, "trigger": trigger_type,
                 "severity": severity, "scope": scope, "actor": actor}, now)
-    # 未处理滥用事件阻断冷启动升档（§H 闸门）
-    sending_tier.record_risk_event(
-        conn, account_id, f"ABUSE_CASE:{case_id}", now)
+        # 未处理滥用事件阻断冷启动升档（§H 闸门）——与开案同一
+        # 事务（M-04）：案件落账而风险登记失败的半成品状态不存在。
+        sending_tier.record_risk_event(
+            conn, account_id, f"ABUSE_CASE:{case_id}", now,
+            source_key=f"ABUSE_CASE:{case_id}")
     return case_id
 
 
@@ -111,9 +115,13 @@ def effective_scope(conn, account_id: str) -> str:
         (account_id,)).fetchone()
     if account is not None and account["abuse_status"] == "TERMINATED":
         return "TERMINATED"
+    # 「案件是否已裁决」与「限制是否仍生效」是两个维度（M-04）：
+    # UPHOLD 是已裁决但限制持续生效，必须计入有效范围；只数 OPEN
+    # 会让 UPHOLD 在下一次同步时被错误解除。
     rows = conn.execute(
         "SELECT restriction_scope FROM abuse_cases WHERE account_id=? "
-        "AND case_status='OPEN'", (account_id,)).fetchall()
+        "AND (case_status='OPEN' OR (case_status='DECIDED' "
+        "AND decision='UPHOLD'))", (account_id,)).fetchall()
     scope = "NONE"
     for row in rows:
         if _SCOPE_RANK[row["restriction_scope"]] > _SCOPE_RANK[scope]:
@@ -178,13 +186,13 @@ def decide_case(conn, case_id: str, decision: str, *, decided_by: str,
                {"case_id": case_id, "decision": decision,
                 "by": decided_by, "reason": reason}, now)
     if decision == "LIFT":
-        remaining = conn.execute(
-            "SELECT COUNT(*) AS n FROM abuse_cases WHERE account_id=? "
-            "AND case_status='OPEN'", (account_id,)).fetchone()["n"]
-        if remaining == 0:
-            sending_tier.clear_risk_block(
-                conn, account_id, actor=decided_by,
-                reason=f"ABUSE_LIFTED:{case_id}", now=now)
+        # 只清本案自己的风险来源（M-04）：独立的中继警告、异常
+        # 退信等来源不因一案 LIFT 被顺带解除；全部来源清完时
+        # clear_risk_block 才把 risk_status 置 OK。
+        sending_tier.clear_risk_block(
+            conn, account_id, actor=decided_by,
+            reason=f"ABUSE_LIFTED:{case_id}", now=now,
+            source_key=f"ABUSE_CASE:{case_id}")
 
 
 def mark_terminated(conn, account_id: str, *, actor: str, now: datetime) -> None:

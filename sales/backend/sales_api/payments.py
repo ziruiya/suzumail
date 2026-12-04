@@ -2376,16 +2376,6 @@ def _rollup_entitlement_success(
             "updated_at=?, version=version+1 WHERE order_no=?",
             (ts, refund["order_no"]),
         )
-        # E4 运营通知（SALES-07）：全额退款落定与订单状态同事务入队。
-        telegram_notify.enqueue_ops_event(
-            conn,
-            event=telegram_notify.EVENT_REFUNDED,
-            order_no=refund["order_no"],
-            address_local=order["normalized_address"],
-            at=parse_iso(ts),
-            amount_minor=int(refund["amount_minor"]),
-            partial=False,
-        )
     else:
         conn.execute(
             "UPDATE orders SET payment_status='PARTIALLY_REFUNDED', "
@@ -2394,18 +2384,21 @@ def _rollup_entitlement_success(
             ("PENDING" if open_rows else "REFUNDED", ts,
              refund["order_no"]),
         )
-        if not open_rows:
-            # 部分退款全部落定（无在途退款单）才推 E4 并注明部分金额；
-            # 尚有在途退款时不推，避免未落定先报。
-            telegram_notify.enqueue_ops_event(
-                conn,
-                event=telegram_notify.EVENT_REFUNDED,
-                order_no=refund["order_no"],
-                address_local=order["normalized_address"],
-                at=parse_iso(ts),
-                amount_minor=int(refund["amount_minor"]),
-                partial=True,
-            )
+    # E4 运营通知（SALES-07；R2/M-07 身份下沉）：以**本笔退款单**
+    # 为通知身份（event_ref=refund_id），逐笔落定逐笔通知——金额
+    # ＝本笔实退，partial＝本笔落定后订单是否尚未全额退完。R1 的
+    # (订单, 事件) 级去重会吞掉后续笔的通知（尤其使订单全额退完
+    # 的最终笔），且部分退款要等全部落定才报、语义含糊，一并改掉。
+    telegram_notify.enqueue_ops_event(
+        conn,
+        event=telegram_notify.EVENT_REFUNDED,
+        order_no=refund["order_no"],
+        address_local=order["normalized_address"],
+        at=parse_iso(ts),
+        amount_minor=int(refund["amount_minor"]),
+        partial=succeeded < order["amount_minor"],
+        event_ref=refund["id"],
+    )
 
 
 def _claim_refund_execution(

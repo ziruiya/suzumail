@@ -5,22 +5,31 @@
   ＋账本摘要），恢复前先验 manifest。
 - 账本摘要：订单/退款/支付事件/订阅/账户五行数＋内容哈希，恢复
   后对账三件套（订单、资金、权益）以此为准。
-- 恢复过滤（防已删账户复活）：恢复完成后必须跑
-  verify_no_resurrection——墓碑（tombstones）里记录的已删账户若
-  在 mail_accounts 中以非 DELETED 状态出现、或删除案件已确认
-  执行（execution_state='CONFIRMED'）而账户仍非 DELETED，即判
-  复活违规，恢复不得上线。本模块只交接入＋过滤实现与单元层
-  验证；恢复演练实证归 SALES-08。
+- 恢复过滤（防已删账户复活）：恢复完成后必须跑 verify_restore。
+  R1 只查恢复副本**自身**的墓碑与删除案件——旧备份（删除之前
+  生成）根本不含后来的墓碑，T1 备份→T2 删除→T3 恢复必漏检
+  （R1 裁决 M-05）。R2 改为**独立权威删除记录**：删除完成时
+  （lifecycle._confirm_deletion 唯一漏斗）同步登记到主库之外
+  的单独 SQLite 文件（append-only，不随销售库备份/恢复流转，
+  路径走部署 env SUZUMAIL_DELETION_AUTHORITY_PATH）；恢复校验
+  按账户 ID＋所有权代次对账权威记录——权威记录缺失或不可读
+  时 fail-closed，禁止恢复上线。副本自身墓碑检查保留为第二层。
+  恢复演练实证归 SALES-08；本模块交权威记录＋过滤机制。
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .db import connect
+
+AUTHORITY_ENV = "SUZUMAIL_DELETION_AUTHORITY_PATH"
 
 LEDGER_TABLES = ("orders", "refunds", "payment_events", "subscriptions",
                  "mail_accounts")
@@ -90,9 +99,98 @@ def verify_snapshot_file(dest_path: str | Path) -> bool:
     return hashlib.sha256(dest.read_bytes()).hexdigest() == manifest["sha256"]
 
 
-def find_resurrections(conn) -> list[dict]:
-    """已删账户复活检查：返回违规清单（空＝干净）。"""
+# ------------------------------------------------------- 权威删除记录（M-05）
+
+_AUTHORITY_SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS authoritative_deletions ("
+    " account_id TEXT PRIMARY KEY,"
+    " normalized_address TEXT NOT NULL,"
+    " principal_id TEXT NOT NULL,"
+    " ownership_epoch INTEGER NOT NULL,"
+    " deleted_at TEXT NOT NULL,"
+    " actor TEXT,"
+    " deletion_case_id TEXT,"
+    " recorded_at TEXT NOT NULL)"
+)
+
+
+def authority_path_from_env(env: dict | None = None) -> str | None:
+    """权威删除记录文件路径（部署注入；未配返回 None）。"""
+    env = os.environ if env is None else env
+    return env.get(AUTHORITY_ENV) or None
+
+
+def _authority_connect(path: str | Path, *, create: bool) -> sqlite3.Connection:
+    p = Path(path)
+    if not p.exists() and not create:
+        raise FileNotFoundError(f"权威删除记录文件不存在: {p}")
+    conn = sqlite3.connect(str(p))
+    conn.row_factory = sqlite3.Row
+    conn.execute(_AUTHORITY_SCHEMA)
+    return conn
+
+
+def record_authoritative_deletion(
+    path: str | Path, *, account_id: str, normalized_address: str,
+    principal_id: str, ownership_epoch: int, deleted_at: str,
+    actor: str | None, deletion_case_id: str | None = None,
+) -> bool:
+    """删除完成登记（append-only）：账户 ID 在权威记录中唯一，
+    重复登记幂等返回 False。记录只增不改不删——它是恢复对账的
+    独立权威，不随销售库快照流转。"""
+    conn = _authority_connect(path, create=True)
+    try:
+        cur = conn.execute(
+            "INSERT OR IGNORE INTO authoritative_deletions (account_id, "
+            "normalized_address, principal_id, ownership_epoch, "
+            "deleted_at, actor, deletion_case_id, recorded_at) VALUES "
+            "(?, ?, ?, ?, ?, ?, ?, ?)",
+            (account_id, normalized_address, principal_id,
+             int(ownership_epoch), deleted_at, actor, deletion_case_id,
+             datetime.now(timezone.utc).isoformat()))
+        conn.commit()
+        return cur.rowcount == 1
+    finally:
+        conn.close()
+
+
+def load_authoritative_deletions(path: str | Path) -> list[dict]:
+    """读回全部权威删除记录；文件缺失/不可读直接抛错（调用方
+    fail-closed），绝不以空集冒充「无删除记录」。"""
+    conn = _authority_connect(path, create=False)
+    try:
+        return [dict(row) for row in conn.execute(
+            "SELECT * FROM authoritative_deletions "
+            "ORDER BY deleted_at, account_id")]
+    finally:
+        conn.close()
+
+
+def find_resurrections(conn, authority_records: list[dict] | None = None
+                       ) -> list[dict]:
+    """已删账户复活检查：返回违规清单（空＝干净）。
+
+    第一层（权威记录，M-05）：权威记录中的账户 ID＋所有权代次
+    若在恢复库中以非 DELETED 状态出现，即复活——与快照生成时间
+    无关（旧快照正是要拦的对象）。第二层保留 R1 的副本自身墓碑
+    与删除案件检查（纵深防御）。
+    """
     violations: list[dict] = []
+    if authority_records:
+        for record in authority_records:
+            row = conn.execute(
+                "SELECT id, normalized_address, status, ownership_epoch "
+                "FROM mail_accounts WHERE id=?",
+                (record["account_id"],)).fetchone()
+            if row is not None and row["status"] != "DELETED":
+                violations.append({
+                    "kind": "AUTHORITY_DELETED_ACCOUNT_ACTIVE",
+                    "account_id": row["id"],
+                    "address": row["normalized_address"],
+                    "status": row["status"],
+                    "ownership_epoch": row["ownership_epoch"],
+                    "authority_deleted_at": record["deleted_at"],
+                })
     rows = conn.execute(
         "SELECT a.id, a.normalized_address, a.status FROM mail_accounts a "
         "JOIN tombstones t ON t.former_account_id = a.id "
@@ -119,9 +217,60 @@ def find_resurrections(conn) -> list[dict]:
     return violations
 
 
-def verify_restore(conn, expected_ledger: dict | None = None) -> dict:
-    """恢复后对账：复活检查＋（给了期望账本时）账本逐项比对。"""
-    violations = find_resurrections(conn)
+def apply_restore_filter(conn, authority_path: str | Path, now) -> list[dict]:
+    """恢复过滤执行：把权威记录命中的复活账户在恢复库内中和
+    （状态置 DELETED＋补墓碑，防名复用闸门误放），返回处理清单。
+    权威记录不可读时抛错——过滤不得在无权威时执行。"""
+    from .db import immediate, utc_iso
+
+    records = load_authoritative_deletions(authority_path)
+    handled: list[dict] = []
+    ts = utc_iso(now)
+    with immediate(conn):
+        for record in records:
+            row = conn.execute(
+                "SELECT id, normalized_address, status FROM mail_accounts "
+                "WHERE id=? AND status<>'DELETED'",
+                (record["account_id"],)).fetchone()
+            if row is None:
+                continue
+            conn.execute(
+                "UPDATE mail_accounts SET status='DELETED', "
+                "updated_at=? WHERE id=?", (ts, record["account_id"]))
+            conn.execute(
+                "INSERT OR IGNORE INTO tombstones (id, "
+                "normalized_address, former_account_id, "
+                "former_principal_id, ownership_epoch, deleted_at, "
+                "reason_code, reuse_allowed, purged_at, "
+                "purge_verified_at, release_approved_at, "
+                "deletion_case_id, operator) VALUES (?, ?, ?, ?, ?, "
+                "?, 'RESTORE_FILTER_AUTHORITY', 0, ?, ?, NULL, ?, ?)",
+                (uuid.uuid4().hex, record["normalized_address"],
+                 record["account_id"], record["principal_id"],
+                 int(record["ownership_epoch"]), record["deleted_at"],
+                 ts, ts, record["deletion_case_id"], record["actor"]))
+            handled.append({
+                "account_id": record["account_id"],
+                "address": record["normalized_address"],
+                "action": "NEUTRALIZED_TO_DELETED",
+            })
+    return handled
+
+
+def verify_restore(conn, expected_ledger: dict | None = None, *,
+                   authority_path: str | Path | None = None) -> dict:
+    """恢复后对账：复活检查＋（给了期望账本时）账本逐项比对。
+
+    传 authority_path 时权威记录为必查项：文件缺失/不可读 →
+    authority_error 非空且 ok=False（fail-closed，禁止上线）。"""
+    authority_records = None
+    authority_error = None
+    if authority_path is not None:
+        try:
+            authority_records = load_authoritative_deletions(authority_path)
+        except Exception as exc:  # 缺失/损坏/不可读一律 fail-closed
+            authority_error = f"{type(exc).__name__}: {exc}"
+    violations = find_resurrections(conn, authority_records)
     ledger = ledger_digest(conn)
     ledger_mismatches: list[str] = []
     if expected_ledger is not None:
@@ -130,8 +279,12 @@ def verify_restore(conn, expected_ledger: dict | None = None) -> dict:
             if actual != expected:
                 ledger_mismatches.append(table)
     return {
-        "ok": not violations and not ledger_mismatches,
+        "ok": not violations and not ledger_mismatches
+              and authority_error is None,
         "resurrections": violations,
         "ledger_mismatches": ledger_mismatches,
         "ledger": ledger,
+        "authority_records": (
+            None if authority_records is None else len(authority_records)),
+        "authority_error": authority_error,
     }

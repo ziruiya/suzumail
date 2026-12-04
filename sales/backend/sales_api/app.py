@@ -53,6 +53,7 @@ _ERROR_STATUS = {
     sf.ERR_SALES_CLOSED: 503,
     sf.ERR_SESSION: 401,
     sf.ERR_NOT_FOUND: 404,
+    sf.ERR_RATE_LIMITED: 429,
 }
 
 
@@ -308,11 +309,16 @@ def create_app(
             try:
                 data = fn(conn, session)
             except sf.StorefrontError as exc:
-                return _respond(
+                resp = _respond(
                     {"error": exc.code},
                     status=_ERROR_STATUS.get(exc.code, 400),
                     new_session=is_new, session_id=session["_id"],
                 )
+                if exc.code == sf.ERR_RATE_LIMITED:
+                    # §H：风控拒绝一律 429＋Retry-After、不披露细节
+                    resp.headers["Retry-After"] = str(
+                        risk_mod.HARD_CAP_RETRY_AFTER)
+                return resp
             if isinstance(data, JSONResponse):
                 if is_new:
                     data.set_cookie(
@@ -485,16 +491,26 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
-            verdict = risk_mod.admit(
-                conn, "create_order",
-                ip=_client_ip(request),
-                recovery_identity_id=_s(body, "recovery_identity_id", max_len=128) or None,
-                session_id=session.get("_id"),
-                address=_s(body, "name", max_len=128) or None,
-                now=_now(),
-            )
-            if not verdict.allowed:
-                return _rate_limited(verdict)
+            # 幂等重提先行（M-03）：同键订单已存在时这是重提而非
+            # 新建——跳过频率准入（不消耗频率、不接受限购判定），
+            # 由建单函数内的幂等核验（归属/标的一致性）直接返回
+            # 原单；核验不过仍在函数内拒绝，不泄露他人订单。
+            idem_key = _s(body, "idempotency_key", max_len=128)
+            replay = bool(idem_key) and conn.execute(
+                "SELECT 1 FROM orders WHERE idempotency_key=?",
+                (idem_key,),
+            ).fetchone() is not None
+            if not replay:
+                verdict = risk_mod.admit(
+                    conn, "create_order",
+                    ip=_client_ip(request),
+                    recovery_identity_id=_s(body, "recovery_identity_id", max_len=128) or None,
+                    session_id=session.get("_id"),
+                    address=_s(body, "name", max_len=128) or None,
+                    now=_now(),
+                )
+                if not verdict.allowed:
+                    return _rate_limited(verdict)
             return sf.create_purchase_order(
                 conn,
                 session,

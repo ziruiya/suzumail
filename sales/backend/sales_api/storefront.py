@@ -56,6 +56,7 @@ ERR_TERM = "TERM"
 ERR_SESSION = "SESSION"
 ERR_NOT_FOUND = "NOT_FOUND"
 ERR_STATE = "STATE"
+ERR_RATE_LIMITED = "RATE_LIMITED"
 
 
 class StorefrontError(Exception):
@@ -347,6 +348,17 @@ def create_purchase_order(
             # 幂等重提：归属与请求一致，返回原单（须在可用性检查
             # 之前——首单的锁会让重提误判已被占用）
             return order_view(conn, prior["order_no"], now, session=session)
+        # 硬顶复核（SALES-07 R2 / M-03）：与建单同一写事务内复核
+        # 限购硬顶——并发建单被写锁串行化，后到者读到先到者已落
+        # 账的计数与订单，事务外 admit 先行门的快照不再是唯一防
+        # 线。幂等重提已在上方返回，不经此处、不重复接受判定；
+        # 被拒即整事务回滚，不留半成品订单也不落限购计数。
+        caps = risk_mod.enforce_purchase_caps(
+            conn, ip=client_ip,
+            recovery_identity_id=recovery_identity_id,
+            session_id=session["_id"], address=name, now=now)
+        if not caps.allowed:
+            raise StorefrontError(ERR_RATE_LIMITED)
         status = availability_mod.check_availability(
             conn, name, now, ignore_session_claim=session["_id"]
         )

@@ -379,6 +379,20 @@ def _terminal(
             {"job_id": job["job_id"], "error_code": code, "outcome": job_status},
             now,
         )
+        if fulfillment_status in ("MANUAL_REVIEW", "PROVISION_FAILED"):
+            # E3 运营通知（SALES-07 R2 / M-07）：开通 Saga 的失败/
+            # 人工终态是正式业务入口，R1 只接了付款交接与退款侧，
+            # Saga 终态在此补齐——与终态同事务入队。
+            _order = orders_mod.get_order(conn, job["order_id"])
+            if _order is not None:
+                telegram_notify.enqueue_ops_event(
+                    conn,
+                    event=telegram_notify.EVENT_MANUAL_REVIEW,
+                    order_no=job["order_id"],
+                    address_local=_order["normalized_address"],
+                    at=now,
+                    reason=f"PROVISIONING_{job_status}:{code}",
+                )
     return job_status
 
 

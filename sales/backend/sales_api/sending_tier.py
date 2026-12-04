@@ -117,35 +117,94 @@ def evaluate_account(conn, account_id: str, now: datetime) -> str:
 def sync_account_block(conn, client, account, now, *,
                        executor: str = "sending_tier") -> str:
     """风险阻断态 → 远端 emailSend 禁用（来源 TIER，与 lifecycle /
-    ABUSE 隔离）。非商业账户不落。"""
+    ABUSE 隔离）。非商业账户不落。
+
+    TIER 的需求只按**自己的**来源计算（M-02/M-04 并集口径）：
+    本来源事件来源（中继警告/退信激增等）未清或人工冻结在册才
+    要求禁用；ABUSE_CASE:* 是 ABUSE 的需求，不许按聚合
+    risk_status 冒领——否则案件 LIFT 后 TIER 会把已结束的案件
+    限制继续当自己的需求维持下去，永远解不掉。"""
     if not is_commercial_account(account):
         return "SKIPPED"
-    blocked = account["risk_status"] == "BLOCKED" or bool(account["manual_hold"])
+    own_sources = [
+        key for key in active_risk_sources(conn, account["id"])
+        if not key.startswith("ABUSE_CASE:")]
+    blocked = bool(own_sources) or bool(account["manual_hold"])
     desired = {SEND_PERMISSION} if blocked else set()
     return enforcement.apply_source_restrictions(
         conn, client, account, enforcement.SOURCE_TIER, desired, False,
         now, executor=executor)
 
 
-def record_risk_event(conn, account_id: str, reason: str, now) -> None:
-    """风险事件登记：置 BLOCKED（阻断升档＋驱动发信禁用），不降档。"""
+def _source_key_for(reason: str) -> str:
+    """风险来源键：案件类按案件逐个独立（ABUSE_CASE:<case_id>），
+    其余按事件类别（RELAY_WARNING / BOUNCE_SPIKE 等）。"""
+    if reason.startswith("ABUSE_CASE:"):
+        return reason
+    return reason.split(":", 1)[0]
+
+
+def active_risk_sources(conn, account_id: str) -> list[str]:
+    """当前未清的风险来源键（独立保存，M-04）：risk_status 是这组
+    来源的卷积——任一来源未清，账户就仍是 BLOCKED。"""
+    return [row["source_key"] for row in conn.execute(
+        "SELECT source_key FROM account_risk_sources WHERE account_id=? "
+        "AND cleared_at IS NULL ORDER BY source_key", (account_id,))]
+
+
+def record_risk_event(conn, account_id: str, reason: str, now, *,
+                      source_key: str | None = None) -> None:
+    """风险事件登记：来源独立落账＋置 BLOCKED（阻断升档＋驱动发信
+    禁用），不降档。登记一个来源不清其他来源（M-04）。"""
+    key = source_key or _source_key_for(reason)
     with immediate(conn):
+        conn.execute(
+            "INSERT INTO account_risk_sources (account_id, source_key, "
+            "reason, created_at, cleared_at, cleared_by) VALUES "
+            "(?, ?, ?, ?, NULL, NULL) ON CONFLICT(account_id, source_key) "
+            "DO UPDATE SET reason=excluded.reason, "
+            "created_at=excluded.created_at, cleared_at=NULL, "
+            "cleared_by=NULL",
+            (account_id, key, reason, utc_iso(now)))
         conn.execute(
             "UPDATE mail_accounts SET risk_status='BLOCKED', "
             "last_abuse_at=?, tier_change_reason=?, updated_at=? "
             "WHERE id=?", (utc_iso(now), reason, utc_iso(now), account_id))
-        _audit(conn, "TIER_RISK_BLOCKED", account_id, {"reason": reason}, now)
+        _audit(conn, "TIER_RISK_BLOCKED", account_id,
+               {"reason": reason, "source_key": key}, now)
 
 
 def clear_risk_block(conn, account_id: str, *, actor: str, reason: str,
-                     now) -> None:
+                     now, source_key: str | None = None) -> None:
+    """解除风险阻断：给 source_key 时只清该来源（M-04——一个案件
+    LIFT 不得顺带清掉独立的中继警告/退信来源）；不给时全清（运营
+    显式总解除）。全部来源清完才置 OK，仍有未清来源时保持
+    BLOCKED 并留部分解除审计。"""
     with immediate(conn):
+        if source_key is not None:
+            conn.execute(
+                "UPDATE account_risk_sources SET cleared_at=?, "
+                "cleared_by=? WHERE account_id=? AND source_key=? "
+                "AND cleared_at IS NULL",
+                (utc_iso(now), actor, account_id, source_key))
+        else:
+            conn.execute(
+                "UPDATE account_risk_sources SET cleared_at=?, "
+                "cleared_by=? WHERE account_id=? AND cleared_at IS NULL",
+                (utc_iso(now), actor, account_id))
+        remaining = active_risk_sources(conn, account_id)
+        if remaining:
+            _audit(conn, "TIER_RISK_SOURCE_CLEARED", account_id,
+                   {"actor": actor, "reason": reason,
+                    "source_key": source_key, "remaining": remaining}, now)
+            return
         conn.execute(
             "UPDATE mail_accounts SET risk_status='OK', "
             "tier_change_reason=?, updated_at=? WHERE id=?",
             (reason, utc_iso(now), account_id))
         _audit(conn, "TIER_RISK_CLEARED", account_id,
-               {"actor": actor, "reason": reason}, now)
+               {"actor": actor, "reason": reason,
+                "source_key": source_key}, now)
 
 
 def set_manual_hold(conn, account_id: str, hold: bool, *, actor: str,

@@ -9,13 +9,14 @@ subject_ref/detail_json），detail 脱敏——不含密码、哈希、令牌�
 1. 风控阈值读/改（risk LIMIT_DEFAULTS 冻结集；改动经
    capacity.set_config 落值＋审计旧值/新值/生效时间）；
 2. 封停案件列表/裁决（转 abuse 模块状态机原语）；
-3. 人工提额登记（quota_bytes 调整＋审计）；
+3. 人工提额（quota_grants 台账＋账户/订阅配额同步＋Stalwart
+   实际配额写入读回，M-06）；
 4. **生产人工退款台账**：讯虎通道无 API 退款（sales-d08 实证），
-   生产退款由运营在通道后台人工执行后回系统登记——登记即创建
-   MANUAL_REVIEW 退款行并以外部退款凭证为证据走
-   payments.adjudicate_refund(CONFIRMED_REFUNDED) 唯一收敛入口
-   （订单/权益卷积与 Telegram E4 随之触发）。此口径同时供 DEPLOY
-   契约附件「退款人工 SOP」引用。
+   生产退款由运营在通道后台人工执行后回系统登记——登记绑定
+   具体退款单（金额/类别核对）并以外部退款凭证为证据（凭证
+   防重）走 payments.adjudicate_refund(CONFIRMED_REFUNDED)
+   唯一收敛入口（订单/权益卷积与 Telegram E4 随之触发）。此
+   口径同时供 DEPLOY 契约附件「退款人工 SOP」引用。
 """
 
 from __future__ import annotations
@@ -81,39 +82,124 @@ def decide_abuse_case(conn, case_id: str, decision: str, *,
 # ------------------------------------------------------------ 提额
 
 def register_quota_grant(conn, account_id: str, extra_bytes: int, *,
-                         actor: str, reason: str, now: datetime) -> dict:
+                         actor: str, reason: str, now: datetime,
+                         client=None) -> dict:
+    """人工提额登记（M-06）：提额是一个完整业务动作，不是改一个
+    字段——同一事务内落 quota_grants 台账、同步 mail_accounts 与
+    当前订阅（权益账本）的 quota_bytes；Stalwart 实际配额由
+    apply_quota_grant 写入并读回核验后才置 APPLIED。给 client 时
+    登记后立即尝试应用；不给 client（或远端失败）时台账停在
+    PENDING_REMOTE/FAILED，返回值如实标注，绝不冒称提额完成。
+    容量承诺侧由 committed 快照实时汇总 mail_accounts.quota_bytes
+    （committed.py 口径），台账落定即同步计入。"""
     if extra_bytes == 0:
         raise ValueError("提额字节数不得为 0")
+    grant_id = uuid.uuid4().hex
     with immediate(conn):
         row = conn.execute(
             "SELECT quota_bytes FROM mail_accounts WHERE id=?",
             (account_id,)).fetchone()
         if row is None:
             raise ValueError("账户不存在")
-        new_quota = int(row["quota_bytes"]) + int(extra_bytes)
+        old_quota = int(row["quota_bytes"])
+        new_quota = old_quota + int(extra_bytes)
         if new_quota < 0:
             raise ValueError("调整后配额不得为负")
         conn.execute(
+            "INSERT INTO quota_grants (id, account_id, delta_bytes, "
+            "old_quota_bytes, new_quota_bytes, actor, reason, status, "
+            "created_at, applied_at) VALUES (?, ?, ?, ?, ?, ?, ?, "
+            "'PENDING_REMOTE', ?, NULL)",
+            (grant_id, account_id, int(extra_bytes), old_quota,
+             new_quota, actor, reason, utc_iso(now)))
+        conn.execute(
             "UPDATE mail_accounts SET quota_bytes=?, updated_at=? "
             "WHERE id=?", (new_quota, utc_iso(now), account_id))
+        # 权益账本同步：当前订阅的 quota_bytes 与账户一致（续租/
+        # 开通均以订阅/订单口径核对配额，单改账户行会账实不符）。
+        sub = conn.execute(
+            "SELECT id FROM subscriptions WHERE account_id=? AND "
+            "lifecycle_status<>'DELETED' ORDER BY created_at DESC, "
+            "rowid DESC LIMIT 1", (account_id,)).fetchone()
+        if sub is not None:
+            conn.execute(
+                "UPDATE subscriptions SET quota_bytes=? WHERE id=?",
+                (new_quota, sub["id"]))
         _audit_event(conn, actor, "QUOTA_GRANTED", account_id,
-                     {"old": int(row["quota_bytes"]), "new": new_quota,
-                      "delta": int(extra_bytes), "reason": reason}, now)
-    return {"account_id": account_id, "quota_bytes": new_quota}
+                     {"grant_id": grant_id, "old": old_quota,
+                      "new": new_quota, "delta": int(extra_bytes),
+                      "reason": reason, "status": "PENDING_REMOTE"},
+                     now)
+    result = {"account_id": account_id, "quota_bytes": new_quota,
+              "grant_id": grant_id, "status": "PENDING_REMOTE"}
+    if client is not None:
+        result = apply_quota_grant(conn, client, grant_id, now)
+    return result
+
+
+def apply_quota_grant(conn, client, grant_id: str,
+                      now: datetime) -> dict:
+    """提额远端应用：写 Stalwart 实际配额并读回核验，一致才
+    APPLIED；不一致/远端异常落 FAILED＋审计，台账不冒称完成，
+    可由运营修复后重跑本函数。"""
+    grant = conn.execute(
+        "SELECT * FROM quota_grants WHERE id=?", (grant_id,)).fetchone()
+    if grant is None:
+        raise ValueError("提额台账不存在")
+    if grant["status"] == "APPLIED":
+        return {"account_id": grant["account_id"],
+                "quota_bytes": int(grant["new_quota_bytes"]),
+                "grant_id": grant_id, "status": "APPLIED"}
+    account = conn.execute(
+        "SELECT stalwart_principal_id FROM mail_accounts WHERE id=?",
+        (grant["account_id"],)).fetchone()
+    if account is None:
+        raise ValueError("账户不存在")
+    pid = account["stalwart_principal_id"]
+    target = int(grant["new_quota_bytes"])
+    status, detail = "APPLIED", {}
+    try:
+        client.set_disk_quota(pid, target)
+        remote = client.get_account(pid)
+        actual = client.disk_quota_of(remote) if remote else None
+        if actual != target:
+            status = "FAILED"
+            detail = {"remote_quota": actual, "expected": target}
+    except Exception as exc:  # 远端异常如实落 FAILED，不冒泡回滚台账
+        status = "FAILED"
+        detail = {"error": type(exc).__name__}
+    with immediate(conn):
+        conn.execute(
+            "UPDATE quota_grants SET status=?, applied_at=? WHERE id=?",
+            (status, utc_iso(now) if status == "APPLIED" else None,
+             grant_id))
+        _audit_event(conn, grant["actor"], "QUOTA_GRANT_" + status,
+                     grant["account_id"],
+                     {"grant_id": grant_id, "quota_bytes": target,
+                      **detail}, now)
+    return {"account_id": grant["account_id"], "quota_bytes": target,
+            "grant_id": grant_id, "status": status}
 
 
 # ------------------------------------------------------------ 人工退款台账
 
 def register_manual_refund(conn, order_no: str, *, actor: str,
                            external_ref: str, amount_minor: int,
-                           reason_category: str, now: datetime) -> dict:
+                           reason_category: str, now: datetime,
+                           refund_id: str | None = None) -> dict:
     """登记一笔已在通道侧人工执行完毕的生产退款并收敛系统状态。
 
     external_ref＝通道后台退款记录引用（必填，作为裁决证据）；
     reason_category 限必退四类（MUST_REFUND_CATEGORIES）。
-    已有 MANUAL_REVIEW 退款单时直接裁决收敛；没有时先建
-    MANUAL_REVIEW 台账行再裁决——两条路径都只经 adjudicate_refund
-    一个收敛入口，不另开状态迁移。
+
+    绑定纪律（M-06）：登记必须落到**具体退款单**——给 refund_id
+    时核验其属于本单、处于 MANUAL_REVIEW、且金额与类别与本次
+    登记逐项一致；不给时，待裁决退款单恰一条才可自动绑定（同
+    样核对金额/类别），多条必须显式指定，绝不「取最早一条」
+    含糊收敛。凭证防重：同一 external_ref 已在任一裁决中作为
+    证据使用过的，一律拒绝再登记（一个通道退款凭证只证明一笔
+    退款）。没有待裁决单时才新建台账行——两条路径都只经
+    adjudicate_refund 一个收敛入口，不另开状态迁移。
     """
     if not external_ref or not external_ref.strip():
         raise ValueError("人工退款登记必须附通道退款凭证引用")
@@ -124,11 +210,38 @@ def register_manual_refund(conn, order_no: str, *, actor: str,
     order = orders_mod.get_order(conn, order_no)
     if order is None:
         raise ValueError("订单不存在")
-    existing = conn.execute(
-        "SELECT id FROM refunds WHERE order_no=? AND "
-        "refund_status='MANUAL_REVIEW' ORDER BY created_at LIMIT 1",
-        (order_no,)).fetchone()
-    if existing is None:
+    used = conn.execute(
+        "SELECT refund_id FROM refund_adjudications WHERE "
+        "evidence_ref=? LIMIT 1", (external_ref,)).fetchone()
+    if used is not None:
+        raise ValueError(
+            "外部退款凭证已被使用，拒绝重复登记（凭证防重）")
+    candidates = conn.execute(
+        "SELECT * FROM refunds WHERE order_no=? AND "
+        "refund_status='MANUAL_REVIEW' ORDER BY created_at",
+        (order_no,)).fetchall()
+    target = None
+    if refund_id is not None:
+        target = next(
+            (r for r in candidates if r["id"] == refund_id), None)
+        if target is None:
+            raise ValueError(
+                "指定退款单不存在、不属于本订单或不在人工复核中")
+    elif len(candidates) > 1:
+        raise ValueError(
+            "本订单有多条待裁决退款单，必须以 refund_id 显式指定"
+            "登记目标，拒绝含糊绑定")
+    elif len(candidates) == 1:
+        target = candidates[0]
+    if target is not None:
+        if int(target["amount_minor"]) != int(amount_minor):
+            raise ValueError(
+                "登记金额与目标退款单金额不一致，拒绝绑定")
+        if target["reason_category"] != reason_category:
+            raise ValueError(
+                "登记类别与目标退款单类别不一致，拒绝绑定")
+        refund_id = target["id"]
+    else:
         with immediate(conn):
             refund_id = payments._create_refund_row(
                 conn, order=order, kind="ENTITLEMENT",
@@ -137,8 +250,6 @@ def register_manual_refund(conn, order_no: str, *, actor: str,
                 status="MANUAL_REVIEW",
                 decision_reason="生产人工退款登记（讯虎无 API 退款）："
                                 "通道侧已执行，待裁决收敛")
-    else:
-        refund_id = existing["id"]
     result = payments.adjudicate_refund(
         conn, refund_id, outcome="CONFIRMED_REFUNDED",
         evidence_ref=external_ref, operator_id=actor, now=now,
