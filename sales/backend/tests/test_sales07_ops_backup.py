@@ -67,9 +67,11 @@ def test_quota_grant(conn):
             "updated_at) VALUES ('acct-quota1', 'quota1', 'p-quota1', "
             "?, ?, 1000, 1, 'L1', 'ACTIVE', ?, ?)",
             (customer, order_no, utc_iso(NOW), utc_iso(NOW)))
+    from test_provisioning import FakeDisk, make_inputs
+
     out = ops_admin.register_quota_grant(
         conn, "acct-quota1", 5000, actor="operator:root", reason="客诉补偿",
-        now=NOW)
+        now=NOW, disk=FakeDisk(), inputs=make_inputs())
     assert out["quota_bytes"] == 6000
     row = conn.execute(
         "SELECT * FROM audit_events WHERE event_type='QUOTA_GRANTED'"
@@ -138,6 +140,11 @@ def test_snapshot_and_restore_verification(conn, tmp_path):
     assert backup.verify_snapshot_file(dest)
     restored = backup.connect(str(dest))
     try:
+        # R3 / M-05-R1：权威记录无条件必查——先按部署口径初始化
+        # 合法空账本（恢复库同目录默认路径），未初始化则 fail-closed。
+        result = backup.verify_restore(restored, manifest["ledger"])
+        assert not result["ok"] and result["authority_error"]
+        backup.initialize_authority(tmp_path / "deletion-authority.db")
         result = backup.verify_restore(restored, manifest["ledger"])
         assert result["ok"], result
         assert result["resurrections"] == []

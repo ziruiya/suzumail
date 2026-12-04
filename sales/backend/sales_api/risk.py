@@ -288,27 +288,87 @@ def admit(
     if action == "payment_attempt":
         if not order_no:
             return _deny("ORDER_MISSING", HARD_CAP_RETRY_AFTER)
-        rows = conn.execute(
-            "SELECT created_at FROM payment_attempts WHERE order_no=? "
-            "ORDER BY created_at DESC",
-            (order_no,),
-        ).fetchall()
-        max_total = get_limit(conn, "risk_payment_resend_max")
-        if len(rows) >= max_total:
-            return _deny("PAYMENT_RESEND_MAX", HARD_CAP_RETRY_AFTER)
-        if rows:
-            last = parse_iso(rows[0]["created_at"])
-            per_minute = get_limit(conn, "risk_payment_resend_per_minute")
-            recent = sum(
-                1 for r in rows
-                if (now - parse_iso(r["created_at"])).total_seconds() < 60
-            )
-            if recent >= per_minute:
-                wait = 60 - int((now - last).total_seconds())
-                return _deny("PAYMENT_RESEND_RATE", max(1, wait))
-        return AdmitResult(True, None, "OK")
+        return _payment_attempt_caps(conn, order_no, now)
 
     raise ValueError(f"未知风控动作: {action}")
+
+
+def _payment_attempt_caps(
+    conn: sqlite3.Connection, order_no: str, now: datetime
+) -> AdmitResult:
+    """支付重发硬顶的只读判定（admit 先行门与建尝试事务内复核
+    共用同一口径）：同订单尝试总数上限＋每分钟重发上限。"""
+    rows = conn.execute(
+        "SELECT created_at FROM payment_attempts WHERE order_no=? "
+        "ORDER BY created_at DESC",
+        (order_no,),
+    ).fetchall()
+    max_total = get_limit(conn, "risk_payment_resend_max")
+    if len(rows) >= max_total:
+        return _deny("PAYMENT_RESEND_MAX", HARD_CAP_RETRY_AFTER)
+    if rows:
+        last = parse_iso(rows[0]["created_at"])
+        per_minute = get_limit(conn, "risk_payment_resend_per_minute")
+        recent = sum(
+            1 for r in rows
+            if (now - parse_iso(r["created_at"])).total_seconds() < 60
+        )
+        if recent >= per_minute:
+            wait = 60 - int((now - last).total_seconds())
+            return _deny("PAYMENT_RESEND_RATE", max(1, wait))
+    return AdmitResult(True, None, "OK")
+
+
+def enforce_payment_attempt_caps(
+    conn: sqlite3.Connection, order_no: str, now: datetime
+) -> AdmitResult:
+    """支付重发占用事务内的原子硬顶复核（R3 / M-03-R1）：必须由
+    storefront.start_payment_attempt 在与建尝试同一 immediate()
+    事务内、落账之前调用。路由层 admit() 是事务外先行门——并发
+    重发可同时读到未耗尽的快照并全部通过；本复核与尝试落账同
+    事务，写锁串行化后到者读到已提交的尝试行，硬顶不可穿透。
+    payments.create_attempt 本身保持纯记账语义，内部调用方
+    （对账补建等）不经此门。"""
+    return _payment_attempt_caps(conn, order_no, now)
+
+
+def enforce_claim_caps(
+    conn: sqlite3.Connection,
+    *,
+    session_id: str | None = None,
+    ip: str | None = None,
+    address: str | None = None,
+    now: datetime,
+) -> AdmitResult:
+    """锁名写事务内的原子硬顶复核（R3 / M-03-R1）：必须由
+    claims.create_claim / convert_precheckout_to_checkout 在其
+    immediate() 事务内、锁名落账之前调用。口径与 admit 的
+    claim/create_order 段一致（同会话有效锁名上限＋同 IP 待支付
+    锁名上限），只读不计数——并发锁名被写锁串行化，后到者在
+    同一事务内读到先到者已落账的锁，硬顶不可穿透。"""
+    if session_id:
+        claims = _count_active_session_claims(conn, session_id, now)
+        others = [
+            c for c in claims
+            if address is None or c["normalized_address"] != address
+        ]
+        if len(others) >= get_limit(conn, "risk_session_max_claims"):
+            return _deny("SESSION_CLAIM_LIMIT", HARD_CAP_RETRY_AFTER)
+    if ip:
+        if _count_ip_pending_claims(conn, ip) >= get_limit(
+            conn, "risk_ip_max_pending_claims"
+        ):
+            return _deny("IP_PENDING_CLAIMS", HARD_CAP_RETRY_AFTER)
+    return AdmitResult(True, None, "OK")
+
+
+def count_recovery_accounts(
+    conn: sqlite3.Connection, recovery_identity_id: str, now: datetime
+) -> int:
+    """恢复邮箱当前占用（账户＋有效预留订单）——供权益授予环节
+    在付款确认事务内复核上限（R3 / M-03-R2），与 admit/硬顶复核
+    同一计数口径。"""
+    return _count_recovery_accounts(conn, recovery_identity_id, now)
 
 
 def enforce_purchase_caps(

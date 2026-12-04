@@ -658,9 +658,17 @@ def test_verify_restore_missing_authority_fails_closed(conn, tmp_path):
         conn, authority_path=tmp_path / "does-not-exist.db")
     assert not result["ok"]
     assert result["authority_error"]
-    # 未要求权威时保持 R1 行为（不误伤既有调用方）
+    # R3 / M-05-R1：权威核验无条件必查——不传路径不再跳过（R2
+    # 的「未要求权威时保持 R1 行为」后门已封闭）：默认路径（库
+    # 同目录 deletion-authority.db）不存在 → fail-closed；部署
+    # 初始化过的合法空账本才放行。
     result = backup.verify_restore(conn)
-    assert result["authority_error"] is None
+    assert not result["ok"]
+    assert result["authority_error"]
+    backup.initialize_authority(tmp_path / "deletion-authority.db")
+    result = backup.verify_restore(conn)
+    assert result["ok"], result
+    assert result["authority_records"] == 0
 
 
 def test_deletion_completion_registers_authority(active, tmp_path,
@@ -722,16 +730,20 @@ def test_quota_grant_ledger_and_remote_apply(stack):
     pid = "p-quota"
     stack["emulator"].add_account("quota-r2", "b")
     # 无 client：只登记 PENDING_REMOTE，账户/订阅已同步但不冒称完成
+    # （R3 / M-06-R1：正提额登记须带容量准入输入过硬门）
     out = ops_admin.register_quota_grant(
-        conn, aid, 500, actor="ops", reason="补偿", now=NOW)
+        conn, aid, 500, actor="ops", reason="补偿", now=NOW,
+        disk=FakeDisk(), inputs=make_inputs())
     assert out["status"] == "PENDING_REMOTE"
     assert _row(conn, aid)["quota_bytes"] == 1500
     sub = conn.execute(
         "SELECT quota_bytes FROM subscriptions WHERE id='sub-quota'"
     ).fetchone()
     assert sub["quota_bytes"] == 1500
-    # 远端应用：写入＋读回核验后才 APPLIED
-    emulator_pid = stack["emulator"].add_account("quota-r2b", "b")
+    # 远端应用：写入＋读回核验后才 APPLIED（R3 / M-06-R1：apply
+    # 含主体身份验证，远端主体地址须与账户一致——用上方已建的
+    # 同名主体 quota-r2，不再另建异名主体）
+    emulator_pid = stack["emulator"].add_account("quota-r2", "b")
     with immediate(conn):
         conn.execute(
             "UPDATE mail_accounts SET stalwart_principal_id=? "
@@ -744,7 +756,7 @@ def test_quota_grant_ledger_and_remote_apply(stack):
     # 带 client 登记即应用
     out = ops_admin.register_quota_grant(
         conn, aid, 500, actor="ops", reason="再补", now=NOW,
-        client=stack["client"])
+        client=stack["client"], disk=FakeDisk(), inputs=make_inputs())
     assert out["status"] == "APPLIED"
     remote = stack["client"].get_account(emulator_pid)
     assert stack["client"].disk_quota_of(remote) == 2000

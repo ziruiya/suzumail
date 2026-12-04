@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 from . import inventory as inventory_mod
 from . import names as names_mod
 from . import reserved as reserved_mod
+from . import risk as risk_mod
 from .db import immediate, parse_iso, utc_iso
 
 PRE_CHECKOUT_TTL_SECONDS = 300
@@ -141,6 +142,24 @@ def create_claim(
         reason = _eligibility(conn, normalized_address, phase, now)
         if reason != REASON_OK:
             return ClaimResult(False, True, reason, existing)
+        # 原子硬顶复核（R3 / M-03-R1）：会话/IP 锁名硬顶必须在本
+        # 事务内、落账之前复核——事务外 admit 先行门挡不住同会话
+        # 并发锁不同名（各自读到未耗尽快照）。正式锁经订单回溯
+        # 会话与 IP；被拒以 conflict 返回，理由为风控原因码。
+        cap_session = checkout_session_id
+        cap_ip = None
+        if order_id:
+            order_row = conn.execute(
+                "SELECT checkout_session_id, client_ip FROM orders "
+                "WHERE order_no=?", (order_id,)).fetchone()
+            if order_row is not None:
+                cap_session = cap_session or order_row["checkout_session_id"]
+                cap_ip = order_row["client_ip"]
+        caps = risk_mod.enforce_claim_caps(
+            conn, session_id=cap_session, ip=cap_ip,
+            address=normalized_address, now=now)
+        if not caps.allowed:
+            return ClaimResult(False, True, caps.reason, existing)
         if existing is None:
             conn.execute(
                 "INSERT INTO address_claims (normalized_address, claim_type, claim_phase, "
@@ -229,6 +248,17 @@ def convert_precheckout_to_checkout(
         if int(row["version"]) != expected_version:
             return False
         if _eligibility(conn, normalized_address, "CHECKOUT", now) != REASON_OK:
+            return False
+        # 原子硬顶复核（R3 / M-03-R1）：转正把锁绑上订单后即计入
+        # 同 IP 待支付锁名硬顶——与落账同一事务内复核，超顶不转。
+        order_row = conn.execute(
+            "SELECT client_ip FROM orders WHERE order_no=?",
+            (order_id,)).fetchone()
+        caps = risk_mod.enforce_claim_caps(
+            conn, session_id=checkout_session_id,
+            ip=order_row["client_ip"] if order_row is not None else None,
+            address=normalized_address, now=now)
+        if not caps.allowed:
             return False
         cur = conn.execute(
             "UPDATE address_claims SET claim_phase='CHECKOUT', order_id=?, "

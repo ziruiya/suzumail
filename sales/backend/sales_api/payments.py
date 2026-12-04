@@ -43,6 +43,7 @@ from . import capacity as capacity_mod
 from . import claims as claims_mod
 from . import lifecycle, remote_ops
 from . import orders as orders_mod
+from . import risk as risk_mod
 from . import telegram_notify
 from .db import immediate, parse_iso, utc_iso
 from .provisioning import enqueue_provisioning
@@ -1404,6 +1405,27 @@ def _process_paid_event_txn(
         if not _review_undeliverable_renewal(conn, order, now):
             lifecycle.enqueue_renewal(conn, order_no, now)
         return ProcessOutcome("APPLIED", order_no)
+    # R3 / M-03-R2：权益授予环节的恢复邮箱上限复核（本事务内）。
+    # 超过 payment_deadline 的 UNKNOWN 订单已从预留计数中移除，
+    # 其付款随后确认时名额可能已被其他账户占满——授予前按当前
+    # 占用复核（mark_paid 已落，本单计入 PAID 待开通）：超限则
+    # 钱照常落账（上方事件与 mark_paid 不回滚、真实收款不丢
+    # 弃），但不做归属交接、不入队开户，订单进人工复核，后续
+    # 走既有人工/迟到退款处置链（request_late_payment_refund /
+    # request_refund），绝不静默突破上限直接授予。
+    _rid = order.get("recovery_identity_id")
+    if _rid:
+        _used = risk_mod.count_recovery_accounts(conn, _rid, now)
+        _limit = risk_mod.get_limit(conn, "risk_recovery_max_accounts")
+        if _used > _limit:
+            orders_mod.set_fulfillment(conn, order_no, "MANUAL_REVIEW", now)
+            _alert_manual_review(
+                conn, order_no, "RECOVERY_CAP_EXCEEDED_AT_GRANT",
+                {"recovery_used": _used, "recovery_limit": _limit},
+                now)
+            _enqueue_ops_manual_review(
+                conn, order, "RECOVERY_CAP_EXCEEDED_AT_GRANT", now)
+            return ProcessOutcome("APPLIED", order_no)
     # 归属交接（M-02）：锁名转 PAID_PROVISIONING＋容量预留转 PAID
     # 必须与资金确认同一事务完成；任一归属异常时资金事实照常入账
     # （上方事件与 mark_paid 不回滚），但不按正常路径入队开户，

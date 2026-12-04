@@ -822,6 +822,15 @@ def _restriction_plan(conn, account, target, remote):
                 "SUSPENDED": SUSPENDED_PERMISSIONS}[target]
     next_owned = required - (current - owned)
     desired = (current - owned) | required
+    # R3 / M-02-R1：生命周期权限规划必须把 TIER/ABUSE 的完整权限
+    # 需求一并纳入目标集——此前只读了冻结台账（凭据维度），权限
+    # 维度漏了外部来源需求：生命周期先禁 emailSend、ABUSE 随后
+    # 同禁、生命周期续租恢复时若不并入 ABUSE 需求，就会把仍被
+    # ABUSE 要求的限制误解掉。需求并集不改变 owned 归属（并集只
+    # 决定写什么，owned 只记 lifecycle 自己的需求）。
+    for _ext_source in (_enf_mod.SOURCE_TIER, _enf_mod.SOURCE_ABUSE):
+        desired |= set(
+            _enf_mod.load_marks(conn, account["id"], _ext_source)["disabled"])
     if target == "ACTIVE":
         # R5 / M-09-R1-R1-R1: administrator-held permissions are
         # preserved BY SOURCE — a restore lifts only what the
@@ -1980,6 +1989,17 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
 
 
 def _confirm_deletion(conn, case, account, sub, op, now):
+    # R3 / M-05-R1：权威删除登记不可绕过——路径在确认开始即解析
+    # （env 优先，否则销售库同目录的默认权威文件），解析不出就
+    # 拒绝确认删除（本函数在 immediate 事务内，抛错即整体回滚，
+    # 删除不落定），绝不重演 R2「env 未配置就跳过登记」。
+    from . import backup as _backup_mod
+
+    _authority = _backup_mod.resolve_authority_path(conn)
+    if not _authority:
+        raise RuntimeError(
+            "DELETION_AUTHORITY_UNRESOLVED：权威删除记录路径不可解析"
+            "（env 未配置且销售库无文件路径），拒绝确认删除")
     remote_ops.update(conn, op, "DONE", now)
     case_id = case["id"]
     account_id = account["id"]
@@ -2009,22 +2029,17 @@ def _confirm_deletion(conn, case, account, sub, op, now):
     _audit(conn, case["decided_by"], "ACCOUNT_DELETED", account_id, {
         "principal_id": pid, "ownership_epoch": epoch,
     }, now)
-    # R2 / SALES-07 M-05: deletion completion is registered in the
-    # INDEPENDENT authoritative deletion record (separate file,
-    # never part of a sales-db snapshot) so a restore of a pre-
-    # deletion backup can be reconciled against it. Path comes from
-    # the deployment env; unconfigured environments skip here and
-    # the restore side stays fail-closed (backup.verify_restore
-    # refuses go-live when the authority file is required but
-    # missing/unreadable).
-    from . import backup as _backup_mod
-
-    _authority = _backup_mod.authority_path_from_env()
-    if _authority:
-        _backup_mod.record_authoritative_deletion(
-            _authority, account_id=account_id, normalized_address=name,
-            principal_id=pid, ownership_epoch=epoch, deleted_at=ts,
-            actor=case["decided_by"], deletion_case_id=case_id)
+    # R2 / SALES-07 M-05 + R3 / M-05-R1: deletion completion is
+    # registered in the INDEPENDENT authoritative deletion record
+    # (separate file, never part of a sales-db snapshot) so a
+    # restore of a pre-deletion backup can be reconciled against
+    # it. Registration is unconditional: the path was resolved and
+    # verified at the top of this function (fail-closed), so this
+    # point always writes the record.
+    _backup_mod.record_authoritative_deletion(
+        _authority, account_id=account_id, normalized_address=name,
+        principal_id=pid, ownership_epoch=epoch, deleted_at=ts,
+        actor=case["decided_by"], deletion_case_id=case_id)
     return {"ok": True, "blocked_reason": None}
 
 

@@ -176,12 +176,18 @@ def record_risk_event(conn, account_id: str, reason: str, now, *,
 
 def clear_risk_block(conn, account_id: str, *, actor: str, reason: str,
                      now, source_key: str | None = None) -> None:
-    """解除风险阻断：给 source_key 时只清该来源（M-04——一个案件
-    LIFT 不得顺带清掉独立的中继警告/退信来源）；不给时全清（运营
-    显式总解除）。全部来源清完才置 OK，仍有未清来源时保持
-    BLOCKED 并留部分解除审计。"""
+    """解除风险阻断：只清 source_key 指定的单一来源（M-04——一个
+    案件 LIFT 不得顺带清掉独立的中继警告/退信来源）。
+
+    R3 / M-04-R1：source_key=None 的旧「全清」口径已封闭——它
+    可以无差别清掉仍有效的 ABUSE 案件来源，使风险账本与案件
+    状态互相矛盾。现口径：不给 source_key 时只清非案件来源
+    （TIER 风险事件），ABUSE_CASE:* 来源一律保全、只能经案件
+    LIFT 裁决清除；案件来源仍在时账户保持 BLOCKED。逐来源解
+    除仍按 source_key 逐个调用、逐个留痕。全部来源清完才置
+    OK，仍有未清来源时保持 BLOCKED 并留部分解除审计。"""
     with immediate(conn):
-        if source_key is not None:
+        if source_key:
             conn.execute(
                 "UPDATE account_risk_sources SET cleared_at=?, "
                 "cleared_by=? WHERE account_id=? AND source_key=? "
@@ -190,7 +196,9 @@ def clear_risk_block(conn, account_id: str, *, actor: str, reason: str,
         else:
             conn.execute(
                 "UPDATE account_risk_sources SET cleared_at=?, "
-                "cleared_by=? WHERE account_id=? AND cleared_at IS NULL",
+                "cleared_by=? WHERE account_id=? AND "
+                "source_key NOT LIKE 'ABUSE_CASE:%' AND "
+                "cleared_at IS NULL",
                 (utc_iso(now), actor, account_id))
         remaining = active_risk_sources(conn, account_id)
         if remaining:

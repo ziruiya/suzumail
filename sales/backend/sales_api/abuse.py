@@ -151,13 +151,26 @@ def apply_account_state(conn, client, account_id: str, now: datetime, *,
 
 def decide_case(conn, case_id: str, decision: str, *, decided_by: str,
                 reason: str, now: datetime) -> None:
-    """裁决：LIFT 解除本案限制 / UPHOLD 维持 / TERMINATE 转终止待办。"""
+    """裁决：LIFT 解除本案限制 / UPHOLD 维持 / TERMINATE 转终止待办。
+
+    R3 / M-04-R1：①LIFT 的案件状态更新与本案风险来源清除在同一
+    事务内落定（R2 是裁决先提交、清风险在事务外——两步之间崩溃
+    即出现「案件已解除但风险账本仍阻断」的矛盾态）；②UPHOLD 不
+    是终局：已裁决 UPHOLD 的案件可经本入口复核改判（LIFT /
+    TERMINATE），复核同样走完整裁决路径并留痕，避免 UPHOLD 后
+    没有合法解除入口、运营只能绕过状态机。"""
     if decision not in ("LIFT", "UPHOLD", "TERMINATE"):
         raise ValueError(f"未知 decision: {decision}")
     case = conn.execute(
         "SELECT * FROM abuse_cases WHERE case_id=?", (case_id,)).fetchone()
-    if case is None or case["case_status"] != "OPEN":
+    if case is None:
         raise ValueError("案件不存在或已裁决")
+    redecision = (
+        case["case_status"] == "DECIDED" and case["decision"] == "UPHOLD")
+    if case["case_status"] != "OPEN" and not redecision:
+        raise ValueError("案件不存在或已裁决")
+    if redecision and decision == "UPHOLD":
+        raise ValueError("UPHOLD 复核只许改判 LIFT 或 TERMINATE")
     account_id = case["account_id"]
     with immediate(conn):
         conn.execute(
@@ -184,15 +197,19 @@ def decide_case(conn, case_id: str, decision: str, *, decided_by: str,
                  utc_iso(now), utc_iso(now)))
         _audit(conn, "ABUSE_CASE_DECIDED", account_id,
                {"case_id": case_id, "decision": decision,
-                "by": decided_by, "reason": reason}, now)
-    if decision == "LIFT":
-        # 只清本案自己的风险来源（M-04）：独立的中继警告、异常
-        # 退信等来源不因一案 LIFT 被顺带解除；全部来源清完时
-        # clear_risk_block 才把 risk_status 置 OK。
-        sending_tier.clear_risk_block(
-            conn, account_id, actor=decided_by,
-            reason=f"ABUSE_LIFTED:{case_id}", now=now,
-            source_key=f"ABUSE_CASE:{case_id}")
+                "by": decided_by, "reason": reason,
+                "redecision": redecision,
+                "previous_decision": case["decision"] if redecision else None},
+               now)
+        if decision == "LIFT":
+            # 只清本案自己的风险来源（M-04），且与上方裁决落账同
+            # 一事务（R3 / M-04-R1）：独立的中继警告、异常退信等
+            # 来源不因一案 LIFT 被顺带解除；全部来源清完时
+            # clear_risk_block 才把 risk_status 置 OK。
+            sending_tier.clear_risk_block(
+                conn, account_id, actor=decided_by,
+                reason=f"ABUSE_LIFTED:{case_id}", now=now,
+                source_key=f"ABUSE_CASE:{case_id}")
 
 
 def mark_terminated(conn, account_id: str, *, actor: str, now: datetime) -> None:

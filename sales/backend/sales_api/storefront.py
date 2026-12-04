@@ -655,9 +655,22 @@ def start_payment_attempt(
         )
         if not complete:
             raise StorefrontError(ERR_STATE)
+    # 原子硬顶复核（R3 / M-03-R1）：路由层 admit 是事务外先行门，
+    # 并发重发可同时读到未耗尽的快照各自通过；占用（建尝试）前
+    # 必须在同一 immediate 事务内复核硬顶并落账，写锁串行化后
+    # 到者读到已提交的尝试行，硬顶不可穿透。payments 层
+    # create_attempt 保持纯记账语义（内部调用方/对账补建不经
+    # 此门），硬顶只在面向用户的重发路由占用点执法。
     try:
-        attempt = payments_mod.create_attempt(conn, order_no, payment_type, client_ip, now)
-        attempt = payments_mod.submit_attempt(conn, client, attempt["id"], now)
+        with immediate(conn):
+            caps = risk_mod.enforce_payment_attempt_caps(
+                conn, order_no, now)
+            if not caps.allowed:
+                raise StorefrontError(ERR_RATE_LIMITED)
+            attempt = payments_mod.create_attempt(
+                conn, order_no, payment_type, client_ip, now)
+        attempt = payments_mod.submit_attempt(
+            conn, client, attempt["id"], now)
     except ValueError as exc:
         raise StorefrontError(ERR_STATE) from exc
     return {

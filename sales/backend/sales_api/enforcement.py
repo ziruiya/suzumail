@@ -206,6 +206,7 @@ def apply_source_restrictions(
         return "WAIT"
     started = time.monotonic()
     writes_started = False
+    plan_committed = False
     try:
         remote = lifecycle._check_principal(client, pid, address)
         permissions = lifecycle._permissions(remote)
@@ -217,9 +218,13 @@ def apply_source_restrictions(
         # 目标集＝独立需求并集（M-02）：撤本来源旧需求、并上全部
         # 来源现行需求；远端既有的非需求禁用（管理员独立持有等）
         # 经 current 基底原样保留。
+        # R3 / M-02-R1：管理员独立 hold 即使与本来源旧需求同名也
+        # 必须显式并入——(current − 本来源旧需求) 会把同名项减掉，
+        # 若不并回，本来源解除时就会顺带撤销管理员的独立限制。
         desired_total = (
             (current - marks["disabled"]) | set(desired)
-            | lifecycle_owned | set(other_marks["disabled"]))
+            | lifecycle_owned | set(other_marks["disabled"])
+            | set(record.get("admin_holds") or []))
         permission_type = permissions.get("@type") or "Inherit"
         if permission_type == "Inherit" and desired_total:
             permission_type = "Merge"
@@ -293,11 +298,20 @@ def apply_source_restrictions(
         op = remote_ops.update(
             conn, op, "RUNNING", lifecycle._worker_time(now, started),
             detail)
+        plan_committed = True
         if freeze_write is not None:
             writes_started = True
             client.set_credentials_expiry_map(
                 pid, {freeze_write[0]: (parse_iso(freeze_write[1])
                                         if freeze_write[1] else None)})
+            if after != permissions:
+                # R3 / M-01-R1：两次连续远端写之间必须复核执行权
+                # （代次＋租约仍有效）——第一项写返回后执行权可能
+                # 已被接管/过期，最终收敛时的检查替代不了写前
+                # 保护；失去执行权立即中止，绝不发出第二项写。
+                if not remote_ops.owns(
+                        conn, op, lifecycle._worker_time(now, started)):
+                    raise remote_ops.LostExecution()
         if after != permissions:
             writes_started = True
             client.set_account_permissions(pid, after)
@@ -315,18 +329,24 @@ def apply_source_restrictions(
     except remote_ops.LostExecution:
         raise
     except StalwartError as exc:
+        # R3 / M-01-R2：分类直接以 plan 是否已提交为准（plan 已落盘
+        # 即意味着远端写序列已获授权、结果可能已部分生效），不再
+        # 只看 writes_started/异常类型推断；状态更新用实际执行
+        # 时间（_worker_time），不用固定 now。
+        tick = lifecycle._worker_time(now, started)
         with immediate(conn):
             # plan 已提交或任一写已发出 → 结果未定，UNKNOWN 不释放；
             # 只有写前失败（读回/校验在写之前）才 FAILED。
-            state = ("UNKNOWN" if (isinstance(exc, StalwartUnavailable)
-                                   or writes_started) else "FAILED")
+            state = ("UNKNOWN" if (plan_committed or writes_started
+                                   or isinstance(exc, StalwartUnavailable))
+                     else "FAILED")
             try:
-                remote_ops.update(conn, op, state, now)
+                remote_ops.update(conn, op, state, tick)
             except remote_ops.LostExecution:
                 pass
             remote_ops.audit(conn, executor, "REMOTE_OP_" + state,
                              account_id, {"source": source,
-                                          "reason": type(exc).__name__}, now)
+                                          "reason": type(exc).__name__}, tick)
         return state
 
 
