@@ -1,0 +1,66 @@
+vx0-0 t=1796451852.04 OK refused=False
+vx0-1 t=1796451852.33 OK refused=False
+vx0-2 t=1796451852.71 OK refused=False
+vx0-3 t=1796451853.18 OK refused=False
+vx0-4 t=1796451853.59 OK refused=False
+vx0-5 t=1796451854.07 OK refused=False
+vx0-6 t=1796451854.65 OK refused=False
+vx0-7 t=1796451855.22 OK refused=False
+vx0-8 t=1796451855.67 OK refused=False
+vx0-9 t=1796451856.18 OK refused=False
+SENDER DONE
+vx1-0 t=1796451852.34 OK refused=False
+vx1-1 t=1796451852.68 OK refused=False
+vx1-2 t=1796451853.12 OK refused=False
+vx1-3 t=1796451853.52 OK refused=False
+vx1-4 t=1796451854.14 OK refused=False
+vx1-5 t=1796451854.79 OK refused=False
+vx1-6 t=1796451855.37 OK refused=False
+vx1-7 t=1796451855.88 OK refused=False
+vx1-8 t=1796451856.42 OK refused=False
+vx1-9 t=1796451857.00 OK refused=False
+SENDER DONE
+vx2-0 t=1796451852.84 OK refused=False
+vx2-1 t=1796451853.27 OK refused=False
+vx2-2 t=1796451853.69 OK refused=False
+vx2-3 t=1796451854.38 OK refused=False
+vx2-4 t=1796451855.02 OK refused=False
+vx2-5 t=1796451855.53 OK refused=False
+vx2-6 t=1796451856.01 OK refused=False
+vx2-7 t=1796451856.64 OK refused=False
+vx2-8 t=1796451857.18 OK refused=False
+vx2-9 t=1796451857.77 OK refused=False
+SENDER DONE
+vx3-0 t=1796451853.29 OK refused=False
+vx3-1 t=1796451853.73 OK refused=False
+vx3-2 t=1796451854.44 OK refused=False
+vx3-3 t=1796451855.03 OK refused=False
+vx3-4 t=1796451855.57 OK refused=False
+vx3-5 t=1796451856.06 OK refused=False
+vx3-6 t=1796451856.76 OK refused=False
+vx3-7 t=1796451857.51 OK refused=False
+vx3-8 t=1796451858.02 SMTP 452
+vx3-9 t=1796451858.48 SMTP 452
+SENDER DONE
+vx4-0 t=1796451853.90 OK refused=False
+vx4-1 t=1796451854.55 OK refused=False
+vx4-2 t=1796451855.27 OK refused=False
+vx4-3 t=1796451855.73 OK refused=False
+vx4-4 t=1796451856.21 OK refused=False
+vx4-5 t=1796451856.87 OK refused=False
+vx4-6 t=1796451857.50 OK refused=False
+vx4-7 t=1796451857.97 OK refused=False
+vx4-8 t=1796451858.41 SMTP 452
+vx4-9 t=1796451858.82 SMTP 452
+SENDER DONE
+vx5-0 t=1796451854.86 OK refused=False
+vx5-1 t=1796451855.41 OK refused=False
+vx5-2 t=1796451855.86 OK refused=False
+vx5-3 t=1796451856.41 OK refused=False
+vx5-4 t=1796451856.98 OK refused=False
+vx5-5 t=1796451857.58 OK refused=False
+vx5-6 t=1796451858.08 SMTP 452
+vx5-7 t=1796451858.52 SMTP 452
+vx5-8 t=1796451858.94 SMTP 452
+vx5-9 t=1796451859.30 SMTP 452
+SENDER DONE

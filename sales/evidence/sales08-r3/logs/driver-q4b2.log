@@ -1,0 +1,2 @@
+{"cell": "m04.l2.burst-50-admitted", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.l2.burst-51st-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L2 per-minute limit), please retry after 6 seconds."}

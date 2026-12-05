@@ -1915,6 +1915,23 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
                     # target — permissions/expiry are not its state.
                     reached = (client.disk_quota_of(remote)
                                == plan.get("quota_after"))
+                elif op["op_kind"] == "TIER_SYNC":
+                    # R3 / SALES-08 M-03: a tier sync's postcondition
+                    # is the remote tier reaching the plan's target
+                    # with the disabled set byte-identical to the
+                    # plan's before-state — the same check
+                    # reconcile_tier_op records as target-observed
+                    # evidence. The lifecycle restriction check below
+                    # is not its state.
+                    from . import sending_tier as _tier_verify
+
+                    _rb_perms = _permissions(remote)
+                    _before = plan.get("permissions_before") or {}
+                    reached = (
+                        _tier_verify.tier_of_permissions(_rb_perms)
+                        == plan.get("target")
+                        and (_rb_perms.get("disabledPermissions") or {})
+                        == (_before.get("disabledPermissions") or {}))
                 else:
                     reached = _restriction_reached(
                         remote, plan, detail["target"], now)
@@ -1948,6 +1965,23 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
                         "verified_at": utc_iso(now),
                         "basis": "REMOTE_UNCHANGED_VS_PLAN",
                         "quota_bytes": client.disk_quota_of(remote),
+                    }
+                else:
+                    return reject("REMOTE_RESULT_MISMATCH")
+            elif op["op_kind"] == "TIER_SYNC":
+                # R3 / SALES-08 M-03: NOT_APPLIED for a tier sync is
+                # proven by the remote permissions still equalling
+                # the plan's before-state in full. A tier plan
+                # carries no expiry snapshot, so the generic
+                # permissions+expiry comparison below is not its
+                # state (and would KeyError on expiry_before).
+                _tier_before = plan["permissions_before"] or {
+                    "@type": "Inherit"}
+                if _permissions(remote) == _tier_before:
+                    verification = {
+                        "terminal_state": "NOT_APPLIED",
+                        "verified_at": utc_iso(now),
+                        "basis": "REMOTE_UNCHANGED_VS_PLAN",
                     }
                 else:
                     return reject("REMOTE_RESULT_MISMATCH")
@@ -2030,6 +2064,24 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
                    op["account_id"],
                    {"grant_id": detail["grant_id"],
                     "quota_bytes": plan["quota_after"],
+                    "via": "REMOTE_OP_RESOLUTION"}, now)
+        elif op["op_kind"] == "TIER_SYNC":
+            # R3 / SALES-08 M-03: business convergence for a tier sync
+            # is the op closing on the strength of the verified
+            # readback, inside this same transaction. The ledger tier
+            # already names the target — the sync exists to converge
+            # the remote to it — so no further business state moves;
+            # the closure plus its TIER_SYNCED audit are the
+            # convergence. (NOT_APPLIED needs no tier write either:
+            # the generic path above converges the op to FAILED and
+            # the next lifecycle sweep re-drives the sync.)
+            from . import sending_tier as _tier_conv
+
+            remote_ops.update(conn, fresh, "DONE", now)
+            _audit(conn, operator, "TIER_SYNCED", op["account_id"],
+                   {"from": _tier_conv.tier_of_permissions(
+                       plan["permissions_before"]),
+                    "to": plan["target"],
                     "via": "REMOTE_OP_RESOLUTION"}, now)
         else:  # RENEWAL_APPLY
             claimed_job = _claim_job_for_resolution(conn, job, operator, now)

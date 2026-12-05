@@ -1,0 +1,5 @@
+{"setup": "ok", "domain": "s08.local"}
+{"ok": true, "code": 250, "text": "accepted"}
+{"setup": "ok", "domain": "s08.local"}
+case C redo: free=194260KB fill=189MB
+HOOKS REDO DONE

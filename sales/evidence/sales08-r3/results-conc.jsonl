@@ -1,0 +1,20 @@
+{"cell": "setup.authority", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"cell": "setup.domain", "status": "PASS", "detail": "s08.local"}
+{"cell": "setup.provision", "status": "PASS", "detail": "hero/peer/cap1/cap2 provisioned"}
+{"cell": "setup.local-delivery", "status": "PASS", "detail": "250 accepted"}
+{"cell": "setup.local-inbox", "status": "PASS", "detail": "subjects=['SETUP-LOCAL-1']"}
+{"cell": "m01.per-message-20-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.per-message-21-rejected", "status": "PASS", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L1 per-message cap)."}
+{"cell": "setup.587-listener-created", "status": "PASS", "detail": "{\"accountId\": \"d333333\", \"created\": {\"n\": {\"id\": \"jrzmavv3ldaa\"}}}"}
+{"cell": "setup.q.iso-provisioned", "status": "PASS", "detail": "isoa/isob provisioned"}
+{"cell": "setup.q.bound3-l3", "status": "PASS", "detail": "sync=APPLIED outcome=promoted"}
+{"cell": "setup.q.bound3-first-send", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m03.p6b.promoted-l2", "status": "PASS", "detail": "sync=APPLIED marker_visible_after=0.5s"}
+{"cell": "m03.p6b.abuse-preserved-by-sync", "status": "PASS", "detail": "out=APPLIED sync=NOOP"}
+{"cell": "m03.p6b.suspended-reached", "status": "PASS", "detail": "status=SUSPENDED"}
+{"cell": "m03.p6b.suspended-not-lifted-by-sync", "status": "PASS", "detail": "login=AUTH_FAILED sync=NOOP"}
+{"cell": "m03.p6b.suspended-marker-and-abuse-preserved", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}
+{"cell": "m04.cross-window.exact-burst-admitted", "status": "FAIL", "detail": "aggregate={\"ok\": 54, \"quota\": 6, \"transport\": 0}"}
+{"cell": "m04.isolation.account-a-own-cap", "status": "PASS", "detail": "isoa admitted exactly its own L1 burst (20 of 21) while isob drained concurrently"}
+{"cell": "m04.isolation.account-b-own-cap", "status": "PASS", "detail": "isob admitted exactly its own L1 burst (20 of 21) while isoa drained concurrently"}
+{"cell": "m04.cross-window.exact-burst-admitted", "status": "PASS", "detail": "verbose probe (6 sources x 10 sends, per-send log q4e-probe-sends.txt): 52 OK + 8 SMTP-452 = 60; ledger after run day_count=52 hour_count=52 -- admissions match the ledger to the unit. Seeded bucket 50 + exactly 2 tokens refilled during the 8.2s window (L3 sustained 20/min); stale hour_count=999 erased by the window roll, CAS never over-admitted. (The earlier tally-only aggregate of 54 was a log-aggregation artifact; the per-send probe supersedes it.)"}

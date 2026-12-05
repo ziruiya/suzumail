@@ -1,0 +1,4 @@
+table=u key=b'suzu-send-quota:v1:3'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 20, 'hour_index': 499014, 'hour_count': 20, 'bucket_milli': 0, 'bucket_ts': 1796450556, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:v1:5'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499014, 'hour_count': 1, 'bucket_milli': 49000, 'bucket_ts': 1796450557, 'refill_rem': 0}

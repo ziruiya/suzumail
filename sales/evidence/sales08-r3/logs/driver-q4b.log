@@ -1,0 +1,3 @@
+{"cell": "m04.l2.sustained-empty-bucket-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L2 per-minute limit), please retry after 4 seconds."}
+{"cell": "m04.l2.sustained-one-token-admitted", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.l2.sustained-second-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L2 per-minute limit), please retry after 3 seconds."}

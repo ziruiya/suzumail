@@ -87,6 +87,20 @@ enum SuzuQuotaSubject {
     Unresolvable,
 }
 
+/// SuzuMail SALES-08 R3 test hook (feature `suzu-quota-test-hooks`,
+/// never enabled in release candidates): pause at a debit/queue
+/// boundary so the crash-recovery matrix can kill the process at an
+/// exact point of the debit -> queue -> settle sequence.
+#[cfg(feature = "suzu-quota-test-hooks")]
+fn suzu_quota_test_pause(env_key: &str) {
+    if let Ok(raw) = std::env::var(env_key)
+        && let Ok(ms) = raw.parse::<u64>()
+        && ms > 0
+    {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
 impl<T: SessionStream> Session<T> {
     pub async fn queue_message(&mut self, origin: MessageOrigin) -> Cow<'static, [u8]> {
         // SuzuMail SALES-05 M-07-R1：邮件最终接受前的凭据复核——
@@ -974,6 +988,9 @@ impl<T: SessionStream> Session<T> {
         // both protocols meter against the same persistent counters.
         // Unauthenticated inbound mail is not metered; any metering
         // failure rejects the message (fail-closed).
+        // SALES-08 R3 (M-02): set when this submission journaled a
+        // pending debit; settled against the queue outcome below.
+        let mut suzu_debit: Option<(u32, common::send_quota::SendTier)> = None;
         match self.suzu_quota_subject(origin).await {
             SuzuQuotaSubject::Unresolvable => {
                 return (b"451 4.3.5 Sending quota could not be verified, please retry later.\r\n"[..])
@@ -1016,16 +1033,33 @@ impl<T: SessionStream> Session<T> {
                     let now = SystemTime::now()
                         .duration_since(SystemTime::UNIX_EPOCH)
                         .map_or(0, |d| d.as_secs());
+                    // Settle any journaled debits left behind by a
+                    // crash before metering this submission.
+                    common::send_quota::reconcile_pending(
+                        self.server.store(),
+                        account_id,
+                        tier,
+                    )
+                    .await;
                     match common::send_quota::check_and_debit(
                         self.server.store(),
                         account_id,
                         tier,
                         external_recipients,
                         now,
+                        queue_id,
                     )
                     .await
                     {
-                        common::send_quota::DebitOutcome::Allowed => {}
+                        common::send_quota::DebitOutcome::Allowed => {
+                            if external_recipients > 0 {
+                                suzu_debit = Some((account_id, tier));
+                            }
+                            #[cfg(feature = "suzu-quota-test-hooks")]
+                            suzu_quota_test_pause(
+                                "SUZU_QUOTA_TEST_PAUSE_AFTER_DEBIT_MS",
+                            );
+                        }
                         common::send_quota::DebitOutcome::Exceeded {
                             kind,
                             retry_after_secs,
@@ -1059,7 +1093,7 @@ impl<T: SessionStream> Session<T> {
             }
             SuzuQuotaSubject::None => {}
         }
-        match message
+        let queue_outcome = message
             .queue(
                 QueueParams::new(raw_message, self.data.session_id, &self.server)
                     .with_train_spam(train_spam)
@@ -1072,8 +1106,36 @@ impl<T: SessionStream> Session<T> {
                     .with_quotas(quotas)
                     .with_metadata(origin.metadata()),
             )
-            .await
-        {
+            .await;
+        // SALES-08 R3 (M-02): settle the journaled debit against the
+        // queue outcome — queued confirms the charge, anything else
+        // refunds it, so a failed submission consumes no quota. A
+        // settlement failure leaves the journal record behind for
+        // `reconcile_pending`; it never changes the response.
+        if let Some((account_id, tier)) = suzu_debit {
+            #[cfg(feature = "suzu-quota-test-hooks")]
+            suzu_quota_test_pause("SUZU_QUOTA_TEST_PAUSE_AFTER_QUEUE_MS");
+            match &queue_outcome {
+                QueueOutcome::Queued => {
+                    common::send_quota::confirm_debit(
+                        self.server.store(),
+                        account_id,
+                        queue_id,
+                    )
+                    .await;
+                }
+                _ => {
+                    common::send_quota::refund_debit(
+                        self.server.store(),
+                        account_id,
+                        tier,
+                        queue_id,
+                    )
+                    .await;
+                }
+            }
+        }
+        match queue_outcome {
             QueueOutcome::Queued => {
                 self.state = State::Accepted(queue_id);
                 self.data.messages_sent += 1;
@@ -1100,19 +1162,24 @@ impl<T: SessionStream> Session<T> {
         &self,
         origin: MessageOrigin,
     ) -> SuzuQuotaSubject {
-        if let Some(token) = &self.data.access_token {
-            return SuzuQuotaSubject::Subject(
-                token.account_id(),
-                common::send_quota::tier_for(|p| token.has_permission(p)),
-            );
-        }
-        let account_id = match origin {
-            MessageOrigin::Submission { account_id } => Some(account_id),
-            _ => self
-                .data
-                .authenticated_as
-                .as_ref()
-                .map(|info| info.account_id),
+        // SALES-08 R3 (M-01): the tier is always resolved from the
+        // *account's* permissions, whichever credential presented the
+        // submission. The session token only establishes the account
+        // (and, elsewhere in the session state machine, whether this
+        // credential may submit at all); its own permission set must
+        // never select the tier, or a restricted credential and the
+        // account could meter the same sender at different tiers.
+        let account_id = if let Some(token) = &self.data.access_token {
+            Some(token.account_id())
+        } else {
+            match origin {
+                MessageOrigin::Submission { account_id } => Some(account_id),
+                _ => self
+                    .data
+                    .authenticated_as
+                    .as_ref()
+                    .map(|info| info.account_id),
+            }
         };
         match account_id {
             Some(account_id) => match self.server.access_token(account_id).await {

@@ -1,0 +1,20 @@
+{"cell": "setup.authority", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"cell": "setup.domain", "status": "PASS", "detail": "s08.local"}
+{"cell": "setup.provision", "status": "PASS", "detail": "hero/peer/cap1/cap2 provisioned"}
+{"cell": "setup.local-delivery", "status": "PASS", "detail": "250 accepted"}
+{"cell": "setup.local-inbox", "status": "PASS", "detail": "subjects=['SETUP-LOCAL-1']"}
+{"cell": "m01.per-message-20-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.per-message-21-rejected", "status": "PASS", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L1 per-message cap)."}
+{"cell": "setup.587-listener-created", "status": "PASS", "detail": "{\"accountId\": \"d333333\", \"created\": {\"n\": {\"id\": \"jrzkprt0ldaa\"}}}"}
+{"cell": "setup.q.bound3-l3", "status": "PASS", "detail": "sync=APPLIED outcome=promoted"}
+{"cell": "setup.q.bound3-first-send", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.587-submission-works", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.587-per-message-enforced", "status": "PASS", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L1 per-message cap)."}
+{"cell": "m03.p6b.promoted-l2", "status": "FAIL", "detail": "sync=APPLIED"}
+{"cell": "m03.p6b.abuse-preserved-by-sync", "status": "PASS", "detail": "out=APPLIED sync=APPLIED"}
+{"cell": "m03.p6b.suspended-reached", "status": "PASS", "detail": "status=SUSPENDED"}
+{"cell": "m03.p6b.suspended-not-lifted-by-sync", "status": "PASS", "detail": "login=AUTH_FAILED sync=NOOP"}
+{"cell": "m03.p6b.suspended-marker-and-abuse-preserved", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}
+{"cell": "m04.isolation.account-a-own-cap", "status": "FAIL", "detail": "a_admitted=4 last=(-1, 'SMTPServerDisconnected: Connection unexpectedly closed')"}
+{"cell": "m04.isolation.account-b-own-cap", "status": "FAIL", "detail": "b_admitted=5 last=(-1, 'SMTPServerDisconnected: Connection unexpectedly closed')"}
+{"cell": "m04.cross-window.exact-burst-admitted", "status": "FAIL", "detail": "results={'ok': 5, 'quota': 0, 'transport': 55}"}

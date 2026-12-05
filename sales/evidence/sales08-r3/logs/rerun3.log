@@ -1,0 +1,43 @@
+{"cell": "setup.authority", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"cell": "setup.domain", "status": "PASS", "detail": "s08.local"}
+{"cell": "setup.provision", "status": "PASS", "detail": "hero/peer/cap1/cap2 provisioned"}
+{"cell": "setup.local-delivery", "status": "PASS", "detail": "250 accepted"}
+{"cell": "setup.local-inbox", "status": "PASS", "detail": "subjects=['SETUP-LOCAL-1']"}
+{"cell": "m01.per-message-20-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.per-message-21-rejected", "status": "PASS", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L1 per-message cap)."}
+{"cell": "setup.587-listener-created", "status": "PASS", "detail": "{\"accountId\": \"d333333\", \"created\": {\"n\": {\"id\": \"jrzkprt0ldaa\"}}}"}
+{"cell": "setup.q.bound3-l3", "status": "PASS", "detail": "sync=APPLIED outcome=promoted"}
+{"cell": "setup.q.bound3-first-send", "status": "PASS", "detail": "250 accepted"}
+rows: ['3', '5']
+{"cell": "m01.587-submission-works", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.587-per-message-enforced", "status": "PASS", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L1 per-message cap)."}
+{"cell": "m03.p6b.promoted-l2", "status": "FAIL", "detail": "sync=APPLIED"}
+{"cell": "m03.p6b.abuse-preserved-by-sync", "status": "PASS", "detail": "out=APPLIED sync=APPLIED"}
+{"cell": "m03.p6b.suspended-reached", "status": "PASS", "detail": "status=SUSPENDED"}
+{"cell": "m03.p6b.suspended-not-lifted-by-sync", "status": "PASS", "detail": "login=AUTH_FAILED sync=NOOP"}
+{"cell": "m03.p6b.suspended-marker-and-abuse-preserved", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}
+{"cell": "m04.isolation.account-a-own-cap", "status": "FAIL", "detail": "a_admitted=4 last=(-1, 'SMTPServerDisconnected: Connection unexpectedly closed')"}
+{"cell": "m04.isolation.account-b-own-cap", "status": "FAIL", "detail": "b_admitted=5 last=(-1, 'SMTPServerDisconnected: Connection unexpectedly closed')"}
+{"tag": "authority path", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "authority initialized", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "domain exists", "status": "PASS", "detail": "s08.local"}
+{"tag": "inventory sync", "status": "PASS", "detail": "ok"}
+{"tag": "HTTP session", "status": "PASS", "detail": "http=200 b'{\"authenticated_checkout\":false}'"}
+{"tag": "HTTP availability hero (before)", "status": "INFO", "detail": "http=200 b'{\"status\":\"available\",\"name\":\"s08hero\",\"address\":\"s08hero@nopei.com\",\"monthly_minor\":990,\"feature_kind\":\"none\",\"minimum_term_months\":1,\"terms\":[{\"term_code\":\"month\",\"months\":1,\"discount_bps\":10000,\"total_minor\":990},{\"term_code\":\"quarter\",\"months\":3,\"discount_bps\":9500,\"total_minor\":2822},{\"term_cod'"}
+{"tag": "HTTP availability reserved 'admin'", "status": "INFO", "detail": "http=200 b'{\"status\":\"occupied\",\"name\":\"admin\"}'"}
+{"tag": "HTTP recovery-verification start", "status": "PASS", "detail": "http=200 b'{\"identity_id\":\"7e71c704135547d0a8527b4ec09412fc\",\"verified\":false}'"}
+{"tag": "verification token read from outbox (test-stack readback)", "status": "PASS", "detail": "token_len=43"}
+{"tag": "HTTP recovery-verification confirm", "status": "PASS", "detail": "http=200 b'{\"identity_id\":\"7e71c704135547d0a8527b4ec09412fc\",\"verified\":true}'"}
+{"tag": "HTTP create order", "status": "FAIL", "detail": "http=409 b'{\"error\":\"CAPACITY\"}'"}
+{"tag": "order_no", "status": "FAIL", "detail": "{\"error\": \"CAPACITY\"}"}
+{"tag": "HTTP payment attempt (mock gateway mapi, real sign)", "status": "FAIL", "detail": "http=404 b'{\"error\":\"NOT_FOUND\"}'"}
+Traceback (most recent call last):
+  File "/work/scripts/e2e3.py", line 231, in <module>
+    if __name__=="__main__": sys.exit(main())
+                                      ~~~~^^
+  File "/work/scripts/e2e3.py", line 127, in main
+    att=dict(conn.execute("SELECT * FROM payment_attempts WHERE order_no=? ORDER BY rowid DESC LIMIT 1",(order_no,)).fetchone())
+TypeError: 'NoneType' object is not iterable
+updated b'suzu-send-quota:v1:5' -> {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 0, 'hour_index': 499013, 'hour_count': 999, 'bucket_milli': 50000, 'bucket_ts': 1796450557, 'refill_rem': 0}
+{"cell": "m04.cross-window.exact-burst-admitted", "status": "FAIL", "detail": "results={'ok': 5, 'quota': 0, 'transport': 55}"}
+RERUN DONE

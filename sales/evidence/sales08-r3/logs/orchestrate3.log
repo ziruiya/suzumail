@@ -1,0 +1,94 @@
+ecf2a5d65b437f25ea1e3433978196cef82eb6bdf61f4751fde3022cd70e646c
+[orch3 start] stalwart ready after 1x2s
+134389fc1bc577711d69facbac078683f46e9df3f5c398b4903b03336fcaa194
+[orch3 start] app ready
+[orch3 stop] stalwart stopped
+aa9e4d665e96f5640baaa31bbc1d70ae6e3b8293fe2ce869d8c4da43bfb3eda7
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+2921a06efe66fef3335041dac6e864bc2ed2b59bbbc189389e0584c38300a131
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+dcc43c035080e62dd6974f22c3808a13663a59263c07c1009df23e7593daef29
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+eb4299f6dadf0ed474918e5704425d996219c9a66dce14c5be4c89b634270e3f
+[orch3 start] stalwart ready after 1x2s
+[orch3 warn] q4d nonzero
+[orch3 warn] p6b nonzero
+[orch3 stop] stalwart stopped
+c532c2537d459f8bd9d02f4b9121d7696dbd0fb1686d576f09a446bb1240da74
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+9e381bd62ea9fe1c412e23e5b6dd1260f43831af15b7ff98129174bbb220f8ae
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+8e9ddee4ad798d89f98fb9e15151fae7779a46e6536e96c65ab4268a67d36472
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+d7d6591619632da8c2436b01bfb871ad5165fa95aae1b2e647436dbd372a7b50
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+271e879ac6ee92624216bbf21c08bd761e13e7202abef33067ce6f8cfb3dea56
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+d648723daa9de1afc62b1527c21942be6369a2466f20e68a5582657122a05853
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+c57a5bc651d45a25fd004a656e67b94fa1b546123dfb7210d84d5586d61c8404
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+c769ca3d44bdff2279309c77d1c1af2d4f4d9453b8c4157e923efd22944d3611
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+1c03ebb0b1b8caa54606413d5b9d676c3ca18ef6f61452103965ae8d6f2d8dd7
+[orch3 start] stalwart ready after 1x2s
+[orch3 warn] q4e nonzero
+[orch3 stop] stalwart stopped
+[orch3 stop] stalwart stopped
+ac800ad719ecbdf955552fa5e9fc9e6d1aa219b381ea77ed9d306c54fda95924
+[orch3 start] stalwart ready after 1x2s
+[orch3 stop] stalwart stopped
+[orch3 main] MAIN PART DONE
+cf5d30ccdc11242797e9551347268894c5400b04e1d7bf17ae2dbb3d38e5ef6b
+[orch3 hooks] ready after 2x2s
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499013, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796447919, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344285081325535232'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499013}
+[orch3 hooks] killed mid-submission (case A)
+[orch3 hooks] ready after 1x2s
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499013, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796447919, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344285081325535232'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499013}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499013, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796447928, 'refill_rem': 0}
+1e93de7b84542d5a7e1b7877bd51f09a6482cd19b48f52f2318c6e0bb65dfadb
+[orch3 hooks] ready after 1x2s
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 2, 'hour_index': 499013, 'hour_count': 2, 'bucket_milli': 19000, 'bucket_ts': 1796447950, 'refill_rem': 20}
+table=u key=b'suzu-send-quota:pending:1:344285146018480129'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499013}
+[orch3 hooks] killed after queue commit (case B)
+[orch3 hooks] ready after 1x2s
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 2, 'hour_index': 499013, 'hour_count': 2, 'bucket_milli': 19000, 'bucket_ts': 1796447963, 'refill_rem': 40}
+61ec616503f9d568fc8f691721188980e2e6f8867eaf1d71bf83bbb243bb790d
+[orch3 hooks] ready after 1x2s
+[orch3 hooks] case C: free=0KB, filling 0MB
+{"ok": false, "code": 535, "text": "5.7.8 Authentication credentials invalid."}
+[orch3 hooks] HOOKS PART DONE
+case C redo: free=194260KB fill=189MB
+{"ok": false, "code": 535, "text": "5.7.8 Authentication credentials invalid."}
+case C v3: free=194548KB fill=181MB headroom=8MB
+{"ok": false, "code": 535, "text": "5.7.8 Authentication credentials invalid."}
+case C v4: free=194260KB fill=181MB headroom=8MB
+{"ok": true, "code": 250, "text": "accepted"}
+case C v4: free=194260KB fill=181MB headroom=8MB
+{"ok": true, "code": 250, "text": "accepted"}
+sender: {"ok": true, "code": 250, "text": "accepted"}
+case C v7: free=40165KB fill=38MB headroom=1MB
+{"ok": false, "code": 451, "text": "4.3.5 Unable to accept message at this time."}
+q4e aggregate: {"ok": 54, "quota": 6, "transport": 0}
+q4d: A={"ok": 20, "quota": 1, "transport": 0} B={"ok": 20, "quota": 1, "transport": 0}

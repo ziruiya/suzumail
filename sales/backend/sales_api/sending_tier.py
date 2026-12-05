@@ -27,7 +27,8 @@ emailSend 禁用。
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+import time
 
 from . import enforcement
 from .db import immediate, parse_iso, utc_iso
@@ -297,6 +298,20 @@ def tier_permissions_after(permissions, tier: str) -> dict:
     return after
 
 
+def _elapsed_tick(started: float, tick: datetime) -> datetime:
+    """The caller's tick advanced by the real time elapsed since
+    `started` (a time.monotonic() reading).
+
+    R3 / SALES-08 M-03: lease checks around a remote call must see
+    the time that actually passed *during* the call. Reusing the
+    entry tick verbatim cannot observe the lease expiring mid-call;
+    substituting the raw wall clock would break the caller's clock
+    domain (leases are anchored to the tick). Advancing the tick by
+    the measured elapsed time keeps one clock domain and makes
+    mid-call expiry visible."""
+    return tick + timedelta(seconds=time.monotonic() - started)
+
+
 def _tier_ref(account_id: str, target: str) -> str:
     import hashlib
 
@@ -329,6 +344,7 @@ def sync_account_tier(conn, client, account, now, *,
                           now, detail)
     if op is None:
         return "WAIT"
+    _sync_started = time.monotonic()
     plan = None
     writes_started = False
     try:
@@ -344,11 +360,11 @@ def sync_account_tier(conn, client, account, now, *,
                 "target": target}
         op = remote_ops.update(conn, op, "RUNNING", now,
                                detail={**detail, "plan": plan})
-        if not remote_ops.owns(conn, op, now):
+        if not remote_ops.owns(conn, op, _elapsed_tick(_sync_started, now)):
             raise remote_ops.LostExecution()
         writes_started = True
         client.set_account_permissions(pid, after)
-        if not remote_ops.owns(conn, op, now):
+        if not remote_ops.owns(conn, op, _elapsed_tick(_sync_started, now)):
             raise remote_ops.LostExecution()
         readback = _check_principal(client, pid, address)
         rb = readback.get("permissions") or {}
@@ -422,11 +438,11 @@ def reconcile_tier_op(conn, client, op, now) -> str:
             if unchanged:
                 if op["state"] != "UNKNOWN":
                     remote_ops.update(conn, op, "UNKNOWN", now)
-                _audit(conn, op["executor"], "REMOTE_OP_UNKNOWN", op["id"],
+                _audit(conn, "REMOTE_OP_UNKNOWN", op["id"],
                        {"reason": "TIER_SYNC_OUTCOME_UNOBSERVED"}, now)
                 return "WAIT"
             remote_ops.update(conn, op, "MANUAL", now)
-            _audit(conn, op["executor"], "REMOTE_OP_MANUAL", op["id"],
+            _audit(conn, "REMOTE_OP_MANUAL", op["id"],
                    {"reason": "TIER_SYNC_OUTCOME_UNCERTAIN"}, now)
             return "MANUAL"
     except Exception:  # noqa: BLE001 - read failure keeps the op parked

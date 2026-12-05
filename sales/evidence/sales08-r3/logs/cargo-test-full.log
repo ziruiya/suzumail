@@ -1,0 +1,21 @@
+   Compiling common v1.2.0 (/src/crates/common)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 27.79s
+     Running unittests src/lib.rs (target/debug/build/common/c15de56d14363711/out/common-c15de56d14363711)
+
+running 7 tests
+test send_quota::tests::forward_roll_resets_windows ... ok
+test send_quota::tests::bucket_refill_exact_over_minutes ... ok
+test send_quota::tests::pending_roundtrip ... ok
+test send_quota::tests::frozen_table ... ok
+test send_quota::tests::old_clock_never_resets_windows ... ok
+test send_quota::tests::state_roundtrip ... ok
+test send_quota::tests::tier_resolution_priority ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests common
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

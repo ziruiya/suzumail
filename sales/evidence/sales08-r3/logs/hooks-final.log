@@ -1,0 +1,5 @@
+{"setup": "ok", "domain": "s08.local"}
+{"ok": true, "code": 250, "text": "accepted"}
+{"setup": "ok", "domain": "s08.local"}
+case C v3: free=194548KB fill=181MB headroom=8MB
+HOOKS FINAL DONE

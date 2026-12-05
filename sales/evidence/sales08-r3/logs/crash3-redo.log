@@ -1,0 +1,36 @@
+{"setup": "ok", "domain": "s08.local"}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"subjects": []}
+{"ok": true, "code": 250, "text": "accepted"}
+{"setup": "ok", "domain": "s08.local"}
+{"ok": false, "code": 535, "text": "5.7.8 Authentication credentials invalid."}
+{"ok": false, "code": 535, "text": "5.7.8 Authentication credentials invalid."}
+{"ok": false, "code": 535, "text": "5.7.8 Authentication credentials invalid."}

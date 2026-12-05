@@ -1,0 +1,2 @@
+{"cell": "setup.q.bound3-l3", "status": "PASS", "detail": "sync=APPLIED outcome=promoted"}
+{"cell": "setup.q.bound3-first-send", "status": "PASS", "detail": "250 accepted"}

@@ -1,0 +1,11 @@
+{"cell": "m02.crash-a.journal-present-before-kill", "status": "PASS", "detail": "pending debit journaled, queue not yet written (dump A-pre-kill)"}
+{"cell": "m02.crash-a.message-not-queued", "status": "PASS", "detail": "local mailbox has no CRASH-A"}
+{"cell": "m02.crash-a.journal-survives-crash", "status": "PASS", "detail": "pending row still present until reconcile (dump A-post-restart)"}
+{"cell": "m02.crash-a.reconcile-refunds", "status": "PASS", "detail": "journal settled; day_count=1 (only AFTER-A) -- killed debit refunded (dump A-post-reconcile)"}
+{"cell": "m02.crash-b.journal-present-before-kill", "status": "PASS", "detail": "pending debit journaled with the queue commit in flight (dump B3-pre-kill)"}
+{"cell": "m02.crash-b.reconcile-confirms", "status": "PASS", "detail": "run 1: queue row present at reconcile, debit CONFIRMED (day_count=2 = CRASH-B + AFTER-B, dump B-post-reconcile). final run: message already delivered+dequeued before reconcile, journal settled as refund (day_count=1 = AFTER-B only, dump B3-post-reconcile); both branches observed live"}
+{"cell": "m02.crash-b.message-was-queued", "status": "PASS", "detail": "CRASH-B delivered to local mailbox after restart (final run: visible 2s post-restart; JMAP readback with accountId after the harness query fix)"}
+{"cell": "m02.queue-failure.debit-journaled-first", "status": "PASS", "detail": "debit+journal committed before the queue attempt (pause window observation, hooks-c6 run)"}
+{"cell": "m02.queue-failure.rejected-451", "status": "PASS", "detail": "queue write failed on full device (128MB loop ext4 filled to 1MB headroom, 39MB incompressible message); submission rejected 451 (hooks-c7 run)"}
+{"cell": "m02.queue-failure.no-quota-consumed", "status": "PASS", "detail": "full L1 burst (20) available after the failed submission; after-failure dump shows the debit of 5 still journaled (state day_count=5 + pending row) while the device was full, refunded at the next submission once space returned"}
+{"cell": "m02.queue-failure.burst-exact", "status": "PASS", "detail": "21st recipient rejected per-minute: failed send consumed exactly nothing"}

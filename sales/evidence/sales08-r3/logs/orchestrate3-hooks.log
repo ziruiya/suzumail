@@ -1,0 +1,26 @@
+[orch3 hooks] ready after 2x2s
+{"setup": "ok", "domain": "s08.local"}
+[orch3 hooks] killed mid-submission (case A)
+[orch3 hooks] ready after 1x2s
+{"ok": true, "code": 250, "text": "accepted"}
+[orch3 hooks] ready after 1x2s
+[orch3 hooks] killed after queue commit (case B)
+[orch3 hooks] ready after 1x2s
+{"ok": true, "code": 250, "text": "accepted"}
+[orch3 hooks] ready after 1x2s
+Traceback (most recent call last):
+  File "/work/scripts/crash3.py", line 125, in <module>
+    setup()
+    ~~~~~^^
+  File "/work/scripts/crash3.py", line 47, in setup
+    ADMIN.call([["x:Domain/set",
+    ~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+                 {"create": {"d": {"name": DOMAIN}}}, "s"]])
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/sales_api/stalwart_client.py", line 124, in call
+    raise StalwartMethodError(
+        f"方法级错误：{detail.get('type', 'unknown')}"
+    )
+sales_api.stalwart_client.StalwartMethodError: 方法级错误：serverUnavailable
+[orch3 hooks] case C: free=0KB, filling 0MB
+[orch3 hooks] HOOKS PART DONE

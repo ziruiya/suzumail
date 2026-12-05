@@ -1,0 +1,2 @@
+{"cell": "m04.l2.boundary-last-admitted", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m04.l2.boundary-next-rejected", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L2 hourly limit), please retry after 1840 seconds."}

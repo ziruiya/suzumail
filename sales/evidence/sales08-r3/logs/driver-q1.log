@@ -1,0 +1,6 @@
+{"cell": "m01.q1.promoted-l2", "status": "PASS", "detail": "outcome=promoted sync=APPLIED enabled={'suzuTierL2'}"}
+{"cell": "m01.q1.restricted-credential-landed", "status": "PASS", "detail": "token_issued=True creds=[('Password', None, []), ('AppPassword', 'Disable', ['suzuTierL2'])]"}
+{"cell": "m01.q1.main-password-at-l2", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.q1.restricted-credential-at-account-tier", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.q1.shared-ledger-fills-to-50", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.q1.shared-ledger-caps-jointly", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L2 hourly limit), please retry after 1851 seconds."}

@@ -60,6 +60,25 @@ def test_m01r1r1_no_create_after_lease_expires_during_domain_lookup(conn):
 def test_m01r1r1_default_entry_uses_real_clock(conn):
     emu = JmapEmulator()
     fx = make_paid_order(conn)
+    # R3 定性（SALES-08）：本测试自 2026-12-04 12:00 UTC 起必败，
+    # 根因在测试夹具的时间锚、不在生产代码——夹具的凭据预置以
+    # conftest 的固定 NOW 存入（expires_at = NOW + 48h TTL），而本
+    # 测试刻意以真实时钟跑正式入口；真实时间越过该到期点后，
+    # provisioning 的 CREDENTIAL_PRESET_EXPIRED 校验（行为正确）
+    # 必然拦截并转 MANUAL_REVIEW。修法：把预置重锚到真实当前
+    # 时刻，模拟「刚下单即执行」的生产场景——本测试要验的仍是
+    # 默认入口使用真实时钟且能完整执行，断言不变。
+    from sales_api.credentials import PRESET_TTL_SECONDS
+    from sales_api.db import immediate as _immediate, utc_iso as _utc_iso
+
+    _real_now = datetime.now(timezone.utc)
+    with _immediate(conn):
+        conn.execute(
+            "UPDATE credential_presets SET created_at=?, expires_at=? "
+            "WHERE order_id=?",
+            (_utc_iso(_real_now),
+             _utc_iso(_real_now + timedelta(seconds=PRESET_TTL_SECONDS)),
+             fx["order_no"]))
     before = datetime.now(timezone.utc)
     # 省略 now 与 clock：正式入口默认真实时钟，仍能完整执行
     status = provisioning.run_job(

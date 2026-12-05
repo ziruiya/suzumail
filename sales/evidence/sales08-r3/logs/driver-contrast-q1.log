@@ -1,0 +1,12 @@
+{"cell": "m01.q1.promoted-l2", "status": "PASS", "detail": "outcome=promoted sync=APPLIED enabled={'suzuTierL2'}"}
+{"cell": "m01.q1.restricted-credential-landed", "status": "FAIL", "detail": "creds=[('Password', None, [])]"}
+{"cell": "m01.q1.main-password-at-l2", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.q1.restricted-credential-at-account-tier", "status": "FAIL", "detail": "535 5.7.8 Authentication credentials invalid."}
+{"cell": "m01.q1.shared-ledger-fills-to-50", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.q1.shared-ledger-caps-jointly", "status": "FAIL", "detail": "535 5.7.8 Authentication credentials invalid."}
+{"cell": "m01.q1.promoted-l2", "status": "PASS", "detail": "outcome=promoted sync=APPLIED enabled={'suzuTierL2'}"}
+{"cell": "m01.q1.restricted-credential-landed", "status": "PASS", "detail": "token_issued=True creds=[('Password', None, []), ('AppPassword', 'Disable', ['suzuTierL2'])]"}
+{"cell": "m01.q1.main-password-at-l2", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.q1.restricted-credential-at-account-tier", "status": "FAIL", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L1 per-message cap)."}
+{"cell": "m01.q1.shared-ledger-fills-to-50", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.q1.shared-ledger-caps-jointly", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 hourly limit), please retry after 2292 seconds."}

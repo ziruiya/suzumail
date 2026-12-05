@@ -1,0 +1,2 @@
+{"cell": "m02.old-clock.charged-into-stored-window", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m02.old-clock.no-rollback-reset", "status": "PASS", "detail": "452 4.7.1 Sending limit exceeded (SuzuMail tier L1 hourly limit), please retry after 5399 seconds."}

@@ -26,19 +26,41 @@
 //!   read/write failure rejects the submission (fail-closed): the
 //!   quota path must never degrade into unlimited sending.
 //!
+//! SALES-08 R3 (M-02): the debit is *recoverable*. The debit write
+//! and a pending-debit journal record (keyed by the queue id the
+//! caller is about to use) commit in the same store batch. The
+//! caller then either confirms the debit once the message is queued
+//! (journal record deleted) or refunds it when queueing fails
+//! (counters restored under CAS, journal record deleted in the same
+//! batch). If the process crashes between debit and queueing, the
+//! journal record survives and `reconcile_pending` settles it before
+//! the account's next metered submission: a queue id that exists in
+//! the queue confirms its debit, a missing one refunds it. A failed
+//! submission therefore never consumes quota, and a queued message
+//! is never double- or un-metered.
+//!
+//! Fixed windows only ever roll *forward*: a submission carrying an
+//! older clock value never resets a stored window (R3 / M-02) — its
+//! recipients are charged against the stored window instead.
+//!
 //! The account's tier is carried by marker permissions granted by the
 //! sales plane through the account permissions object
 //! (`suzuTierL2` / `suzuTierL3` / `suzuTierExempt`). No marker means
 //! L1, so a freshly provisioned account is limited from its first
 //! submission; `suzuTierExempt` marks internal accounts that the
-//! contract exempts from the commercial cold-start tiers.
+//! contract exempts from the commercial cold-start tiers. The tier is
+//! always resolved from the *account's* permissions (R3 / M-01);
+//! credential permissions only decide whether the credential may
+//! submit at all, never which tier applies.
 
 use registry::schema::enums::Permission;
 use store::{
-    Store, Subspace,
-    write::{AnyClass, AnyKey, BatchBuilder, ValueClass, assert::AssertValue},
+    IterateParams, Store, Subspace, ValueKey,
+    write::{
+        AnyClass, AnyKey, BatchBuilder, QueueClass, ValueClass,
+        assert::AssertValue, serialize::RawValue,
+    },
 };
-use store::write::serialize::RawValue;
 
 /// Sending tier resolved from an account's effective permissions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,8 +122,9 @@ impl SendTier {
 }
 
 /// Resolve the sending tier from a permission predicate (normally
-/// `AccessToken::has_permission`). Exempt wins over tier markers so
-/// that fully privileged internal accounts are never metered.
+/// `AccessToken::has_permission` over the *account's* token).
+/// Exempt wins over tier markers so that fully privileged internal
+/// accounts are never metered.
 pub fn tier_for(has: impl Fn(Permission) -> bool) -> SendTier {
     if has(Permission::SuzuTierExempt) {
         SendTier::Exempt
@@ -148,8 +171,30 @@ pub enum DebitOutcome {
     StoreUnavailable,
 }
 
+/// Outcome of settling one pending-debit journal record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettleOutcome {
+    /// The journal record was settled by this call.
+    Settled,
+    /// No journal record existed (already settled or never debited).
+    AlreadySettled,
+    /// The store could not complete the settlement; the journal
+    /// record (if any) remains for reconciliation.
+    StoreUnavailable,
+}
+
+/// Aggregate result of a `reconcile_pending` pass.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ReconcileReport {
+    pub confirmed: u32,
+    pub refunded: u32,
+    pub unsettled: u32,
+}
+
 const STATE_MAGIC: &[u8; 4] = b"SQ1\0";
 const STATE_LEN: usize = 40;
+const PENDING_MAGIC: &[u8; 4] = b"SQJ1";
+const PENDING_LEN: usize = 16;
 const MAX_CAS_ATTEMPTS: usize = 16;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -204,6 +249,40 @@ impl QuotaState {
     }
 }
 
+/// One not-yet-confirmed debit, journaled in the same batch as the
+/// debit itself so a crash can never leave an untracked charge.
+#[derive(Debug, Clone, Copy)]
+struct PendingDebit {
+    recipients: u32,
+    day_index: u32,
+    hour_index: u32,
+}
+
+impl PendingDebit {
+    fn encode(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(PENDING_LEN);
+        out.extend_from_slice(PENDING_MAGIC);
+        out.extend_from_slice(&self.recipients.to_be_bytes());
+        out.extend_from_slice(&self.day_index.to_be_bytes());
+        out.extend_from_slice(&self.hour_index.to_be_bytes());
+        out
+    }
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() != PENDING_LEN || &bytes[0..4] != PENDING_MAGIC {
+            return None;
+        }
+        let u32_at = |i: usize| -> u32 {
+            u32::from_be_bytes(bytes[i..i + 4].try_into().unwrap())
+        };
+        Some(PendingDebit {
+            recipients: u32_at(4),
+            day_index: u32_at(8),
+            hour_index: u32_at(12),
+        })
+    }
+}
+
 fn state_key(account_id: u32) -> Vec<u8> {
     format!("suzu-send-quota:v1:{account_id}").into_bytes()
 }
@@ -215,17 +294,115 @@ fn class(account_id: u32) -> ValueClass {
     })
 }
 
+fn pending_prefix(account_id: u32) -> Vec<u8> {
+    format!("suzu-send-quota:pending:{account_id}:").into_bytes()
+}
+
+fn pending_key(account_id: u32, queue_id: u64) -> Vec<u8> {
+    format!("suzu-send-quota:pending:{account_id}:{queue_id}").into_bytes()
+}
+
+fn pending_class(account_id: u32, queue_id: u64) -> ValueClass {
+    ValueClass::Any(AnyClass {
+        subspace: Subspace::System,
+        key: pending_key(account_id, queue_id),
+    })
+}
+
+enum Transition {
+    Debited(QuotaState),
+    Exceeded {
+        kind: LimitKind,
+        retry_after_secs: u64,
+    },
+}
+
+/// Pure state transition: roll windows, refill the bucket, check the
+/// window/bucket limits and debit. The per-message cap is checked by
+/// the caller (it needs no state). Fixed windows roll forward only —
+/// a `now` behind the stored window index leaves the stored window
+/// untouched and the charge lands in it (R3 / M-02).
+fn transition(
+    mut state: QuotaState,
+    limits: &TierLimits,
+    external_recipients: u32,
+    now: u64,
+) -> Transition {
+    let day_index = (now / 86_400) as u32;
+    let hour_index = (now / 3_600) as u32;
+    let cost_milli = i64::from(external_recipients) * 1_000;
+    let capacity_milli = i64::from(limits.minute_burst) * 1_000;
+    // Sustained refill, milli-tokens per second.
+    let refill_per_sec = i64::from(limits.minute_sustained) * 1_000 / 60;
+
+    // Roll fixed windows forward only. An old clock value must never
+    // reset a stored window and thereby erase its counts.
+    if day_index > state.day_index {
+        state.day_index = day_index;
+        state.day_count = 0;
+    }
+    if hour_index > state.hour_index {
+        state.hour_index = hour_index;
+        state.hour_count = 0;
+    }
+    // Refill the token bucket (monotonic in `now`; a clock step
+    // backwards never drains or over-fills the bucket). The
+    // remainder keeps the sustained rate exact: sustained tokens
+    // per 60 seconds, no rounding loss.
+    if now > state.bucket_ts {
+        let elapsed = (now - state.bucket_ts) as i64;
+        let total = elapsed * i64::from(limits.minute_sustained) * 1_000
+            + i64::from(state.refill_rem);
+        state.bucket_milli = (state.bucket_milli + total / 60).min(capacity_milli);
+        state.refill_rem = (total % 60) as u32;
+        state.bucket_ts = now;
+    }
+
+    // Limit checks, in contract order (any hit rejects).
+    if state.bucket_milli < cost_milli {
+        let missing = cost_milli - state.bucket_milli;
+        let refill = refill_per_sec.max(1);
+        return Transition::Exceeded {
+            kind: LimitKind::PerMinute,
+            retry_after_secs: ((missing + refill - 1) / refill) as u64,
+        };
+    }
+    if state.hour_count + external_recipients > limits.hourly {
+        return Transition::Exceeded {
+            kind: LimitKind::Hourly,
+            retry_after_secs: ((u64::from(state.hour_index) + 1) * 3_600)
+                .saturating_sub(now),
+        };
+    }
+    if state.day_count + external_recipients > limits.daily {
+        return Transition::Exceeded {
+            kind: LimitKind::Daily,
+            retry_after_secs: ((u64::from(state.day_index) + 1) * 86_400)
+                .saturating_sub(now),
+        };
+    }
+
+    state.bucket_milli -= cost_milli;
+    state.hour_count += external_recipients;
+    state.day_count += external_recipients;
+    Transition::Debited(state)
+}
+
 /// Atomically check all tier limits for one submission of
 /// `external_recipients` external envelope recipients by `account_id`
 /// and, when every limit admits it, debit all of them in the same
 /// store transaction (compare-and-swap on the previous state value,
-/// retried on contention). `now` is seconds since the Unix epoch.
+/// retried on contention). The same batch journals a pending-debit
+/// record under `queue_id`; the caller must settle it with
+/// `confirm_debit` (message queued) or `refund_debit` (queueing
+/// failed). `now` is seconds since the Unix epoch.
 pub async fn check_and_debit(
     store: &Store,
     account_id: u32,
     tier: SendTier,
     external_recipients: u32,
     now: u64,
+    queue_id: u64,
 ) -> DebitOutcome {
     let Some(limits) = tier.limits() else {
         return DebitOutcome::Allowed;
@@ -243,10 +420,7 @@ pub async fn check_and_debit(
 
     let day_index = (now / 86_400) as u32;
     let hour_index = (now / 3_600) as u32;
-    let cost_milli = i64::from(external_recipients) * 1_000;
     let capacity_milli = i64::from(limits.minute_burst) * 1_000;
-    // Sustained refill, milli-tokens per second.
-    let refill_per_sec = i64::from(limits.minute_sustained) * 1_000 / 60;
 
     for _ in 0..MAX_CAS_ATTEMPTS {
         let raw = match store
@@ -259,7 +433,7 @@ pub async fn check_and_debit(
             Ok(value) => value,
             Err(_) => return DebitOutcome::StoreUnavailable,
         };
-        let (mut state, previous) = match &raw {
+        let (state, previous) = match &raw {
             Some(raw) => match QuotaState::decode(&raw.0) {
                 Some(state) => (state, Some(raw.0.clone())),
                 // A present but unreadable state is a store anomaly:
@@ -280,55 +454,22 @@ pub async fn check_and_debit(
             ),
         };
 
-        // Roll fixed windows.
-        if state.day_index != day_index {
-            state.day_index = day_index;
-            state.day_count = 0;
-        }
-        if state.hour_index != hour_index {
-            state.hour_index = hour_index;
-            state.hour_count = 0;
-        }
-        // Refill the token bucket (monotonic in `now`; a clock step
-        // backwards never drains or over-fills the bucket). The
-        // remainder keeps the sustained rate exact: sustained tokens
-        // per 60 seconds, no rounding loss.
-        if now > state.bucket_ts {
-            let elapsed = (now - state.bucket_ts) as i64;
-            let total = elapsed * i64::from(limits.minute_sustained) * 1_000
-                + i64::from(state.refill_rem);
-            state.bucket_milli = (state.bucket_milli + total / 60).min(capacity_milli);
-            state.refill_rem = (total % 60) as u32;
-            state.bucket_ts = now;
-        }
+        let debited = match transition(state, &limits, external_recipients, now) {
+            Transition::Debited(state) => state,
+            Transition::Exceeded {
+                kind,
+                retry_after_secs,
+            } => {
+                return DebitOutcome::Exceeded {
+                    kind,
+                    retry_after_secs,
+                }
+            }
+        };
 
-        // Limit checks, in contract order (any hit rejects).
-        if state.bucket_milli < cost_milli {
-            let missing = cost_milli - state.bucket_milli;
-            let refill = refill_per_sec.max(1);
-            return DebitOutcome::Exceeded {
-                kind: LimitKind::PerMinute,
-                retry_after_secs: ((missing + refill - 1) / refill) as u64,
-            };
-        }
-        if state.hour_count + external_recipients > limits.hourly {
-            return DebitOutcome::Exceeded {
-                kind: LimitKind::Hourly,
-                retry_after_secs: 3_600 - now % 3_600,
-            };
-        }
-        if state.day_count + external_recipients > limits.daily {
-            return DebitOutcome::Exceeded {
-                kind: LimitKind::Daily,
-                retry_after_secs: 86_400 - now % 86_400,
-            };
-        }
-
-        // Debit and persist under a compare-and-swap assertion on
-        // the exact previous value (or its absence).
-        state.bucket_milli -= cost_milli;
-        state.hour_count += external_recipients;
-        state.day_count += external_recipients;
+        // Debit, journal the pending debit, and persist under a
+        // compare-and-swap assertion on the exact previous value
+        // (or its absence) — all in one batch.
         let mut batch = BatchBuilder::new();
         match &previous {
             Some(bytes) => batch.assert_value(
@@ -337,7 +478,16 @@ pub async fn check_and_debit(
             ),
             None => batch.assert_value(class(account_id), ()),
         };
-        batch.set(class(account_id), state.encode());
+        batch.set(class(account_id), debited.encode());
+        batch.set(
+            pending_class(account_id, queue_id),
+            PendingDebit {
+                recipients: external_recipients,
+                day_index: debited.day_index,
+                hour_index: debited.hour_index,
+            }
+            .encode(),
+        );
         match store.write_batch(&mut batch).await {
             Ok(_) => return DebitOutcome::Allowed,
             Err(err) => {
@@ -354,9 +504,217 @@ pub async fn check_and_debit(
     DebitOutcome::StoreUnavailable
 }
 
+async fn read_pending(
+    store: &Store,
+    account_id: u32,
+    queue_id: u64,
+) -> Result<Option<(PendingDebit, Vec<u8>)>, ()> {
+    match store
+        .get_value::<RawValue>(AnyKey {
+            subspace: Subspace::System,
+            key: pending_key(account_id, queue_id),
+        })
+        .await
+    {
+        Ok(Some(raw)) => match PendingDebit::decode(&raw.0) {
+            Some(pending) => Ok(Some((pending, raw.0.clone()))),
+            // An unreadable journal record is a store anomaly: leave
+            // it in place and report unavailability (fail closed).
+            None => Err(()),
+        },
+        Ok(None) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
+/// Confirm a journaled debit: the message was queued, so the charge
+/// stands and only the journal record is removed. Idempotent.
+pub async fn confirm_debit(store: &Store, account_id: u32, queue_id: u64) -> SettleOutcome {
+    let mut batch = BatchBuilder::new();
+    batch.clear(pending_class(account_id, queue_id));
+    match store.write_batch(&mut batch).await {
+        Ok(_) => SettleOutcome::Settled,
+        Err(_) => SettleOutcome::StoreUnavailable,
+    }
+}
+
+/// Refund a journaled debit: the message was never queued, so the
+/// charge is restored under CAS and the journal record removed in
+/// the same batch. Window counts are restored only into the window
+/// they were charged against (a window that has since rolled forward
+/// no longer holds the charge); bucket tokens are restored up to
+/// the current tier's capacity. Idempotent.
+pub async fn refund_debit(
+    store: &Store,
+    account_id: u32,
+    tier: SendTier,
+    queue_id: u64,
+) -> SettleOutcome {
+    let Some(limits) = tier.limits() else {
+        // An exempt tier never debits; just drop any journal record.
+        return confirm_debit(store, account_id, queue_id).await;
+    };
+    let capacity_milli = i64::from(limits.minute_burst) * 1_000;
+
+    for _ in 0..MAX_CAS_ATTEMPTS {
+        let (pending, pending_bytes) = match read_pending(store, account_id, queue_id).await {
+            Ok(Some(pair)) => pair,
+            Ok(None) => return SettleOutcome::AlreadySettled,
+            Err(()) => return SettleOutcome::StoreUnavailable,
+        };
+        let raw = match store
+            .get_value::<RawValue>(AnyKey {
+                subspace: Subspace::System,
+                key: state_key(account_id),
+            })
+            .await
+        {
+            Ok(value) => value,
+            Err(_) => return SettleOutcome::StoreUnavailable,
+        };
+        let (mut state, previous) = match &raw {
+            Some(raw) => match QuotaState::decode(&raw.0) {
+                Some(state) => (state, Some(raw.0.clone())),
+                None => return SettleOutcome::StoreUnavailable,
+            },
+            // The state row vanished: nothing left to restore into.
+            None => {
+                let mut batch = BatchBuilder::new();
+                batch.assert_value(
+                    pending_class(account_id, queue_id),
+                    AssertValue::Hash(store::xxhash_rust::xxh3::xxh3_64(&pending_bytes)),
+                );
+                batch.clear(pending_class(account_id, queue_id));
+                match store.write_batch(&mut batch).await {
+                    Ok(_) => return SettleOutcome::Settled,
+                    Err(err) => {
+                        if err.is_assertion_failure() {
+                            continue;
+                        }
+                        return SettleOutcome::StoreUnavailable;
+                    }
+                }
+            }
+        };
+
+        if state.day_index == pending.day_index {
+            state.day_count = state.day_count.saturating_sub(pending.recipients);
+        }
+        if state.hour_index == pending.hour_index {
+            state.hour_count = state.hour_count.saturating_sub(pending.recipients);
+        }
+        state.bucket_milli =
+            (state.bucket_milli + i64::from(pending.recipients) * 1_000).min(capacity_milli);
+
+        let mut batch = BatchBuilder::new();
+        match &previous {
+            Some(bytes) => batch.assert_value(
+                class(account_id),
+                AssertValue::Hash(store::xxhash_rust::xxh3::xxh3_64(bytes)),
+            ),
+            None => batch.assert_value(class(account_id), ()),
+        };
+        batch.assert_value(
+            pending_class(account_id, queue_id),
+            AssertValue::Hash(store::xxhash_rust::xxh3::xxh3_64(&pending_bytes)),
+        );
+        batch.set(class(account_id), state.encode());
+        batch.clear(pending_class(account_id, queue_id));
+        match store.write_batch(&mut batch).await {
+            Ok(_) => return SettleOutcome::Settled,
+            Err(err) => {
+                if err.is_assertion_failure() {
+                    continue;
+                }
+                return SettleOutcome::StoreUnavailable;
+            }
+        }
+    }
+    SettleOutcome::StoreUnavailable
+}
+
+/// Settle every journaled debit of an account against the queue: a
+/// queue id still present in the queue confirms its debit; a missing
+/// one refunds it. Runs before the account's next metered submission
+/// so crash remnants converge without operator action.
+pub async fn reconcile_pending(
+    store: &Store,
+    account_id: u32,
+    tier: SendTier,
+) -> ReconcileReport {
+    let mut report = ReconcileReport::default();
+    if tier.limits().is_none() {
+        return report;
+    }
+    let prefix = pending_prefix(account_id);
+    let mut end = prefix.clone();
+    let last = end.len() - 1;
+    end[last] += 1;
+    let mut queue_ids: Vec<u64> = Vec::new();
+    let scanned = store
+        .iterate(
+            IterateParams::new(
+                AnyKey {
+                    subspace: Subspace::System,
+                    key: prefix,
+                },
+                AnyKey {
+                    subspace: Subspace::System,
+                    key: end,
+                },
+            )
+            .no_values(),
+            |key, _| {
+                if let Some(tail) = key.rsplit(|b| *b == b':').next()
+                    && let Ok(text) = std::str::from_utf8(tail)
+                    && let Ok(queue_id) = text.parse::<u64>()
+                {
+                    queue_ids.push(queue_id);
+                }
+                Ok(true)
+            },
+        )
+        .await;
+    if scanned.is_err() {
+        report.unsettled = 1;
+        return report;
+    }
+    for queue_id in queue_ids {
+        let queued = store
+            .get_value::<RawValue>(ValueKey::from(ValueClass::Queue(
+                QueueClass::Message(queue_id),
+            )))
+            .await;
+        match queued {
+            Ok(Some(_)) => match confirm_debit(store, account_id, queue_id).await {
+                SettleOutcome::Settled | SettleOutcome::AlreadySettled => report.confirmed += 1,
+                SettleOutcome::StoreUnavailable => report.unsettled += 1,
+            },
+            Ok(None) => match refund_debit(store, account_id, tier, queue_id).await {
+                SettleOutcome::Settled | SettleOutcome::AlreadySettled => report.refunded += 1,
+                SettleOutcome::StoreUnavailable => report.unsettled += 1,
+            },
+            Err(_) => report.unsettled += 1,
+        }
+    }
+    report
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn state(day_index: u32, hour_index: u32, bucket_milli: i64, ts: u64) -> QuotaState {
+        QuotaState {
+            day_index,
+            day_count: 0,
+            hour_index,
+            hour_count: 0,
+            bucket_milli,
+            bucket_ts: ts,
+            refill_rem: 0,
+        }
+    }
 
     #[test]
     fn state_roundtrip() {
@@ -377,6 +735,21 @@ mod tests {
         assert_eq!(back.refill_rem, 37);
         assert!(QuotaState::decode(&bytes[..20]).is_none());
         assert!(QuotaState::decode(b"XXXX............").is_none());
+    }
+
+    #[test]
+    fn pending_roundtrip() {
+        let pending = PendingDebit {
+            recipients: 7,
+            day_index: 20_000,
+            hour_index: 480_000,
+        };
+        let bytes = pending.encode();
+        assert_eq!(bytes.len(), PENDING_LEN);
+        let back = PendingDebit::decode(&bytes).unwrap();
+        assert_eq!(back.recipients, 7);
+        assert_eq!(back.day_index, 20_000);
+        assert!(PendingDebit::decode(&bytes[..8]).is_none());
     }
 
     #[test]
@@ -417,5 +790,78 @@ mod tests {
             (500, 100, 50, 20, 50)
         );
         assert!(SendTier::Exempt.limits().is_none());
+    }
+
+    #[test]
+    fn old_clock_never_resets_windows() {
+        // R3 / M-02: a submission stamped with an old time value must
+        // not roll the stored windows backwards and erase counts.
+        // Coherent indexes: hour H belongs to day D (H / 24 == D).
+        let limits = SendTier::L1.limits().unwrap();
+        let day = 20_000u32;
+        let hour = day * 24 + 13;
+        let now = u64::from(hour) * 3_600 + 60;
+        let old_now = now - 3_600; // one hour behind the stored window
+        // A debit that fits is charged into the STORED window: the
+        // day/hour indexes do not move backwards to the stale clock.
+        let mut stored = state(day, hour, 20_000, now);
+        stored.day_count = 10;
+        stored.hour_count = 10;
+        match transition(stored, &limits, 5, old_now) {
+            Transition::Debited(state) => {
+                assert_eq!(state.day_index, day);
+                assert_eq!(state.day_count, 15);
+                assert_eq!(state.hour_index, hour);
+                assert_eq!(state.hour_count, 15);
+            }
+            Transition::Exceeded { .. } => {
+                panic!("debit within stored window must pass")
+            }
+        }
+        // A debit that overflows the stored window is rejected
+        // against it (daily 50 + 1 > 50; hourly 19 + 1 == 20 is
+        // admitted first): had the old clock reset the windows,
+        // this would have been admitted with count 1.
+        let mut stored = state(day, hour, 20_000, now);
+        stored.day_count = 50;
+        stored.hour_count = 19;
+        match transition(stored, &limits, 1, old_now) {
+            Transition::Exceeded { kind, .. } => {
+                assert_eq!(kind, LimitKind::Daily);
+            }
+            Transition::Debited(state) => {
+                panic!("old-clock debit erased a window: {state:?}")
+            }
+        }
+    }
+    #[test]
+    fn forward_roll_resets_windows() {
+        let limits = SendTier::L1.limits().unwrap();
+        let now = 20_000 * 86_400 + 500 * 3_600 + 60;
+        let mut stored = state(19_999, 19_999 * 24 + 23, 0, now - 90_000);
+        stored.day_count = 50;
+        stored.hour_count = 20;
+        match transition(stored, &limits, 1, now) {
+            Transition::Debited(state) => {
+                assert_eq!(state.day_count, 1);
+                assert_eq!(state.hour_count, 1);
+            }
+            Transition::Exceeded { .. } => panic!("new window must admit"),
+        }
+    }
+
+    #[test]
+    fn bucket_refill_exact_over_minutes() {
+        let limits = SendTier::L1.limits().unwrap();
+        let t0 = 1_700_000_000u64;
+        let stored = state(19_684, 472_416, 0, t0);
+        // 12 minutes at 5/min sustained refills exactly 60 tokens,
+        // capped at the burst capacity of 20.
+        match transition(stored, &limits, 20, t0 + 720) {
+            Transition::Debited(state) => {
+                assert_eq!(state.bucket_milli, 0);
+            }
+            Transition::Exceeded { .. } => panic!("refilled bucket must admit burst"),
+        }
     }
 }

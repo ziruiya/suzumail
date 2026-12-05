@@ -1,0 +1,2 @@
+{"cell": "m04.isolation.account-a-own-cap", "status": "FAIL", "detail": "a_admitted=4 last=(-1, 'SMTPServerDisconnected: Connection unexpectedly closed')"}
+{"cell": "m04.isolation.account-b-own-cap", "status": "FAIL", "detail": "b_admitted=5 last=(-1, 'SMTPServerDisconnected: Connection unexpectedly closed')"}

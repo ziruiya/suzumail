@@ -1,0 +1,20 @@
+{"tag": "authority path", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "authority initialized", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"tag": "domain exists", "status": "PASS", "detail": "s08.local"}
+{"tag": "inventory sync", "status": "PASS", "detail": "ok"}
+{"tag": "HTTP session", "status": "PASS", "detail": "http=200 b'{\"authenticated_checkout\":false}'"}
+{"tag": "HTTP availability hero (before)", "status": "INFO", "detail": "http=200 b'{\"status\":\"available\",\"name\":\"s08hero\",\"address\":\"s08hero@nopei.com\",\"monthly_minor\":990,\"feature_kind\":\"none\",\"minimum_term_months\":1,\"terms\":[{\"term_code\":\"month\",\"months\":1,\"discount_bps\":10000,\"total_minor\":990},{\"term_code\":\"quarter\",\"months\":3,\"discount_bps\":9500,\"total_minor\":2822},{\"term_cod'"}
+{"tag": "HTTP availability reserved 'admin'", "status": "INFO", "detail": "http=200 b'{\"status\":\"occupied\",\"name\":\"admin\"}'"}
+{"tag": "HTTP recovery-verification start", "status": "PASS", "detail": "http=200 b'{\"identity_id\":\"588883766f0244d5a7ddc632cede1341\",\"verified\":false}'"}
+{"tag": "verification token read from outbox (test-stack readback)", "status": "PASS", "detail": "token_len=43"}
+{"tag": "HTTP recovery-verification confirm", "status": "PASS", "detail": "http=200 b'{\"identity_id\":\"588883766f0244d5a7ddc632cede1341\",\"verified\":true}'"}
+{"tag": "HTTP create order", "status": "FAIL", "detail": "http=409 b'{\"error\":\"STALE\"}'"}
+{"tag": "order_no", "status": "FAIL", "detail": "{\"error\": \"STALE\"}"}
+{"tag": "HTTP payment attempt (mock gateway mapi, real sign)", "status": "FAIL", "detail": "http=404 b'{\"error\":\"NOT_FOUND\"}'"}
+Traceback (most recent call last):
+  File "/work/scripts/e2e3.py", line 231, in <module>
+    if __name__=="__main__": sys.exit(main())
+                                      ~~~~^^
+  File "/work/scripts/e2e3.py", line 127, in main
+    att=dict(conn.execute("SELECT * FROM payment_attempts WHERE order_no=? ORDER BY rowid DESC LIMIT 1",(order_no,)).fetchone())
+TypeError: 'NoneType' object is not iterable
