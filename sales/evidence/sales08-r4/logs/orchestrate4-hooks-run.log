@@ -1,0 +1,18 @@
+[orch4 hooks] ready after 2x2s
+{"setup": "ok", "domain": "s08.local"}
+[orch4 hooks] killed mid-submission (case A)
+[orch4 hooks] ready after 1x2s
+{"ok": true, "code": 250, "text": "accepted"}
+[orch4 hooks] ready after 1x2s
+[orch4 hooks] killed after queue commit (case B)
+[orch4 hooks] ready after 1x2s
+{"ok": true, "code": 250, "text": "accepted"}
+{"ok": true, "pid": "c", "quota": 1}
+[orch4 hooks] ready after 1x2s
+[orch4 hooks] killed after queue commit (case B2)
+[orch4 hooks] ready after 1x2s
+{"ok": true, "code": 250, "text": "accepted"}
+{"ok": true, "pid": "c", "quota": 20000000000}
+[orch4 hooks] ready after 2x2s
+{"setup": "ok", "domain": "s08.local"}
+[orch4 hooks] HOOKS PART DONE

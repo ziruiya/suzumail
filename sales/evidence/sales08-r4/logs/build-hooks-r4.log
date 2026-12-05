@@ -1,0 +1,8 @@
+   Compiling smtp v1.2.0 (/work/crates/smtp)
+   Compiling exchange v1.2.0 (/work/crates/exchange)
+   Compiling services v1.2.0 (/work/crates/services)
+   Compiling jmap v1.2.0 (/work/crates/jmap)
+   Compiling http v1.2.0 (/work/crates/http)
+   Compiling stalwart v1.2.0 (/work/crates/main)
+    Finished `release` profile [optimized] target(s) in 58m 06s
+BUILD_EXIT=0

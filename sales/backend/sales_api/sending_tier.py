@@ -373,6 +373,12 @@ def sync_account_tier(conn, client, account, now, *,
                 != (before.get("disabledPermissions") or {})):
             raise StalwartError(
                 "TIER_SYNC 读回与计划不符（档位或禁用集漂移）")
+        # R4 / SALES-08 M-03 (tail only): the readback itself is a
+        # remote call, so the lease can expire *during* it. Re-verify
+        # execution ownership once more after the readback, before
+        # DONE is written — losing it here must not close the op.
+        if not remote_ops.owns(conn, op, _elapsed_tick(_sync_started, now)):
+            raise remote_ops.LostExecution()
         remote_ops.update(conn, op, "DONE", now, detail={
             **detail, "plan": plan,
             "permissions_before": before, "permissions_after": rb})

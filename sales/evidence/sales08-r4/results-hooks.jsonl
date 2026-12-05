@@ -1,0 +1,23 @@
+{"cell": "m02.a.journal-before-kill", "status": "PASS", "detail": "pending debit journaled (v2), no commit fact, queue not yet written"}
+{"cell": "m02.a.message-not-queued", "status": "PASS", "detail": "local mailbox has no CRASH-A"}
+{"cell": "m02.a.journal-survives-crash", "status": "PASS", "detail": "pending row still present until reconcile"}
+{"cell": "m02.a.never-committed-refunded", "status": "PASS", "detail": "no commit fact -> refunded; day_count=1 (only AFTER-A)"}
+{"cell": "m02.b.commit-fact-before-kill", "status": "PASS", "detail": "pending journal AND persistent commit fact present after queue commit, before confirm"}
+{"cell": "m02.b.message-delivered-dequeued", "status": "PASS", "detail": "CRASH-B delivered to local mailbox after restart (queue record gone)"}
+{"cell": "m02.b.committed-dequeued-confirmed", "status": "PASS", "detail": "commit fact -> confirmed; day_count=3 (AFTER-A + CRASH-B + AFTER-B), delivered debit NOT refunded"}
+{"cell": "m02.b2.commit-fact-before-kill", "status": "PASS", "detail": "pending journal AND commit fact present after queue commit"}
+{"cell": "m02.b2.still-in-queue-at-reconcile", "status": "PASS", "detail": "CRASH-B2 not in peer mailbox at reconcile time (peer quota 1B defers delivery; message still queued)"}
+{"cell": "m02.b2.committed-inqueue-confirmed", "status": "PASS", "detail": "commit fact -> confirmed while still queued; day_count=5 (cumulative), debit NOT refunded"}
+{"cell": "m02.b2.delivered-after-unblock", "status": "PASS", "detail": "CRASH-B2 delivered once peer quota restored (after ~88s)"}
+{"cell": "m02.d.inflight-not-settled", "status": "FAIL", "detail": "unexpected rows mid-flight (see dump D-mid)"}
+{"cell": "m02.d.inflight-not-refunded", "status": "PASS", "detail": "day_count=2 mid-flight: the in-flight debit was NOT refunded by reconcile"}
+{"cell": "m02.d.both-confirm-normally", "status": "PASS", "detail": "both submissions queued and confirmed normally; day_count=2"}
+{"cell": "m02.d.message-delivered", "status": "PASS", "detail": "INFLIGHT-A delivered to local mailbox"}
+{"cell": "m02.d.inflight-not-settled", "status": "FAIL", "detail": "unexpected rows mid-flight (see dump D-mid)"}
+{"cell": "m02.d.inflight-not-refunded", "status": "PASS", "detail": "day_count=2 mid-flight: the in-flight debit was NOT refunded by reconcile"}
+{"cell": "m02.d.both-confirm-normally", "status": "PASS", "detail": "both submissions queued and confirmed normally; day_count=2"}
+{"cell": "m02.d.message-delivered", "status": "PASS", "detail": "INFLIGHT-A delivered to local mailbox"}
+{"cell": "m02.d.inflight-not-settled", "status": "PASS", "detail": "both pending journals untouched by the concurrent reconcile pass (2 pending, 0 committed)"}
+{"cell": "m02.d.inflight-not-refunded", "status": "PASS", "detail": "day_count=2 mid-flight: the in-flight debit was NOT refunded by reconcile"}
+{"cell": "m02.d.both-confirm-normally", "status": "PASS", "detail": "both submissions queued and confirmed normally; day_count=2"}
+{"cell": "m02.d.message-delivered", "status": "PASS", "detail": "INFLIGHT-A delivered to local mailbox"}

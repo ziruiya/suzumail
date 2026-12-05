@@ -1,0 +1,5 @@
+{"cell": "m03.p6b.promoted-l2", "status": "PASS", "detail": "sync=APPLIED marker_visible_after=1.5s"}
+{"cell": "m03.p6b.abuse-preserved-by-sync", "status": "PASS", "detail": "out=APPLIED sync=NOOP"}
+{"cell": "m03.p6b.suspended-reached", "status": "PASS", "detail": "status=SUSPENDED"}
+{"cell": "m03.p6b.suspended-not-lifted-by-sync", "status": "PASS", "detail": "login=AUTH_FAILED sync=NOOP"}
+{"cell": "m03.p6b.suspended-marker-and-abuse-preserved", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}

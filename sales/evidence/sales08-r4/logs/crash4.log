@@ -1,0 +1,26 @@
+{"setup": "ok", "domain": "s08.local"}
+{"subjects": []}
+{"ok": true, "code": 250, "text": "accepted"}
+{"subjects": ["CRASH-B"]}
+{"ok": true, "code": 250, "text": "accepted"}
+{"ok": true, "pid": "c", "quota": 1}
+{"subjects": ["CRASH-B"]}
+{"ok": true, "code": 250, "text": "accepted"}
+{"ok": true, "pid": "c", "quota": 20000000000}
+{"subjects": ["CRASH-B"]}
+{"subjects": ["CRASH-B"]}
+{"subjects": ["CRASH-B"]}
+{"subjects": ["CRASH-B"]}
+{"subjects": ["CRASH-B"]}
+{"subjects": ["CRASH-B"]}
+{"subjects": ["CRASH-B"]}
+{"subjects": ["CRASH-B"]}
+{"subjects": ["CRASH-B"]}
+{"subjects": ["CRASH-B"]}
+{"subjects": ["CRASH-B", "CRASH-B2"]}
+{"setup": "ok", "domain": "s08.local"}
+{"subjects": ["INFLIGHT-A"]}
+{"setup": "ok", "domain": "s08.local"}
+{"subjects": ["INFLIGHT-A"]}
+{"setup": "ok", "domain": "s08.local"}
+{"subjects": ["INFLIGHT-A"]}

@@ -1,0 +1,13 @@
+{"cell": "setup.authority", "status": "PASS", "detail": "/work/deletion-authority.db"}
+{"cell": "setup.domain", "status": "PASS", "detail": "s08.local"}
+{"cell": "setup.provision", "status": "PASS", "detail": "hero/peer/cap1/cap2 provisioned"}
+{"cell": "setup.local-delivery", "status": "PASS", "detail": "250 accepted"}
+{"cell": "setup.local-inbox", "status": "PASS", "detail": "subjects=['SETUP-LOCAL-1']"}
+{"cell": "m01.per-message-20-ok", "status": "PASS", "detail": "250 accepted"}
+{"cell": "m01.per-message-21-rejected", "status": "PASS", "detail": "552 5.5.3 Too many recipients (SuzuMail sending limit, tier L1 per-message cap)."}
+{"cell": "setup.587-listener-created", "status": "PASS", "detail": "{\"accountId\": \"d333333\", \"created\": {\"n\": {\"id\": \"jr7nd200ldaa\"}}}"}
+{"cell": "m03.p6b.promoted-l2", "status": "PASS", "detail": "sync=APPLIED marker_visible_after=1.5s"}
+{"cell": "m03.p6b.abuse-preserved-by-sync", "status": "PASS", "detail": "out=APPLIED sync=NOOP"}
+{"cell": "m03.p6b.suspended-reached", "status": "PASS", "detail": "status=SUSPENDED"}
+{"cell": "m03.p6b.suspended-not-lifted-by-sync", "status": "PASS", "detail": "login=AUTH_FAILED sync=NOOP"}
+{"cell": "m03.p6b.suspended-marker-and-abuse-preserved", "status": "PASS", "detail": "enabled={'suzuTierL2'}"}

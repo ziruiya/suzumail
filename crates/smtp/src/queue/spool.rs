@@ -421,6 +421,11 @@ pub(crate) struct QueueParams<'x, 'y> {
     pub session_id: u64,
     pub server: &'y Server,
     pub train_spam: Option<(bool, String)>,
+    /// SuzuMail SALES-08 R4 (M-02): when this queueing settles a
+    /// metered submission's pending debit, the account whose debit
+    /// it is. `queue()` then writes the persistent commit fact for
+    /// (account, queue_id) in the same batch as the queue record.
+    pub suzu_quota_commit: Option<u32>,
 }
 
 impl MessageWrapper {
@@ -470,6 +475,7 @@ impl MessageWrapper {
             train_spam,
             mut metadata,
             quotas,
+            suzu_quota_commit,
             ..
         } = params;
         let event = self.message.queued_event();
@@ -706,6 +712,18 @@ impl MessageWrapper {
                 ValueClass::Queue(QueueClass::Message(self.queue_id)),
                 serialized,
             );
+
+        // SuzuMail SALES-08 R4 (M-02): the persistent commit fact for
+        // a metered submission is written in this same batch, so the
+        // fact exists if and only if the queue record was committed
+        // — and it survives the queue record's later deletion, which
+        // is what quota settlement keys off (never queue presence).
+        if let Some(account_id) = suzu_quota_commit {
+            batch.set(
+                common::send_quota::committed_class(account_id, self.queue_id),
+                common::send_quota::commit_fact_value(now),
+            );
+        }
 
         if let Err(err) = server.store().write_batch(&mut batch).await {
             if err.matches(EventType::Limit(LimitEvent::Quota)) {
@@ -1300,6 +1318,7 @@ impl<'x, 'y> QueueParams<'x, 'y> {
             encrypted_recipients: Vec::new(),
             dkim2_signed: false,
             quotas: Vec::new(),
+            suzu_quota_commit: None,
         }
     }
 
@@ -1361,6 +1380,15 @@ impl<'x, 'y> QueueParams<'x, 'y> {
 
     pub fn with_quotas(mut self, quotas: Vec<QuotaReservation>) -> Self {
         self.quotas = quotas;
+        self
+    }
+
+    /// SuzuMail SALES-08 R4 (M-02): mark this queueing as the
+    /// settlement point of a metered submission's pending debit for
+    /// the given account, so `queue()` writes the persistent commit
+    /// fact in the same batch as the queue record.
+    pub fn with_suzu_quota_commit(mut self, account_id: Option<u32>) -> Self {
+        self.suzu_quota_commit = account_id;
         self
     }
 

@@ -34,10 +34,24 @@
 //! (counters restored under CAS, journal record deleted in the same
 //! batch). If the process crashes between debit and queueing, the
 //! journal record survives and `reconcile_pending` settles it before
-//! the account's next metered submission: a queue id that exists in
-//! the queue confirms its debit, a missing one refunds it. A failed
-//! submission therefore never consumes quota, and a queued message
-//! is never double- or un-metered.
+//! the account's next metered submission.
+//!
+//! SALES-08 R4 (M-02): settlement no longer consults the queue
+//! record. R3 settled by queue presence, but a queue record is
+//! deleted when its message leaves the queue, so a message that was
+//! queued, delivered and dequeued before reconciliation ran was
+//! misread as never submitted and its debit was refunded. The
+//! settlement basis is now a *persistent commit fact*: the queue
+//! layer writes `suzu-send-quota:committed:{account}:{queue_id}`
+//! in the very batch that creates the queue record, so the fact
+//! exists if and only if the message was queued, and it survives
+//! the queue record's deletion. Reconciliation confirms a journaled
+//! debit when its commit fact exists and refunds only when no fact
+//! exists *and* the entry cannot still be in flight: entries
+//! journaled by this process within the in-flight grace window are
+//! skipped, never settled under a request that is still executing.
+//! `refund_debit` likewise refuses to restore counters for a debit
+//! whose commit fact exists — a committed debit is never refunded.
 //!
 //! Fixed windows only ever roll *forward*: a submission carrying an
 //! older clock value never resets a stored window (R3 / M-02) — its
@@ -55,9 +69,9 @@
 
 use registry::schema::enums::Permission;
 use store::{
-    IterateParams, Store, Subspace, ValueKey,
+    IterateParams, Store, Subspace,
     write::{
-        AnyClass, AnyKey, BatchBuilder, QueueClass, ValueClass,
+        AnyClass, AnyKey, BatchBuilder, ValueClass,
         assert::AssertValue, serialize::RawValue,
     },
 };
@@ -189,13 +203,34 @@ pub struct ReconcileReport {
     pub confirmed: u32,
     pub refunded: u32,
     pub unsettled: u32,
+    /// Journal entries left untouched because their submission may
+    /// still be executing in this process (R4 / M-02).
+    pub skipped_inflight: u32,
 }
 
 const STATE_MAGIC: &[u8; 4] = b"SQ1\0";
 const STATE_LEN: usize = 40;
 const PENDING_MAGIC: &[u8; 4] = b"SQJ1";
 const PENDING_LEN: usize = 16;
+const PENDING_MAGIC_V2: &[u8; 4] = b"SQJ2";
+const PENDING_LEN_V2: usize = 24;
+const COMMIT_MAGIC: &[u8; 4] = b"SQC1";
+const COMMIT_LEN: usize = 12;
 const MAX_CAS_ATTEMPTS: usize = 16;
+/// A journaled debit with no commit fact is refunded only once it
+/// is older than this many seconds (or predates this process):
+/// younger entries may belong to a submission still executing in
+/// this process and must not be settled under it (R4 / M-02).
+const IN_FLIGHT_GRACE_SECS: u64 = 300;
+
+/// Wall-clock second at which this process first touched the quota
+/// module. Journal entries created before it were left behind by a
+/// previous (dead) process, so none of them can still be in flight.
+static BOOT_EPOCH: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+
+fn boot_epoch(now: u64) -> u64 {
+    *BOOT_EPOCH.get_or_init(|| now)
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 struct QuotaState {
@@ -251,35 +286,137 @@ impl QuotaState {
 
 /// One not-yet-confirmed debit, journaled in the same batch as the
 /// debit itself so a crash can never leave an untracked charge.
+/// The v2 layout adds the debit's wall-clock second so
+/// reconciliation can tell an entry left by a dead process (or long
+/// since stale) from one whose submission may still be executing in
+/// this process (R4 / M-02). v1 records decode with `created_ts`
+/// zero — older than any boot epoch, hence settleable.
 #[derive(Debug, Clone, Copy)]
 struct PendingDebit {
     recipients: u32,
     day_index: u32,
     hour_index: u32,
+    created_ts: u64,
 }
 
 impl PendingDebit {
     fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(PENDING_LEN);
-        out.extend_from_slice(PENDING_MAGIC);
+        let mut out = Vec::with_capacity(PENDING_LEN_V2);
+        out.extend_from_slice(PENDING_MAGIC_V2);
         out.extend_from_slice(&self.recipients.to_be_bytes());
         out.extend_from_slice(&self.day_index.to_be_bytes());
         out.extend_from_slice(&self.hour_index.to_be_bytes());
+        out.extend_from_slice(&self.created_ts.to_be_bytes());
         out
     }
 
     fn decode(bytes: &[u8]) -> Option<Self> {
-        if bytes.len() != PENDING_LEN || &bytes[0..4] != PENDING_MAGIC {
-            return None;
-        }
         let u32_at = |i: usize| -> u32 {
             u32::from_be_bytes(bytes[i..i + 4].try_into().unwrap())
         };
-        Some(PendingDebit {
-            recipients: u32_at(4),
-            day_index: u32_at(8),
-            hour_index: u32_at(12),
+        if bytes.len() == PENDING_LEN_V2 && &bytes[0..4] == PENDING_MAGIC_V2 {
+            let created_ts =
+                u64::from_be_bytes(bytes[16..24].try_into().unwrap());
+            return Some(PendingDebit {
+                recipients: u32_at(4),
+                day_index: u32_at(8),
+                hour_index: u32_at(12),
+                created_ts,
+            });
+        }
+        if bytes.len() == PENDING_LEN && &bytes[0..4] == PENDING_MAGIC {
+            return Some(PendingDebit {
+                recipients: u32_at(4),
+                day_index: u32_at(8),
+                hour_index: u32_at(12),
+                created_ts: 0,
+            });
+        }
+        None
+    }
+}
+
+fn committed_key(account_id: u32, queue_id: u64) -> Vec<u8> {
+    format!("suzu-send-quota:committed:{account_id}:{queue_id}").into_bytes()
+}
+
+/// Store class of the persistent commit fact for one metered
+/// submission. The queue layer writes this key in the same batch as
+/// the queue record (see `MessageWrapper::queue`), so the fact
+/// exists if and only if the message was actually queued — and,
+/// unlike the queue record, it is not deleted when the message is
+/// delivered and dequeued. Settlement keys off this fact alone.
+pub fn committed_class(account_id: u32, queue_id: u64) -> ValueClass {
+    ValueClass::Any(AnyClass {
+        subspace: Subspace::System,
+        key: committed_key(account_id, queue_id),
+    })
+}
+
+/// Value of a commit fact: magic plus the queueing wall-clock
+/// second (kept for forensics; existence is the settlement fact).
+pub fn commit_fact_value(now: u64) -> Vec<u8> {
+    let mut out = Vec::with_capacity(COMMIT_LEN);
+    out.extend_from_slice(COMMIT_MAGIC);
+    out.extend_from_slice(&now.to_be_bytes());
+    out
+}
+
+/// Read the commit fact for one journaled debit. A present but
+/// malformed value is a store anomaly and reports `Err`, so callers
+/// fail closed instead of treating the debit as uncommitted.
+async fn has_commit_fact(
+    store: &Store,
+    account_id: u32,
+    queue_id: u64,
+) -> Result<bool, ()> {
+    match store
+        .get_value::<RawValue>(AnyKey {
+            subspace: Subspace::System,
+            key: committed_key(account_id, queue_id),
         })
+        .await
+    {
+        Ok(Some(raw)) => {
+            if raw.0.len() == COMMIT_LEN && &raw.0[0..4] == COMMIT_MAGIC {
+                Ok(true)
+            } else {
+                Err(())
+            }
+        }
+        Ok(None) => Ok(false),
+        Err(_) => Err(()),
+    }
+}
+
+/// How reconciliation must settle one journaled debit (R4 / M-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettleDecision {
+    /// The commit fact exists: the message was queued; the charge
+    /// stands regardless of the queue record's fate.
+    Confirm,
+    /// No commit fact, and the entry cannot still be in flight:
+    /// the message was never queued; restore the charge.
+    Refund,
+    /// No commit fact yet, but the entry was journaled by this
+    /// process moments ago: its submission may still be executing.
+    /// Leave it for a later pass.
+    SkipInFlight,
+}
+
+fn settle_decision(
+    has_fact: bool,
+    created_ts: u64,
+    boot: u64,
+    now: u64,
+) -> SettleDecision {
+    if has_fact {
+        return SettleDecision::Confirm;
+    }
+    if created_ts < boot || now.saturating_sub(created_ts) >= IN_FLIGHT_GRACE_SECS {
+        SettleDecision::Refund
+    } else {
+        SettleDecision::SkipInFlight
     }
 }
 
@@ -485,6 +622,7 @@ pub async fn check_and_debit(
                 recipients: external_recipients,
                 day_index: debited.day_index,
                 hour_index: debited.hour_index,
+                created_ts: now,
             }
             .encode(),
         );
@@ -528,10 +666,13 @@ async fn read_pending(
 }
 
 /// Confirm a journaled debit: the message was queued, so the charge
-/// stands and only the journal record is removed. Idempotent.
+/// stands; the journal record and the commit fact are removed in
+/// one batch (the fact has served its purpose once the caller
+/// itself settles). Idempotent.
 pub async fn confirm_debit(store: &Store, account_id: u32, queue_id: u64) -> SettleOutcome {
     let mut batch = BatchBuilder::new();
     batch.clear(pending_class(account_id, queue_id));
+    batch.clear(committed_class(account_id, queue_id));
     match store.write_batch(&mut batch).await {
         Ok(_) => SettleOutcome::Settled,
         Err(_) => SettleOutcome::StoreUnavailable,
@@ -540,7 +681,9 @@ pub async fn confirm_debit(store: &Store, account_id: u32, queue_id: u64) -> Set
 
 /// Refund a journaled debit: the message was never queued, so the
 /// charge is restored under CAS and the journal record removed in
-/// the same batch. Window counts are restored only into the window
+/// the same batch. If the debit's commit fact exists the message
+/// *was* queued after all, and this settles as a confirmation
+/// instead (R4 / M-02). Window counts are restored only into the window
 /// they were charged against (a window that has since rolled forward
 /// no longer holds the charge); bucket tokens are restored up to
 /// the current tier's capacity. Idempotent.
@@ -554,6 +697,14 @@ pub async fn refund_debit(
         // An exempt tier never debits; just drop any journal record.
         return confirm_debit(store, account_id, queue_id).await;
     };
+    // R4 / M-02 hard invariant: a debit whose commit fact exists
+    // was queued, so it is settled as a confirmation — counters are
+    // never restored for it, whatever path reaches this function.
+    match has_commit_fact(store, account_id, queue_id).await {
+        Ok(true) => return confirm_debit(store, account_id, queue_id).await,
+        Ok(false) => {}
+        Err(()) => return SettleOutcome::StoreUnavailable,
+    }
     let capacity_milli = i64::from(limits.minute_burst) * 1_000;
 
     for _ in 0..MAX_CAS_ATTEMPTS {
@@ -633,19 +784,28 @@ pub async fn refund_debit(
     SettleOutcome::StoreUnavailable
 }
 
-/// Settle every journaled debit of an account against the queue: a
-/// queue id still present in the queue confirms its debit; a missing
-/// one refunds it. Runs before the account's next metered submission
-/// so crash remnants converge without operator action.
+/// Settle every journaled debit of an account against its
+/// persistent commit fact (R4 / M-02): a debit whose commit fact
+/// exists was queued and is confirmed — even if its message has
+/// long been delivered and the queue record deleted. A debit with
+/// no commit fact is refunded only once it cannot still be in
+/// flight (it predates this process, or it is older than the
+/// in-flight grace window); fresher entries are left untouched so a
+/// submission still executing is never settled under itself. Runs
+/// before the account's next metered submission so crash remnants
+/// converge without operator action. `now` is seconds since the
+/// Unix epoch.
 pub async fn reconcile_pending(
     store: &Store,
     account_id: u32,
     tier: SendTier,
+    now: u64,
 ) -> ReconcileReport {
     let mut report = ReconcileReport::default();
     if tier.limits().is_none() {
         return report;
     }
+    let boot = boot_epoch(now);
     let prefix = pending_prefix(account_id);
     let mut end = prefix.clone();
     let last = end.len() - 1;
@@ -680,21 +840,40 @@ pub async fn reconcile_pending(
         return report;
     }
     for queue_id in queue_ids {
-        let queued = store
-            .get_value::<RawValue>(ValueKey::from(ValueClass::Queue(
-                QueueClass::Message(queue_id),
-            )))
-            .await;
-        match queued {
-            Ok(Some(_)) => match confirm_debit(store, account_id, queue_id).await {
-                SettleOutcome::Settled | SettleOutcome::AlreadySettled => report.confirmed += 1,
-                SettleOutcome::StoreUnavailable => report.unsettled += 1,
-            },
-            Ok(None) => match refund_debit(store, account_id, tier, queue_id).await {
-                SettleOutcome::Settled | SettleOutcome::AlreadySettled => report.refunded += 1,
-                SettleOutcome::StoreUnavailable => report.unsettled += 1,
-            },
-            Err(_) => report.unsettled += 1,
+        let pending = match read_pending(store, account_id, queue_id).await {
+            Ok(Some((pending, _))) => pending,
+            // Settled concurrently between the scan and this read.
+            Ok(None) => continue,
+            Err(()) => {
+                report.unsettled += 1;
+                continue;
+            }
+        };
+        let has_fact = match has_commit_fact(store, account_id, queue_id).await {
+            Ok(has_fact) => has_fact,
+            Err(()) => {
+                report.unsettled += 1;
+                continue;
+            }
+        };
+        match settle_decision(has_fact, pending.created_ts, boot, now) {
+            SettleDecision::Confirm => {
+                match confirm_debit(store, account_id, queue_id).await {
+                    SettleOutcome::Settled | SettleOutcome::AlreadySettled => {
+                        report.confirmed += 1
+                    }
+                    SettleOutcome::StoreUnavailable => report.unsettled += 1,
+                }
+            }
+            SettleDecision::Refund => {
+                match refund_debit(store, account_id, tier, queue_id).await {
+                    SettleOutcome::Settled | SettleOutcome::AlreadySettled => {
+                        report.refunded += 1
+                    }
+                    SettleOutcome::StoreUnavailable => report.unsettled += 1,
+                }
+            }
+            SettleDecision::SkipInFlight => report.skipped_inflight += 1,
         }
     }
     report
@@ -743,13 +922,76 @@ mod tests {
             recipients: 7,
             day_index: 20_000,
             hour_index: 480_000,
+            created_ts: 1_700_000_123,
         };
         let bytes = pending.encode();
-        assert_eq!(bytes.len(), PENDING_LEN);
+        assert_eq!(bytes.len(), PENDING_LEN_V2);
         let back = PendingDebit::decode(&bytes).unwrap();
         assert_eq!(back.recipients, 7);
         assert_eq!(back.day_index, 20_000);
+        assert_eq!(back.created_ts, 1_700_000_123);
         assert!(PendingDebit::decode(&bytes[..8]).is_none());
+        // A v1 record (written before R4) still decodes, with a
+        // zero creation time: older than any boot epoch, hence
+        // settleable rather than stranded.
+        let mut v1 = Vec::with_capacity(PENDING_LEN);
+        v1.extend_from_slice(PENDING_MAGIC);
+        v1.extend_from_slice(&7u32.to_be_bytes());
+        v1.extend_from_slice(&20_000u32.to_be_bytes());
+        v1.extend_from_slice(&480_000u32.to_be_bytes());
+        let back = PendingDebit::decode(&v1).unwrap();
+        assert_eq!(back.recipients, 7);
+        assert_eq!(back.created_ts, 0);
+    }
+
+    #[test]
+    fn commit_fact_layout() {
+        let value = commit_fact_value(1_700_000_999);
+        assert_eq!(value.len(), COMMIT_LEN);
+        assert_eq!(&value[0..4], COMMIT_MAGIC);
+        assert_eq!(
+            u64::from_be_bytes(value[4..12].try_into().unwrap()),
+            1_700_000_999
+        );
+    }
+
+    #[test]
+    fn settle_decision_branches() {
+        let boot = 1_700_000_000u64;
+        let now = boot + 60;
+        // A commit fact always confirms — even for a fresh entry,
+        // and even after the queue record is gone (the decision
+        // never looks at the queue).
+        assert_eq!(
+            settle_decision(true, now, boot, now),
+            SettleDecision::Confirm
+        );
+        // No fact, entry from a previous process: refund.
+        assert_eq!(
+            settle_decision(false, boot - 10, boot, now),
+            SettleDecision::Refund
+        );
+        // No fact, legacy v1 entry (created_ts 0): refund.
+        assert_eq!(
+            settle_decision(false, 0, boot, now),
+            SettleDecision::Refund
+        );
+        // No fact, fresh entry from this process: still possibly in
+        // flight — never settled under its own request.
+        assert_eq!(
+            settle_decision(false, now, boot, now),
+            SettleDecision::SkipInFlight
+        );
+        // No fact, entry older than the grace window: refund.
+        assert_eq!(
+            settle_decision(false, boot + 10, boot, boot + 10 + IN_FLIGHT_GRACE_SECS),
+            SettleDecision::Refund
+        );
+        // A clock-skewed future entry is skipped, not refunded.
+        assert_eq!(
+            settle_decision(false, now + 3_600, boot, now),
+            SettleDecision::SkipInFlight
+        );
     }
 
     #[test]

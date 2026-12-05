@@ -1,0 +1,23 @@
+   Compiling librocksdb-sys v0.19.0+11.8.1 (https://github.com/stalwartlabs/rust-rocksdb?branch=stalwart%2F0.25#f6169ca3)
+   Compiling tikv-jemalloc-sys v0.7.1+5.3.1-0-g81034ce1f1373e37dc865038e1bc8eeecf559ce8
+    Checking tikv-jemallocator v0.7.0
+    Checking rocksdb v0.25.0
+    Checking store v1.2.0 (/work/crates/store)
+    Checking coordinator v1.2.0 (/work/crates/coordinator)
+    Checking directory v1.2.0 (/work/crates/directory)
+    Checking common v1.2.0 (/work/crates/common)
+    Checking groupware v1.2.0 (/work/crates/groupware)
+    Checking http_proto v1.2.0 (/work/crates/http-proto)
+    Checking spam-filter v1.2.0 (/work/crates/spam-filter)
+    Checking email v1.2.0 (/work/crates/email)
+    Checking dav v1.2.0 (/work/crates/dav)
+    Checking smtp v1.2.0 (/work/crates/smtp)
+    Checking imap v1.2.0 (/work/crates/imap)
+    Checking managesieve v1.2.0 (/work/crates/managesieve)
+    Checking pop3 v1.2.0 (/work/crates/pop3)
+    Checking exchange v1.2.0 (/work/crates/exchange)
+    Checking services v1.2.0 (/work/crates/services)
+    Checking jmap v1.2.0 (/work/crates/jmap)
+    Checking http v1.2.0 (/work/crates/http)
+    Checking stalwart v1.2.0 (/work/crates/main)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 31m 53s

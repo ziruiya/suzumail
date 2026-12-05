@@ -1034,11 +1034,15 @@ impl<T: SessionStream> Session<T> {
                         .duration_since(SystemTime::UNIX_EPOCH)
                         .map_or(0, |d| d.as_secs());
                     // Settle any journaled debits left behind by a
-                    // crash before metering this submission.
+                    // crash before metering this submission. R4
+                    // (M-02): settlement keys off the persistent
+                    // commit fact, never queue presence, and skips
+                    // entries that may still be in flight.
                     common::send_quota::reconcile_pending(
                         self.server.store(),
                         account_id,
                         tier,
+                        now,
                     )
                     .await;
                     match common::send_quota::check_and_debit(
@@ -1104,6 +1108,9 @@ impl<T: SessionStream> Session<T> {
                     .with_dkim2_verified(dkim2_verified)
                     .with_exploded(sieve_redirected)
                     .with_quotas(quotas)
+                    .with_suzu_quota_commit(
+                        suzu_debit.as_ref().map(|(account_id, _)| *account_id),
+                    )
                     .with_metadata(origin.metadata()),
             )
             .await;

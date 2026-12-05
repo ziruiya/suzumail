@@ -1,0 +1,20 @@
+   Compiling proxy-header v0.1.3
+   Compiling sd-notify v0.5.0
+   Compiling siphasher v1.0.4
+   Compiling imagesize v0.15.0
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 20m 28s
+     Running unittests src/lib.rs (target/debug/build/common/c15de56d14363711/out/common-c15de56d14363711)
+
+running 9 tests
+test send_quota::tests::bucket_refill_exact_over_minutes ... ok
+test send_quota::tests::commit_fact_layout ... ok
+test send_quota::tests::forward_roll_resets_windows ... ok
+test send_quota::tests::pending_roundtrip ... ok
+test send_quota::tests::frozen_table ... ok
+test send_quota::tests::old_clock_never_resets_windows ... ok
+test send_quota::tests::tier_resolution_priority ... ok
+test send_quota::tests::settle_decision_branches ... ok
+test send_quota::tests::state_roundtrip ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
