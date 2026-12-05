@@ -101,6 +101,7 @@ enterprise = ["store/enterprise", "utils/enterprise", "trc/enterprise", "telemet
 foundation = []
 redis = ["store/redis"]
 keep = ["store/keep"]
+suzu-quota-test-hooks = []
 
 [dev-dependencies]
 tokio = { version = "1.54", features = ["full"] }

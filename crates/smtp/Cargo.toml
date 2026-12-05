@@ -54,7 +54,7 @@ mail-auth = { version = "0.16.0", features = ["test"] }
 mail-auth = { version = "0.16.0", features = ["test"] }
 
 [features]
-suzu-quota-test-hooks = []
+suzu-quota-test-hooks = ["common/suzu-quota-test-hooks"]
 enterprise = ["store/enterprise", "utils/enterprise", "directory/enterprise", "common/enterprise", "email/enterprise", "registry/enterprise", "spam-filter/enterprise", "trc/enterprise"]
 
 #[[bench]]

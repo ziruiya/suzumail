@@ -712,6 +712,56 @@ pub async fn confirm_debit(store: &Store, account_id: u32, queue_id: u64) -> Set
     }
 }
 
+/// SuzuMail SALES-08 test hook (feature `suzu-quota-test-hooks`,
+/// never enabled in release candidates): pause inside
+/// `refund_debit` after the commit-fact pre-check and before the
+/// refund batch is built, so the reverse commit/refund race can be
+/// staged deterministically (the refund-side check completes, then
+/// the queue side commits, then the refund batch runs). Only the
+/// first caller pauses when
+/// SUZU_QUOTA_TEST_PAUSE_IN_REFUND_ONCE_FILE names a file; the
+/// token is consumed before sleeping.
+#[cfg(feature = "suzu-quota-test-hooks")]
+fn suzu_quota_test_pause_in_refund() {
+    if let Ok(raw) = std::env::var("SUZU_QUOTA_TEST_PAUSE_IN_REFUND_MS")
+        && let Ok(ms) = raw.parse::<u64>()
+        && ms > 0
+    {
+        if let Ok(path) = std::env::var("SUZU_QUOTA_TEST_PAUSE_IN_REFUND_ONCE_FILE")
+            && std::fs::remove_file(&path).is_err()
+        {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+    }
+}
+
+/// Re-read the commit fact after a refund batch assertion
+/// failure (SALES-08 R5 rework, M-02 residual): the queue side may
+/// have committed after `refund_debit`'s pre-check read the fact
+/// as absent — the reverse race. If the fact now exists, the
+/// debit settles as a confirmation and `Some` carries that
+/// outcome; a store error is likewise terminal
+/// (`Some(StoreUnavailable)`). Only a still-absent fact yields
+/// `None`, leaving the caller to retry its CAS loop.
+async fn settle_if_now_committed(
+    store: &Store,
+    account_id: u32,
+    queue_id: u64,
+) -> Option<SettleOutcome> {
+    match has_commit_fact(store, account_id, queue_id).await {
+        Ok(true) => {
+            #[cfg(feature = "suzu-quota-test-hooks")]
+            eprintln!(
+                "suzu-quota-test: commit fact present on re-read; settling as confirmation (account {account_id} queue {queue_id})"
+            );
+            Some(confirm_debit(store, account_id, queue_id).await)
+        }
+        Ok(false) => None,
+        Err(()) => Some(SettleOutcome::StoreUnavailable),
+    }
+}
+
 /// Refund a journaled debit: the message was never queued, so the
 /// charge is restored under CAS and the journal record removed in
 /// the same batch. If the debit's commit fact exists the message
@@ -719,7 +769,13 @@ pub async fn confirm_debit(store: &Store, account_id: u32, queue_id: u64) -> Set
 /// instead (R4 / M-02). Window counts are restored only into the window
 /// they were charged against (a window that has since rolled forward
 /// no longer holds the charge); bucket tokens are restored up to
-/// the current tier's capacity. Idempotent.
+/// the current tier's capacity. The refund batch also asserts
+/// the commit fact is still absent, closing the reverse race
+/// against a queue commit that lands after the pre-check below
+/// (R5 rework / M-02 residual REFUND_COMMIT_FACT_ATOMIC_ASSERTION):
+/// on assertion failure the fact is re-read, and a now-present
+/// fact settles as a confirmation instead of refunding.
+/// Idempotent.
 pub async fn refund_debit(
     store: &Store,
     account_id: u32,
@@ -738,6 +794,10 @@ pub async fn refund_debit(
         Ok(false) => {}
         Err(()) => return SettleOutcome::StoreUnavailable,
     }
+    // SALES-08 test hook: stage the reverse commit/refund race by
+    // parking here — pre-check done, refund batch not yet built.
+    #[cfg(feature = "suzu-quota-test-hooks")]
+    suzu_quota_test_pause_in_refund();
     let capacity_milli = i64::from(limits.minute_burst) * 1_000;
 
     for _ in 0..MAX_CAS_ATTEMPTS {
@@ -768,11 +828,25 @@ pub async fn refund_debit(
                     pending_class(account_id, queue_id),
                     AssertValue::Hash(store::xxhash_rust::xxh3::xxh3_64(&pending_bytes)),
                 );
+                // SALES-08 R5 rework (M-02 residual): the refund
+                // must not commit if the queue side committed in
+                // the meantime — assert the commit fact is still
+                // absent, atomically with the refund.
+                batch.assert_value(committed_class(account_id, queue_id), ());
                 batch.clear(pending_class(account_id, queue_id));
                 match store.write_batch(&mut batch).await {
                     Ok(_) => return SettleOutcome::Settled,
                     Err(err) => {
                         if err.is_assertion_failure() {
+                            #[cfg(feature = "suzu-quota-test-hooks")]
+                            eprintln!(
+                                "suzu-quota-test: refund batch assertion failure (account {account_id} queue {queue_id}); re-reading commit fact"
+                            );
+                            if let Some(outcome) =
+                                settle_if_now_committed(store, account_id, queue_id).await
+                            {
+                                return outcome;
+                            }
                             continue;
                         }
                         return SettleOutcome::StoreUnavailable;
@@ -802,12 +876,26 @@ pub async fn refund_debit(
             pending_class(account_id, queue_id),
             AssertValue::Hash(store::xxhash_rust::xxh3::xxh3_64(&pending_bytes)),
         );
+        // SALES-08 R5 rework (M-02 residual): as in the cleanup
+        // path above, the refund must not commit if the queue side
+        // committed in the meantime — assert the commit fact is
+        // still absent, atomically with the refund.
+        batch.assert_value(committed_class(account_id, queue_id), ());
         batch.set(class(account_id), state.encode());
         batch.clear(pending_class(account_id, queue_id));
         match store.write_batch(&mut batch).await {
             Ok(_) => return SettleOutcome::Settled,
             Err(err) => {
                 if err.is_assertion_failure() {
+                    #[cfg(feature = "suzu-quota-test-hooks")]
+                    eprintln!(
+                        "suzu-quota-test: refund batch assertion failure (account {account_id} queue {queue_id}); re-reading commit fact"
+                    );
+                    if let Some(outcome) =
+                        settle_if_now_committed(store, account_id, queue_id).await
+                    {
+                        return outcome;
+                    }
                     continue;
                 }
                 return SettleOutcome::StoreUnavailable;
