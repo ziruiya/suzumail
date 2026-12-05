@@ -132,3 +132,18 @@ the R3 matrix stands as accepted and was not re-run:
   `crash4.py` (crash driver, incl. `setpeerquota`),
   `matrix3.py` / `app_runner.py` / `probe.py` / `probeh.py`
   (main-stack drivers, unchanged from R3 except host names).
+
+## Supplement (R5): the 300-second in-flight boundary
+
+Dots residual M-02 question on this package — a submission still
+
+## Supplement (R5): the 300-second in-flight boundary
+
+Dot's residual M-02 question on this package — a submission still
+in flight past the 300 s grace, refunded by reconcile, then
+succeeding anyway — is answered in `sales/evidence/sales08-r4b/`:
+the gap was real on this R4 code (reproduced live), and is closed
+by code commit `29b782c` / image
+`suzumail/stalwart:1.2.0-sales08r5` (journal-hash assertion inside
+the queue batch). See `sales/evidence/sales08-r4b/INDEX.md` for the
+full mapping.

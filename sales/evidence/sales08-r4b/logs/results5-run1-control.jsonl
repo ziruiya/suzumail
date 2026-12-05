@@ -1,0 +1,4 @@
+{"cell": "gapC.e1.a-inflight-journaled", "status": "PASS", "detail": "A debited and journaled (queue_id=344360773390172160), no commit fact, day_count=1; A held in debit->queue window"}
+{"cell": "gapC.e2.refunded-while-inflight", "status": "PASS", "detail": "B's reconcile refunded A's journal (A's pending key gone) while A still in flight; day_count=1 (B only); pending rows=1"}
+{"cell": "gapC.e3.gap-reproduced", "status": "FAIL", "detail": "control did not reproduce the gap (A result: {\"ok\": false, \"code\": -1, \"text\": \"SMTPServerDisconnected: Connection unexpectedly closed: The read operation timed out\"}; subjects: {\"subjects\": []})"}
+{"cell": "gapC.e4.two-sent-one-charged", "status": "FAIL", "detail": "unexpected control final state (see gapC-dump-E4.txt)"}

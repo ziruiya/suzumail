@@ -1,0 +1,9 @@
+{"cell": "gapC.e1.a-inflight-journaled", "status": "PASS", "detail": "A debited and journaled (queue_id=344362084967907328), no commit fact, day_count=1; A held in debit->queue window"}
+{"cell": "gapC.e2.refunded-while-inflight", "status": "PASS", "detail": "B's reconcile refunded A's journal (A's pending key gone) while A still in flight; day_count=1 (B only); pending rows=1"}
+{"cell": "gapC.e3.gap-reproduced", "status": "PASS", "detail": "R4 code: A accepted (250) AND delivered to the local mailbox AFTER its debit was refunded -> refunded-and-sent, exactly Dot's 300s case"}
+{"cell": "gapC.e4.two-sent-one-charged", "status": "PASS", "detail": "control final: A and B both accepted and delivered, day_count=1 (only B charged), no journal rows left"}
+{"cell": "gapF.e1.a-inflight-journaled", "status": "PASS", "detail": "A debited and journaled (queue_id=344379672775098368), no commit fact, day_count=1; A held in debit->queue window"}
+{"cell": "gapF.e2.refunded-while-inflight", "status": "PASS", "detail": "B's reconcile refunded A's journal (A's pending key gone) while A still in flight; day_count=1 (B only); pending rows=0"}
+{"cell": "gapF.e3.late-queue-refused", "status": "PASS", "detail": "R5 code: A's late queue batch failed the journal assertion -> SMTP 451, message NOT delivered, refund stands"}
+{"cell": "gapF.e3b.state-clean-after-refusal", "status": "PASS", "detail": "after refusal: day_count=1 (B only), no pending journal, no commit fact"}
+{"cell": "gapF.e4.retry-charged-once", "status": "PASS", "detail": "fresh retry of A accepted, delivered, charged exactly once: day_count=2 (B + retry), no journal rows left"}

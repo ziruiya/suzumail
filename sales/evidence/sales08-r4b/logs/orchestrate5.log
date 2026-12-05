@@ -1,0 +1,54 @@
+95796ad16470583dd922227e82809e391675177ba7381b44160c9b8f201c8c4e
+[orch5 C] hooks ready after 1x2s
+[orch5 C] T0=1796484010 A starts (pause 330000ms)
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499023, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796484012, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344360773390172160'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499023, 'created_ts': 1796484012, 'layout': 'v2'}
+[orch5 C] B starts at T0+315s
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499023, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796484328, 'refill_rem': 20}
+table=u key=b'suzu-send-quota:pending:1:344361436237005312'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499023, 'created_ts': 1796484328, 'layout': 'v2'}
+[orch5 C] A result: {"ok": false, "code": -1, "text": "SMTPServerDisconnected: Connection unexpectedly closed: The read operation timed out"}
+[orch5 C] B result: {"ok": false, "code": -1, "text": "SMTPServerDisconnected: Connection unexpectedly closed: The read operation timed out"}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499023, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796484328, 'refill_rem': 20}
+table=u key=b'suzu-send-quota:pending:1:344361436237005312'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499023, 'created_ts': 1796484328, 'layout': 'v2'}
+[orch5 C] CELL C DONE
+79303fbcd2d37b16248b4df4421232a54645e50ba607b4a7c8f9a33013ce0299
+[orch5 C] hooks ready after 1x2s
+[orch5 C] T0=1796484634 A starts (pause 330000ms)
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499023, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796484637, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344362084967907328'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499023, 'created_ts': 1796484637, 'layout': 'v2'}
+[orch5 C] B starts at T0+315s
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499023, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796484952, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344362744924865024'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499023, 'created_ts': 1796484952, 'layout': 'v2'}
+[orch5 C] A result: {"ok": true, "code": 250, "text": "accepted"}
+[orch5 C] B result: {"ok": true, "code": 250, "text": "accepted"}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499023, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796484952, 'refill_rem': 0}
+[orch5 C] CELL C DONE
+7550516575eee36ec203e1b20f9c0198381e32da9df4547ff840571aa4d89ed5
+[orch5 F] hooks ready after 2x2s
+[orch5 F] T0=1796493023 A starts (pause 330000ms)
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499025, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796493024, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344379672775098368'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499025, 'created_ts': 1796493024, 'layout': 'v2'}
+[orch5 F] B starts at T0+315s
+[orch5 F] B result: {"ok": true, "code": 250, "text": "accepted"}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499025, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796493338, 'refill_rem': 40}
+[orch5 F] A result: {"ok": false, "code": 451, "text": "4.3.5 Unable to accept message at this time."}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499025, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796493338, 'refill_rem': 40}
+[orch5 F] retry result: {"ok": true, "code": 250, "text": "accepted"}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 2, 'hour_index': 499025, 'hour_count': 2, 'bucket_milli': 19000, 'bucket_ts': 1796493373, 'refill_rem': 20}
+[orch5 F] CELL F DONE

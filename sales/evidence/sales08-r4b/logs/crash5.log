@@ -1,0 +1,10 @@
+{"setup": "ok", "domain": "s08.local"}
+{"subjects": []}
+{"subjects": ["GAPC-A"]}
+{"setup": "ok", "domain": "s08.local"}
+{"subjects": ["GAPC-A"]}
+{"subjects": ["GAPC-A", "GAPC-B"]}
+{"setup": "ok", "domain": "s08.local"}
+{"subjects": ["GAPF-B"]}
+{"ok": true, "code": 250, "text": "accepted"}
+{"subjects": ["GAPF-B", "GAPF-A-RETRY"]}
