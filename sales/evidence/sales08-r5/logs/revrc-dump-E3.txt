@@ -1,0 +1,6 @@
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499029, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796507341, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344409697085816832'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499029, 'created_ts': 1796507341, 'layout': 'v2'}
+table=u key=b'suzu-send-quota:committed:1:344409697085816832'
+  committed: {'committed_ts': 1796507741}

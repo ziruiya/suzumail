@@ -1,0 +1,7 @@
+[orch6 rc] hooks ready after 2x2s
+[orch6 rc] T0=1796507340 A starts (after-debit pause 400s)
+[orch6 rc] B starts at T0+320s (A journal aged >300s); B will park inside refund_debit
+[orch6 rc] after-queue one-shot token re-armed at T0+390s; A resumes ~T0+404 and will park after queueing
+[orch6 rc] B result: {"ok": true, "code": 250, "text": "accepted"}
+[orch6 rc] A result: {"ok": true, "code": 250, "text": "accepted"}
+[orch6 rc] CELL rc DONE

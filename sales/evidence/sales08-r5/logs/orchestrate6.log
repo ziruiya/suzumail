@@ -1,0 +1,56 @@
+32c2bfcfac38042c9d7226245a9d3117a4ca0315744eef3fbba1f502da778281
+[orch6 rc] FAILED to become ready
+9fc723bc75759a4987091d617194efdbce11146d551a7480d325ae9b7bb9cfbd
+[orch6 rc] hooks ready after 2x2s
+[orch6 rc] T0=1796507340 A starts (after-debit pause 400s)
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499029, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796507341, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344409697085816832'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499029, 'created_ts': 1796507341, 'layout': 'v2'}
+[orch6 rc] B starts at T0+320s (A journal aged >300s); B will park inside refund_debit
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499029, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796507341, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344409697085816832'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499029, 'created_ts': 1796507341, 'layout': 'v2'}
+[orch6 rc] after-queue one-shot token re-armed at T0+390s; A resumes ~T0+404 and will park after queueing
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499029, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796507341, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344409697085816832'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499029, 'created_ts': 1796507341, 'layout': 'v2'}
+table=u key=b'suzu-send-quota:committed:1:344409697085816832'
+  committed: {'committed_ts': 1796507741}
+[orch6 rc] B result: {"ok": true, "code": 250, "text": "accepted"}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499029, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796507662, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:committed:1:344409697085816832'
+  committed: {'committed_ts': 1796507741}
+[orch6 rc] A result: {"ok": true, "code": 250, "text": "accepted"}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499029, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796507662, 'refill_rem': 0}
+[orch6 rc] CELL rc DONE
+f12c8a8d74636d92752f0dd7c75091400c226b9f4283e8d03864968d695b4587
+[orch6 rf] hooks ready after 2x2s
+[orch6 rf] T0=1796508082 A starts (after-debit pause 400s)
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499030, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796508083, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344411253726248960'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499030, 'created_ts': 1796508083, 'layout': 'v2'}
+[orch6 rf] B starts at T0+320s (A journal aged >300s); B will park inside refund_debit
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499030, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796508083, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344411253726248960'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499030, 'created_ts': 1796508083, 'layout': 'v2'}
+[orch6 rf] after-queue one-shot token re-armed at T0+390s; A resumes ~T0+404 and will park after queueing
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499030, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796508083, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344411253726248960'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499030, 'created_ts': 1796508083, 'layout': 'v2'}
+table=u key=b'suzu-send-quota:committed:1:344411253726248960'
+  committed: {'committed_ts': 1796508483}
+[orch6 rf] B result: {"ok": true, "code": 250, "text": "accepted"}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 2, 'hour_index': 499030, 'hour_count': 2, 'bucket_milli': 19000, 'bucket_ts': 1796508402, 'refill_rem': 20}
+[orch6 rf] A result: {"ok": true, "code": 250, "text": "accepted"}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 2, 'hour_index': 499030, 'hour_count': 2, 'bucket_milli': 19000, 'bucket_ts': 1796508402, 'refill_rem': 20}
+[orch6 rf] CELL rf DONE

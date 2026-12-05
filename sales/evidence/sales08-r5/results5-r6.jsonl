@@ -1,0 +1,5 @@
+{"cell": "gapF.e1.a-inflight-journaled", "status": "PASS", "detail": "A debited and journaled (queue_id=344412744136523776), no commit fact, day_count=1; A held in debit->queue window"}
+{"cell": "gapF.e2.refunded-while-inflight", "status": "PASS", "detail": "B's reconcile refunded A's journal (A's pending key gone) while A still in flight; day_count=1 (B only); pending rows=0"}
+{"cell": "gapF.e3.late-queue-refused", "status": "PASS", "detail": "R5 code: A's late queue batch failed the journal assertion -> SMTP 451, message NOT delivered, refund stands"}
+{"cell": "gapF.e3b.state-clean-after-refusal", "status": "PASS", "detail": "after refusal: day_count=1 (B only), no pending journal, no commit fact"}
+{"cell": "gapF.e4.retry-charged-once", "status": "PASS", "detail": "fresh retry of A accepted, delivered, charged exactly once: day_count=2 (B + retry), no journal rows left"}

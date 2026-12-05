@@ -1,0 +1,18 @@
+29785bdcc6d7d2fe19ca7846c25e3dba4027d0f7dc4ef1df45d61469c4d85eaa
+[orch5 F] hooks ready after 2x2s
+[orch5 F] T0=1796508793 A starts (pause 330000ms)
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499030, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796508794, 'refill_rem': 0}
+table=u key=b'suzu-send-quota:pending:1:344412744136523776'
+  pending: {'recipients': 1, 'day_index': 20792, 'hour_index': 499030, 'created_ts': 1796508794, 'layout': 'v2'}
+[orch5 F] B starts at T0+315s
+[orch5 F] B result: {"ok": true, "code": 250, "text": "accepted"}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499030, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796509109, 'refill_rem': 0}
+[orch5 F] A result: {"ok": false, "code": 451, "text": "4.3.5 Unable to accept message at this time."}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 1, 'hour_index': 499030, 'hour_count': 1, 'bucket_milli': 19000, 'bucket_ts': 1796509109, 'refill_rem': 0}
+[orch5 F] retry result: {"ok": true, "code": 250, "text": "accepted"}
+table=u key=b'suzu-send-quota:v1:1'
+  state: {'magic': b'SQ1\x00', 'day_index': 20792, 'day_count': 2, 'hour_index': 499030, 'hour_count': 2, 'bucket_milli': 19000, 'bucket_ts': 1796509142, 'refill_rem': 0}
+[orch5 F] CELL F DONE

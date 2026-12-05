@@ -1,0 +1,18 @@
+   Compiling common v1.2.0 (/work/crates/common)
+   Compiling groupware v1.2.0 (/work/crates/groupware)
+   Compiling http_proto v1.2.0 (/work/crates/http-proto)
+   Compiling spam-filter v1.2.0 (/work/crates/spam-filter)
+   Compiling email v1.2.0 (/work/crates/email)
+   Compiling dav v1.2.0 (/work/crates/dav)
+   Compiling smtp v1.2.0 (/work/crates/smtp)
+   Compiling managesieve v1.2.0 (/work/crates/managesieve)
+   Compiling pop3 v1.2.0 (/work/crates/pop3)
+   Compiling imap v1.2.0 (/work/crates/imap)
+   Compiling exchange v1.2.0 (/work/crates/exchange)
+   Compiling services v1.2.0 (/work/crates/services)
+   Compiling jmap v1.2.0 (/work/crates/jmap)
+   Compiling http v1.2.0 (/work/crates/http)
+   Compiling stalwart v1.2.0 (/work/crates/main)
+    Finished `release` profile [optimized] target(s) in 50m 21s
+BUILD_EXIT=0
+137e555cac9f056dcd4424f16d8f72e4ee271d8df70665bfbdc662ca24b3bb23  /s08e/stalwart-hooks-bin-r6

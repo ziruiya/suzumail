@@ -1,0 +1,17 @@
+   Compiling common v1.2.0 (/work/crates/common)
+    Checking groupware v1.2.0 (/work/crates/groupware)
+    Checking http_proto v1.2.0 (/work/crates/http-proto)
+    Checking spam-filter v1.2.0 (/work/crates/spam-filter)
+    Checking email v1.2.0 (/work/crates/email)
+    Checking dav v1.2.0 (/work/crates/dav)
+    Checking smtp v1.2.0 (/work/crates/smtp)
+    Checking imap v1.2.0 (/work/crates/imap)
+    Checking managesieve v1.2.0 (/work/crates/managesieve)
+    Checking pop3 v1.2.0 (/work/crates/pop3)
+    Checking exchange v1.2.0 (/work/crates/exchange)
+    Checking services v1.2.0 (/work/crates/services)
+    Checking jmap v1.2.0 (/work/crates/jmap)
+    Checking http v1.2.0 (/work/crates/http)
+    Checking stalwart v1.2.0 (/work/crates/main)
+    Finished `release` profile [optimized] target(s) in 5m 11s
+CHECK_EXIT=0

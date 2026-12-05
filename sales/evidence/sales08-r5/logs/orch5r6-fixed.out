@@ -1,0 +1,7 @@
+[orch5 F] hooks ready after 2x2s
+[orch5 F] T0=1796508793 A starts (pause 330000ms)
+[orch5 F] B starts at T0+315s
+[orch5 F] B result: {"ok": true, "code": 250, "text": "accepted"}
+[orch5 F] A result: {"ok": false, "code": 451, "text": "4.3.5 Unable to accept message at this time."}
+[orch5 F] retry result: {"ok": true, "code": 250, "text": "accepted"}
+[orch5 F] CELL F DONE

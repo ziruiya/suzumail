@@ -1,0 +1,11 @@
+{"cell": "revrc.e1.a-inflight-journaled", "status": "PASS", "detail": "A debited and journaled, no commit fact, day_count=1; A held in debit->queue window"}
+{"cell": "revrc.e2.b-parked-in-refund", "status": "PASS", "detail": "B passed the commit-fact pre-check and is parked inside refund_debit: A journal untouched, no commit fact, day_count=1"}
+{"cell": "revrc.e3.journal-and-fact-coexist", "status": "PASS", "detail": "A queued while B parked in refund: journal AND commit fact both present, day_count=1 \u2014 the reverse-race window is staged"}
+{"cell": "revrc.e4.refund-after-commit", "status": "PASS", "detail": "CONTROL (pre-fix): B's refund batch committed after A queued \u2014 A journal cleared by refund, counters restored (day_count=1 = B only after B's own debit), A commit fact still awaiting A's confirm"}
+{"cell": "revrc.e5.race-reproduced", "status": "PASS", "detail": "CONTROL final: A accepted (250) and DELIVERED although its debit was refunded \u2014 day_count=1 (only B charged); the reverse race Dot described is reproduced on pre-fix code"}
+{"cell": "revrf.e1.a-inflight-journaled", "status": "PASS", "detail": "A debited and journaled, no commit fact, day_count=1; A held in debit->queue window"}
+{"cell": "revrf.e2.b-parked-in-refund", "status": "PASS", "detail": "B passed the commit-fact pre-check and is parked inside refund_debit: A journal untouched, no commit fact, day_count=1"}
+{"cell": "revrf.e3.journal-and-fact-coexist", "status": "PASS", "detail": "A queued while B parked in refund: journal AND commit fact both present, day_count=1 \u2014 the reverse-race window is staged"}
+{"cell": "revrf.e4.refund-blocked-confirm", "status": "PASS", "detail": "FIXED: B's refund batch failed the commit-fact assertion; B re-read the fact and settled A via the confirm path \u2014 counters NOT restored (day_count=2 = A + B), A journal+fact cleared by confirm"}
+{"cell": "revrf.e4b.assertion-log-evidence", "status": "PASS", "detail": "server log shows the refund batch assertion failure, the commit-fact re-read and the conversion to the confirm path"}
+{"cell": "revrf.e5.settled-as-committed", "status": "PASS", "detail": "FIXED final: A and B both accepted and delivered, day_count=2 (both charged exactly once), no journal or commit-fact rows left"}
