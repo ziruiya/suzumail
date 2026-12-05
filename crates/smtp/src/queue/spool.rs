@@ -425,7 +425,11 @@ pub(crate) struct QueueParams<'x, 'y> {
     /// metered submission's pending debit, the account whose debit
     /// it is. `queue()` then writes the persistent commit fact for
     /// (account, queue_id) in the same batch as the queue record.
-    pub suzu_quota_commit: Option<u32>,
+    /// SALES-08 R5 (M-02): the second element is the xxh3 hash of
+    /// the pending-debit journal record captured at debit time;
+    /// `queue()` asserts it in the same batch, so a debit that
+    /// reconciliation has already refunded can no longer queue.
+    pub suzu_quota_commit: Option<(u32, u64)>,
 }
 
 impl MessageWrapper {
@@ -718,7 +722,20 @@ impl MessageWrapper {
         // fact exists if and only if the queue record was committed
         // — and it survives the queue record's later deletion, which
         // is what quota settlement keys off (never queue presence).
-        if let Some(account_id) = suzu_quota_commit {
+        if let Some((account_id, journal_hash)) = suzu_quota_commit {
+            // SALES-08 R5 (M-02): the journal record this queueing
+            // settles must still exist, byte for byte. If
+            // reconciliation already refunded the debit — the entry
+            // aged past the in-flight grace window while this
+            // submission was still executing — the assertion fails,
+            // the whole batch (queue record and commit fact
+            // included) is rejected, and the submission is refused
+            // with a retryable failure instead of being sent for
+            // free.
+            batch.assert_value(
+                common::send_quota::pending_class(account_id, self.queue_id),
+                AssertValue::Hash(journal_hash),
+            );
             batch.set(
                 common::send_quota::committed_class(account_id, self.queue_id),
                 common::send_quota::commit_fact_value(now),
@@ -1386,9 +1403,11 @@ impl<'x, 'y> QueueParams<'x, 'y> {
     /// SuzuMail SALES-08 R4 (M-02): mark this queueing as the
     /// settlement point of a metered submission's pending debit for
     /// the given account, so `queue()` writes the persistent commit
-    /// fact in the same batch as the queue record.
-    pub fn with_suzu_quota_commit(mut self, account_id: Option<u32>) -> Self {
-        self.suzu_quota_commit = account_id;
+    /// fact in the same batch as the queue record. SALES-08 R5
+    /// (M-02): the tuple also carries the journal record's hash,
+    /// which `queue()` asserts in the same batch.
+    pub fn with_suzu_quota_commit(mut self, commit: Option<(u32, u64)>) -> Self {
+        self.suzu_quota_commit = commit;
         self
     }
 

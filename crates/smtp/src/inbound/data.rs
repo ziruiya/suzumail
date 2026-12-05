@@ -97,6 +97,16 @@ fn suzu_quota_test_pause(env_key: &str) {
         && let Ok(ms) = raw.parse::<u64>()
         && ms > 0
     {
+        // SALES-08 R5 cell support: when
+        // SUZU_QUOTA_TEST_PAUSE_ONCE_FILE names a file, only the
+        // first caller pauses — the token is consumed before
+        // sleeping, so a concurrent submission proceeds (exactly
+        // one in-flight submission while another one reconciles).
+        if let Ok(path) = std::env::var("SUZU_QUOTA_TEST_PAUSE_ONCE_FILE")
+            && std::fs::remove_file(&path).is_err()
+        {
+            return;
+        }
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
 }
@@ -991,6 +1001,9 @@ impl<T: SessionStream> Session<T> {
         // SALES-08 R3 (M-02): set when this submission journaled a
         // pending debit; settled against the queue outcome below.
         let mut suzu_debit: Option<(u32, common::send_quota::SendTier)> = None;
+        // SALES-08 R5 (M-02): journal hash captured at debit time,
+        // asserted by the queue batch (see spool.rs).
+        let mut suzu_journal: Option<(u32, u64)> = None;
         match self.suzu_quota_subject(origin).await {
             SuzuQuotaSubject::Unresolvable => {
                 return (b"451 4.3.5 Sending quota could not be verified, please retry later.\r\n"[..])
@@ -1058,6 +1071,34 @@ impl<T: SessionStream> Session<T> {
                         common::send_quota::DebitOutcome::Allowed => {
                             if external_recipients > 0 {
                                 suzu_debit = Some((account_id, tier));
+                                // SALES-08 R5 (M-02): capture the
+                                // journal record's hash for the
+                                // queue batch assertion. If the
+                                // record cannot be read back, fail
+                                // closed: refund the debit and
+                                // reject — never queue unasserted.
+                                match common::send_quota::journal_hash(
+                                    self.server.store(),
+                                    account_id,
+                                    queue_id,
+                                )
+                                .await
+                                {
+                                    Ok(Some(hash)) => {
+                                        suzu_journal = Some((account_id, hash));
+                                    }
+                                    _ => {
+                                        common::send_quota::refund_debit(
+                                            self.server.store(),
+                                            account_id,
+                                            tier,
+                                            queue_id,
+                                        )
+                                        .await;
+                                        return (b"451 4.3.5 Sending quota could not be verified, please retry later.\r\n"[..])
+                                            .into();
+                                    }
+                                }
                             }
                             #[cfg(feature = "suzu-quota-test-hooks")]
                             suzu_quota_test_pause(
@@ -1108,9 +1149,7 @@ impl<T: SessionStream> Session<T> {
                     .with_dkim2_verified(dkim2_verified)
                     .with_exploded(sieve_redirected)
                     .with_quotas(quotas)
-                    .with_suzu_quota_commit(
-                        suzu_debit.as_ref().map(|(account_id, _)| *account_id),
-                    )
+                    .with_suzu_quota_commit(suzu_journal)
                     .with_metadata(origin.metadata()),
             )
             .await;

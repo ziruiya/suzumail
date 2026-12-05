@@ -53,6 +53,15 @@
 //! `refund_debit` likewise refuses to restore counters for a debit
 //! whose commit fact exists — a committed debit is never refunded.
 //!
+//! SALES-08 R5 (M-02): the grace window is a heuristic, not a
+//! guarantee — a submission can still be executing when its entry
+//! ages past it, and reconciliation will then refund the entry
+//! under it. The queue layer therefore asserts the journal
+//! record's exact bytes inside the queue batch itself (see
+//! `journal_hash` and `MessageWrapper::queue`): if the record is
+//! gone or changed, the batch fails and nothing is queued. A
+//! refunded debit can never turn into a sent message.
+//!
 //! Fixed windows only ever roll *forward*: a submission carrying an
 //! older clock value never resets a stored window (R3 / M-02) — its
 //! recipients are charged against the stored window instead.
@@ -389,6 +398,30 @@ async fn has_commit_fact(
     }
 }
 
+/// Hash of the raw journal record for one pending debit (R5 /
+/// M-02). The caller captures this right after `check_and_debit`
+/// and the queue layer asserts it inside the queue batch
+/// (`AssertValue::Hash`), so the batch commits only if the journal
+/// record still exists byte for byte. `Ok(None)` when no journal
+/// record exists; `Err` on a store failure (callers fail closed).
+pub async fn journal_hash(
+    store: &Store,
+    account_id: u32,
+    queue_id: u64,
+) -> Result<Option<u64>, ()> {
+    match store
+        .get_value::<RawValue>(AnyKey {
+            subspace: Subspace::System,
+            key: pending_key(account_id, queue_id),
+        })
+        .await
+    {
+        Ok(Some(raw)) => Ok(Some(store::xxhash_rust::xxh3::xxh3_64(&raw.0))),
+        Ok(None) => Ok(None),
+        Err(_) => Err(()),
+    }
+}
+
 /// How reconciliation must settle one journaled debit (R4 / M-02).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SettleDecision {
@@ -439,7 +472,7 @@ fn pending_key(account_id: u32, queue_id: u64) -> Vec<u8> {
     format!("suzu-send-quota:pending:{account_id}:{queue_id}").into_bytes()
 }
 
-fn pending_class(account_id: u32, queue_id: u64) -> ValueClass {
+pub fn pending_class(account_id: u32, queue_id: u64) -> ValueClass {
     ValueClass::Any(AnyClass {
         subspace: Subspace::System,
         key: pending_key(account_id, queue_id),
