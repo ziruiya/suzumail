@@ -1,0 +1,8 @@
+2026/12/05-23:41:44.689773 1 MANIFEST file:  MANIFEST-001827 size: 14037 Bytes
+2026/12/05-23:41:44.690085 1 [db/version_set.cc:6562] Recovering from manifest file: /var/lib/stalwart/MANIFEST-001827
+2026/12/05-23:41:44.725505 1 [db/version_set.cc:6613] Recovered from manifest file:/var/lib/stalwart/MANIFEST-001827 succeeded,manifest_file_number is 1827, next_file_number is 1842, last_sequence is 20326, log_number is 1802,prev_log_number is 0,max_column_family is 26,min_log_number_to_keep is 1802
+2026/12/05-23:41:44.725764 1 [db/db_impl/db_impl_open.cc:1428] Recovering log #1826 mode 2
+2026/12/05-23:41:44.821654 1 [file/delete_scheduler.cc:71] Deleted file /var/lib/stalwart//001826.log immediately, rate_bytes_per_sec 0, total_trash_size 0, total_size 1555065, max_trash_db_ratio 0.250000
+2026/12/05-23:41:44.829383 16 [file/delete_scheduler.cc:71] Deleted file /var/lib/stalwart//001745.sst immediately, rate_bytes_per_sec 0, total_trash_size 0, total_size 1560153, max_trash_db_ratio 0.250000
+2026/12/05-23:41:44.829426 16 [file/delete_scheduler.cc:71] Deleted file /var/lib/stalwart//001762.sst immediately, rate_bytes_per_sec 0, total_trash_size 0, total_size 1555199, max_trash_db_ratio 0.250000
+2026/12/05-23:41:44.829466 16 [file/delete_scheduler.cc:71] Deleted file /var/lib/stalwart//001790.sst immediately, rate_bytes_per_sec 0, total_trash_size 0, total_size 1553617, max_trash_db_ratio 0.250000

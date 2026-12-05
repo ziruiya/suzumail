@@ -1,0 +1,2 @@
+BANNER 250
+SMTP_FAIL SMTPDataError (451, b'4.3.5 Unable to accept message at this time.')

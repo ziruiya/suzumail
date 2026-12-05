@@ -1,0 +1,3 @@
+/api/v1/queue 404 b'{"type":"about:blank","status":404,"title":"Not Found","detail":"The requested resource does not exist on this server."}'
+/api/v1/queue/messages 404 b'{"type":"about:blank","status":404,"title":"Not Found","detail":"The requested resource does not exist on this server."}'
+/api/v1/management/queue 404 b'{"type":"about:blank","status":404,"title":"Not Found","detail":"The requested resource does not exist on this server."}'

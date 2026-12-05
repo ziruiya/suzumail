@@ -1,0 +1,2 @@
+QUEUE_TRY x:Queue/query 200 {"methodResponses":[["error",{"type":"unknownMethod","description":"x:Queue/query"},"qq"]],"sessionState":"ec550fd6"}
+QUEUE_TRY x:QueueMessage/query 200 {"methodResponses":[["error",{"type":"unknownMethod","description":"x:QueueMessage/query"},"qq"]],"sessionState":"ec550fd6"}

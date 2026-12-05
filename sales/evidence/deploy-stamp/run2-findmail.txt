@@ -1,0 +1,2 @@
+EMAIL_QUERY 200 {"methodResponses":[["Email/query",{"accountId":"b","queryState":"sjy","canCalculateChanges":true,"position":0,"ids":["i2aaaach"]},"eq"]],"sessionState":"ec550fd6"}
+EMAIL_GET 200 {"methodResponses":[["Email/get",{"accountId":"b","state":"sjy","list":[{"subject":"STAMPTEST-20261206-R1","receivedAt":"2026-12-05T23:41:32Z","mailboxIds":{"a":true},"id":"i2aaaach"}],"notFound":[]},"eg"]],"sessionState":"ec550fd6"}

@@ -1,0 +1,3 @@
+INBOX_QUERY 200 {"methodResponses":[["Mailbox/query",{"accountId":"b","queryState":"sju","canCalculateChanges":true,"position":0,"ids":["a"]},"mq"]],"sessionState":"a8084c71"}
+UPLOAD_OK blobId= edmzwfafvoagjyygole9clhu2wmpe9hwcgi97kipkaic19wfr70voan299jnqbq size= 174
+IMPORT 200 {"methodResponses":[["Email/import",{"accountId":"b","oldState":"sju","newState":"sjy","created":{"c1":{"id":"i2aaaach","threadId":"ch","blobId":"cdmzwfafvoagjyygole9clhu2wmpe9hwcgi97kipkaic19wfr70voaiai2","size":174}}},"imp"]],"sessionState":"a8084c71"}
