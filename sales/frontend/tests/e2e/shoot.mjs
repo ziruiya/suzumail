@@ -113,29 +113,8 @@ async function main() {
     await shot(page, `checkout-password-mismatch-${suffix}`);
     await page.fill("#pw2", "correct-horse-42");
 
-    // ---- 购买页：恢复邮箱验证（发送→读测试邮箱→回跳确认）
+    // ---- 购买页：恢复邮箱只填不验（2026-12-06 改令：验证后移至开通后）
     await page.fill("#recovery-email", "buyer@example.com");
-    await page.click("text=发送验证");
-    await page.waitForSelector(".notice.neutral", { timeout: 8000 });
-    await shot(page, `checkout-verify-sent-${suffix}`);
-    await sleep(1500); // 等 worker 发信落 mailbox
-    const vtoken = latestToken((m) => m.payload && m.payload.email === "buyer@example.com");
-    if (!vtoken) throw new Error("未在测试邮箱找到验证令牌");
-    await page.goto(`${BASE}/verify-recovery?token=${vtoken}`, { waitUntil: "networkidle" });
-    await page.waitForFunction(
-      () => document.body.textContent.includes("已验证"),
-      { timeout: 8000 }
-    );
-    await shot(page, `verify-ok-${suffix}`);
-    await page.click("button:has-text(\"返回购买页\")");
-    await page.waitForURL("**/checkout**");
-    await page.waitForFunction(
-      () => document.body.textContent.includes("已验证"),
-      { timeout: 8000 }
-    );
-    // 验证回跳后页面重挂载，密码需重新输入（与真实用户同路径）
-    await page.fill("#pw1", "correct-horse-42");
-    await page.fill("#pw2", "correct-horse-42");
     await page.click(".agree-row input");
     // 付款按钮须处于可付款状态才作「可付款」实证（R2 抽查意见）
     await page.waitForFunction(
@@ -164,6 +143,27 @@ async function main() {
       { timeout: 30000 }
     );
     await shot(page, `result-active-${suffix}`);
+
+    // ---- 找回密码：恢复邮箱未确认时明示先确认（2026-12-06 改令）
+    await page.goto(BASE + "/forgot-password", { waitUntil: "networkidle" });
+    await page.fill("#forgot-address", ADDR);
+    await page.click(".auth-col .btn-primary");
+    await page.waitForFunction(
+      () => document.body.textContent.includes("尚未确认"),
+      { timeout: 8000 }
+    );
+    await shot(page, `forgot-unverified-${suffix}`);
+
+    // ---- 恢复邮箱确认：开通时签发的验证信链接落到确认成功页
+    await sleep(1500); // 等 worker 发信落 mailbox
+    const vtoken = latestToken((m) => m.payload && m.payload.email === "buyer@example.com");
+    if (!vtoken) throw new Error("未在测试邮箱找到验证令牌");
+    await page.goto(`${BASE}/verify-recovery#token=${vtoken}`, { waitUntil: "networkidle" });
+    await page.waitForFunction(
+      () => document.body.textContent.includes("已确认"),
+      { timeout: 8000 }
+    );
+    await shot(page, `verify-ok-${suffix}`);
 
     // ---- 找回密码：默认/统一返回
     await page.goto(BASE + "/forgot-password", { waitUntil: "networkidle" });

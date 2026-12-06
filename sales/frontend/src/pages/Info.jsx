@@ -32,21 +32,29 @@ export function VerifyRecovery() {
         ) : status === "ok" ? (
           <>
             <div className="notice success">{t("verify.ok")}</div>
+            <p className="muted">{t("verify.okHint")}</p>
+            <a className="btn btn-primary btn-block" href={LOGIN_URL}>
+              {t("verify.goLogin")}
+            </a>
             <button
-              className="btn btn-primary btn-block"
-              onClick={() => navigate("/checkout")}
+              className="btn btn-secondary btn-block"
+              onClick={() => navigate("/")}
             >
-              {t("verify.back")}
+              {t("verify.backHome")}
             </button>
           </>
         ) : (
           <>
             <div className="notice danger">{t("verify.fail")}</div>
+            <p className="muted">{t("verify.failHint")}</p>
+            <a className="btn btn-primary btn-block" href={LOGIN_URL}>
+              {t("verify.goLogin")}
+            </a>
             <button
               className="btn btn-secondary btn-block"
-              onClick={() => navigate("/checkout")}
+              onClick={() => navigate("/")}
             >
-              {t("verify.back")}
+              {t("verify.backHome")}
             </button>
           </>
         )}

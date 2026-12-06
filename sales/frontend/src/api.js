@@ -37,6 +37,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ email }),
     }),
+  // 恢复邮箱登记（2026-12-06 改令）：只登记不验证，结账用。
+  registerRecovery: (email) =>
+    call("/api/v1/sales/recovery-identities", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
   confirmRecovery: (token) =>
     call("/api/v1/sales/recovery-verifications/confirm", {
       method: "POST",

@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import uuid
@@ -264,6 +265,88 @@ def start_recovery_verification(
     return {"identity_id": identity["id"], "verified": False}
 
 
+_RECOVERY_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def validate_recovery_email(email: str, purchased_address: str | None = None) -> str:
+    """恢复邮箱格式校验（2026-12-06 改令后的购买时唯一校验）：
+    格式合法、不得是 @nopei.com 域地址、不得等于正在购买的地址。
+    返回规范化邮箱；不合法抛 ERR_RECOVERY_UNVERIFIED（沿用既有
+    错误码，前端文案已对应「请填写有效的恢复邮箱」）。"""
+    email_norm = (email or "").strip().lower()
+    if (
+        not email_norm
+        or not _RECOVERY_EMAIL_RE.match(email_norm)
+        or email_norm.endswith(f"@{DOMAIN}")
+        or (purchased_address is not None and email_norm == purchased_address.lower())
+    ):
+        raise StorefrontError(ERR_RECOVERY_UNVERIFIED)
+    return email_norm
+
+
+def register_recovery_email(
+    conn: sqlite3.Connection, session: dict, email: str, now: datetime
+) -> dict:
+    """购买页恢复邮箱登记（2026-12-06 主人改令）：只登记不验证、
+    不签发令牌。验证后移到开通完成时签发（provisioning 收尾），
+    用户在邮箱界面顶部横幅或验证邮件链接完成确认。"""
+    email_norm = validate_recovery_email(email)
+    customer_id = session.get("customer_id")
+    if not customer_id:
+        customer_id = verification_mod.create_customer(conn, now)
+        session["customer_id"] = customer_id
+    identity = verification_mod.get_or_create_identity(conn, customer_id, email_norm, now)
+    session["recovery_identity_id"] = identity["id"]
+    if verification_mod.is_verified(identity):
+        session["customer_verified"] = True
+    else:
+        session.pop("customer_verified", None)
+    save_session(conn, session, now)
+    return {
+        "identity_id": identity["id"],
+        "verified": verification_mod.is_verified(identity),
+    }
+
+
+def resend_recovery_confirmation(
+    conn: sqlite3.Connection, marker_id: str, now: datetime
+) -> dict:
+    """横幅「重新发送」：按标记句柄（非凭据）定位身份，重签令牌——
+    新令牌只发恢复邮箱，新标记信（新句柄）发新邮箱。已确认则直接
+    回 confirmed。冷却中抛 ERR_STATE（横幅按「稍后再试」提示）。"""
+    identity = verification_mod.identity_for_marker(conn, marker_id)
+    if identity is None:
+        raise StorefrontError(ERR_STATE)
+    if verification_mod.is_verified(identity):
+        return {"state": "confirmed", "email": identity["email"]}
+    inbox = _inbox_address_for_identity(conn, identity["id"])
+    try:
+        verification_mod.start_verification(
+            conn, identity["id"], now, also_deliver_to=inbox
+        )
+    except verification_mod.CooldownError:
+        raise StorefrontError(ERR_STATE)
+    return {"state": "pending", "email": identity["email"]}
+
+
+def _inbox_address_for_identity(
+    conn: sqlite3.Connection, identity_id: str
+) -> str | None:
+    """该恢复身份名下最近一笔已开通订单的邮箱地址（横幅标记信的
+    投递目标）；无已开通账户返回 None（只发恢复邮箱一份）。"""
+    row = conn.execute(
+        """
+        SELECT normalized_address FROM mail_accounts
+        WHERE recovery_identity_id=? AND status <> 'DELETED'
+        ORDER BY created_at DESC LIMIT 1
+        """,
+        (identity_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return f"{row['normalized_address']}@{DOMAIN}"
+
+
 def confirm_recovery_verification(
     conn: sqlite3.Connection, session: dict, token: str, now: datetime
 ) -> dict:
@@ -318,8 +401,12 @@ def create_purchase_order(
     except credentials_mod.PasswordPolicyError:
         raise StorefrontError(ERR_PASSWORD_POLICY)
     identity = verification_mod.get_identity(conn, recovery_identity_id)
-    if identity is None or not verification_mod.is_verified(identity):
+    if identity is None:
         raise StorefrontError(ERR_RECOVERY_UNVERIFIED)
+    # 2026-12-06 主人改令：付款前不再要求恢复邮箱已验证；只要求
+    # 已登记、格式合法、且不是正在购买的地址本身。验证在开通后
+    # 经邮箱横幅/验证邮件完成，未确认前不得用于找回密码。
+    validate_recovery_email(identity["email"], f"{name}@{DOMAIN}")
     if session.get("recovery_identity_id") != recovery_identity_id:
         raise StorefrontError(ERR_SESSION)
     customer_id = identity["customer_id"]
@@ -441,7 +528,12 @@ def create_purchase_order(
         risk_mod.record_outcome(
             conn, "purchase_created", ip=client_ip, now=now)
         session["customer_id"] = customer_id
-        session["customer_verified"] = True
+        # customer_verified 只反映恢复身份的真实验证状态（续租授权
+        # 分支以此为准）；未验证购买不得把会话标成已验证。
+        if verification_mod.is_verified(identity):
+            session["customer_verified"] = True
+        else:
+            session.pop("customer_verified", None)
         session.pop("preclaim", None)
         save_session(conn, session, now)
     return order_view(conn, order_no, now, session=session)
@@ -719,6 +811,26 @@ def _email_bucket_subject(found, name: str) -> str:
     return f"addr:{digest}"
 
 
+def _account_and_identity_any(
+    conn: sqlite3.Connection, raw_address: str
+) -> tuple[dict, dict] | None:
+    """同 _account_and_identity 但不要求恢复身份已验证。
+
+    仅供内部记账/审计区分账户与身份的绑定关系；绝不用于公开
+    接口的响应差异（R5/M-02：公开找回响应不得按账户存在性或
+    验证状态区分）。"""
+    name = _local_part(raw_address)
+    if name is None:
+        return None
+    account = access_mod.account_for_address(conn, name)
+    if account is None or not account.get("recovery_identity_id"):
+        return None
+    identity = verification_mod.get_identity(conn, account["recovery_identity_id"])
+    if identity is None:
+        return None
+    return account, identity
+
+
 def _access_request(
     conn: sqlite3.Connection,
     *,
@@ -734,6 +846,11 @@ def _access_request(
     - 公开额度（地址桶、IP 桶）决定对外结果：超限回 'rate_limited'。
     - 隐藏恢复邮箱额度与重发冷却只决定内部是否真发，绝不改变对外
       受理结果——跨地址请求无法从 429 差异推断账户/邮箱关联。
+    - 账户不存在、恢复邮箱未确认等情形一律不改变对外受理结果
+      （R5/M-02 防枚举：公开接口不得区分账户存在性与验证状态；
+      未确认时内部不真发由 _account_and_identity 的已验证要求
+      保证，「先完成确认」的提示只出现在通用页面文案与已登录
+      邮箱横幅里，不经本接口按账户状态下发）。
     """
     name = _local_part(raw_address) or ""
     found = _account_and_identity(conn, raw_address)
@@ -1023,10 +1140,14 @@ def create_renewal_order(
 def request_password_reset(
     conn: sqlite3.Connection, raw_address: str, client_ip: str, now: datetime
 ) -> str:
-    """找回密码请求（§G）：统一受理；公开额度超限回 'rate_limited'。
+    """找回密码请求（§G）：公开额度超限回 'rate_limited'，其余
+    一律统一受理 'accepted'（R5/M-02 防枚举：不区分账户不存在、
+    恢复邮箱未确认等情形）。
 
-    令牌只发给「账户存在且有已验证恢复邮箱」的情况；三种场景对
-    外同一文案（页面统一返回语）。
+    令牌内部只发给「账户存在且恢复邮箱已确认」的情况
+    （_account_and_identity 的已验证要求）：未确认前恢复邮箱不被
+    用于找回密码的安全口径不变，只是不再经公开响应泄露状态；
+    「先完成确认」的提示由找回页通用文案与邮箱横幅承担。
     """
     return _access_request(
         conn,

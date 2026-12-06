@@ -110,8 +110,9 @@ def test_m07r1r1_second_mail_expires_during_first_send(conn):
 
     def sender(recipient, _payload):
         received.append(recipient)
-        # 第一封发送阻塞期间时钟推进 31 分钟（令牌 TTL 30 分钟）
-        state["t"] = NOW + timedelta(minutes=31)
+        # 第一封发送阻塞期间时钟推进越过令牌 TTL（72 小时，
+        # 2026-12-06 改令；旧口径为 30 分钟）
+        state["t"] = NOW + timedelta(hours=72, minutes=2)
 
     n = verification.dispatch_outbox(conn, sender, clock=clock)
     assert n == 1

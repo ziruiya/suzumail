@@ -549,8 +549,10 @@ def test_m07_dispatch_expired_token_cancelled_not_sent(conn):
     identity = _fresh_identity(conn)
     verification.start_verification(conn, identity["id"], NOW)
     sent: list = []
+    # 令牌 TTL 已按 2026-12-06 改令改为 72 小时：越过 72 小时后
+    # 分发必须取消并抹除令牌（语义与旧 30 分钟口径一致）。
     n = verification.dispatch_outbox(
-        conn, lambda r, p: sent.append(r), NOW + timedelta(minutes=31)
+        conn, lambda r, p: sent.append(r), NOW + timedelta(hours=72, minutes=1)
     )
     assert n == 0 and sent == []
     row = _outbox_rows(conn)[0]

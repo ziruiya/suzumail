@@ -209,16 +209,45 @@ def test_lost_create_response_adopted_not_rebuilt(conn):
     assert len(emu.accounts) == 1
 
 
-def test_unverified_recovery_blocks_provisioning(conn):
+def test_unverified_recovery_provisions_and_issues_verification(conn):
+    """2026-12-06 主人改令（取代旧「未验证拦开通」口径）：恢复邮箱
+    未验证照常开通；开通完成时签发验证令牌——令牌只发恢复邮箱，
+    新邮箱内标记信只有非凭据标记句柄（同一令牌行，R5/M-01 凭据
+    分离），身份保持 UNVERIFIED 直至确认。"""
     emu = JmapEmulator()
     fx = make_paid_order(conn, verify_recovery=False)
     status = provisioning.run_job(
         conn, make_client(emu), fx["job_id"], "w1", NOW, DOMAIN
     )
-    assert status == "MANUAL_REVIEW"
-    job = provisioning.get_job(conn, fx["job_id"])
-    assert job["last_error_code"] == "RECOVERY_EMAIL_UNVERIFIED"
-    assert len(emu.accounts) == 0
+    assert status == "SUCCEEDED"
+    assert len(emu.accounts) == 1
+    identity = verification.get_identity(conn, fx["identity_id"])
+    assert not verification.is_verified(identity)
+    rows = conn.execute(
+        "SELECT kind, recipient, payload_json, token_id FROM "
+        "notification_outbox WHERE kind IN "
+        "('RECOVERY_VERIFY', 'RECOVERY_VERIFY_INBOX')"
+    ).fetchall()
+    by_kind = {r["kind"]: r for r in rows}
+    assert set(by_kind) == {"RECOVERY_VERIFY", "RECOVERY_VERIFY_INBOX"}
+    assert by_kind["RECOVERY_VERIFY"]["recipient"] == "buyer@example.com"
+    assert by_kind["RECOVERY_VERIFY_INBOX"]["recipient"] == "buyer01@p0.local"
+    assert (
+        by_kind["RECOVERY_VERIFY"]["token_id"]
+        == by_kind["RECOVERY_VERIFY_INBOX"]["token_id"]
+    )
+    import json as _json
+
+    token = _json.loads(by_kind["RECOVERY_VERIFY"]["payload_json"])["token"]
+    # 标记信 payload 只有句柄、无令牌；句柄不能确认身份
+    inbox_payload = _json.loads(by_kind["RECOVERY_VERIFY_INBOX"]["payload_json"])
+    assert inbox_payload["marker_id"] == by_kind["RECOVERY_VERIFY"]["token_id"]
+    assert "token" not in inbox_payload
+    # 确认只认恢复邮箱邮件里的令牌，确认后身份转已验证
+    assert verification.confirm_verification(conn, token, NOW) == fx["identity_id"]
+    assert verification.is_verified(
+        verification.get_identity(conn, fx["identity_id"])
+    )
 
 
 def test_quota_mismatch_corrected_and_read_back(conn):

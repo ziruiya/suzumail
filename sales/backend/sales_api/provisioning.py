@@ -501,8 +501,9 @@ def _check_bindings(
         raise _ManualReview("RECOVERY_IDENTITY_MISSING")
     if identity["customer_id"] != order["customer_id"]:
         raise _ManualReview("IDENTITY_CUSTOMER_MISMATCH")
-    if not verification.is_verified(identity):
-        raise _ManualReview("RECOVERY_EMAIL_UNVERIFIED")
+    # 2026-12-06 主人改令：恢复邮箱未验证不再拦开通——订单以
+    # UNVERIFIED 状态照常开通，验证令牌在开通完成时签发（见
+    # _step_record 收尾），用户在邮箱横幅/验证邮件确认。
     email = str(identity["email"] or "")
     if not _EMAIL_RE.match(email):
         raise _ManualReview("RECOVERY_EMAIL_INVALID")
@@ -864,6 +865,24 @@ def _step_record(
                 expires_on=expires.astimezone(JST).date().isoformat(),
                 renewal=False,
             )
+            # 恢复邮箱验证后移（2026-12-06 主人改令）：开通完成时，
+            # 身份仍未验证才签发验证令牌——令牌只发恢复邮箱，新
+            # 邮箱内标记信只有非凭据句柄（R5/M-01），与开通收尾
+            # 同一事务。冷却冲突只
+            # 出现在极短时间内重入本步的边角情形：既有未消费令牌的
+            # 恢复邮箱信仍有效，吞掉冷却错误不拦开通收尾。
+            if not verification.is_verified(pre["identity"]):
+                try:
+                    verification.start_verification(
+                        conn,
+                        pre["identity"]["id"],
+                        now,
+                        also_deliver_to=(
+                            f"{order['normalized_address']}@{domain}"
+                        ),
+                    )
+                except verification.CooldownError:
+                    pass
         _ensure_preset_destroyed(conn, order_no, now)
         orders_mod.set_fulfillment(
             conn, order_no, "COMPLETED", now,

@@ -27,9 +27,7 @@ export default function Checkout() {
   const [password2, setPassword2] = useState("");
   const [recoveryEmail, setRecoveryEmail] = useState("");
   const [identityId, setIdentityId] = useState("");
-  const [verified, setVerified] = useState(false);
-  const [verifyBusy, setVerifyBusy] = useState(false);
-  const [verifySent, setVerifySent] = useState(false);
+  const [sessionVerified, setSessionVerified] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
@@ -57,7 +55,7 @@ export default function Checkout() {
         if (s.preclaim && s.preclaim.name === name) setPreclaim(s.preclaim);
         if (s.recovery_email) {
           setRecoveryEmail(s.recovery_email);
-          setVerified(Boolean(s.recovery_verified));
+          setSessionVerified(Boolean(s.recovery_verified));
         }
         if (s.recovery_identity_id) setIdentityId(s.recovery_identity_id);
       })
@@ -94,32 +92,18 @@ export default function Checkout() {
       ? t("checkout.passwordMismatch")
       : "";
 
+  // 2026-12-06 改令：恢复邮箱购买时只必填、不再要求付款前验证；
+  // 验证在开通后经邮箱顶部横幅/验证邮件完成。
   const canSubmit =
     Boolean(avail) &&
     Boolean(selectedTerm) &&
     selectedTerm.months >= (avail?.minimum_term_months || 1) &&
-    verified &&
-    Boolean(identityId) &&
+    Boolean(recoveryEmail.trim()) &&
     password.length >= 12 &&
     password === password2 &&
     agreed &&
     !submitting &&
     !(preclaim && remain === 0);
-
-  const sendVerify = async () => {
-    setFormError("");
-    setVerifyBusy(true);
-    try {
-      const r = await api.startRecovery(recoveryEmail.trim());
-      setIdentityId(r.identity_id);
-      if (r.verified) setVerified(true);
-      else setVerifySent(true);
-    } catch {
-      setFormError(t("checkout.recoveryRequired"));
-    } finally {
-      setVerifyBusy(false);
-    }
-  };
 
   const submit = async () => {
     setFormError("");
@@ -133,12 +117,15 @@ export default function Checkout() {
           sessionStorage.setItem("suzu-idem", idem);
         }
       } catch { /* ignore */ }
+      // 先登记恢复邮箱（只登记不验证），再以其 identity 建单。
+      const reg = await api.registerRecovery(recoveryEmail.trim());
+      setIdentityId(reg.identity_id);
       const order = await api.createOrder({
         name,
         term_code: termCode,
         password,
         password_confirm: password2,
-        recovery_identity_id: identityId,
+        recovery_identity_id: reg.identity_id,
         idempotency_key: `web-${idem}-${name}-${termCode}`,
         terms_accepted: agreed,
       });
@@ -276,31 +263,13 @@ export default function Checkout() {
                   type="email"
                   autoComplete="email"
                   value={recoveryEmail}
-                  disabled={verified}
                   onChange={(e) => setRecoveryEmail(e.target.value)}
                 />
                 <div className="field-hint">{t("checkout.recoveryHint")}</div>
               </div>
-              {verified ? (
+              {sessionVerified ? (
                 <div className="notice success">✓ {t("checkout.verified")}</div>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    disabled={verifyBusy || !recoveryEmail}
-                    onClick={sendVerify}
-                  >
-                    {verifyBusy ? <Spinner small /> : null}
-                    {verifyBusy ? t("checkout.sending") : t("checkout.sendVerify")}
-                  </button>
-                  {verifySent ? (
-                    <div className="notice neutral" style={{ marginTop: 12 }}>
-                      {t("checkout.verifySent")}
-                    </div>
-                  ) : null}
-                </>
-              )}
+              ) : null}
             </section>
 
             <section className="checkout-block">

@@ -222,9 +222,27 @@ def test_purchase_full_chain_to_active(stack):
     assert r.json()["status"] == "occupied"
 
 
-def test_purchase_rejects_unverified_recovery(stack):
+def test_purchase_allows_unverified_recovery(stack):
+    """2026-12-06 主人改令（取代旧「未验证拒单」口径）：恢复邮箱
+    只登记、不验证即可建单；登记动作不签发任何验证令牌（验证
+    后移到开通完成时签发）。"""
     client = stack["client"]
-    identity_id = _verify_recovery(client)  # 只签发、未确认
+    resp = client.post(
+        "/api/v1/sales/recovery-identities",
+        json={"email": "buyer@example.com"},
+    )
+    assert resp.status_code == 200, resp.text
+    identity_id = resp.json()["identity_id"]
+    assert resp.json()["verified"] is False
+    conn = _conn(stack)
+    try:
+        issued = conn.execute(
+            "SELECT COUNT(*) c FROM notification_outbox "
+            "WHERE kind='RECOVERY_VERIFY'"
+        ).fetchone()["c"]
+    finally:
+        conn.close()
+    assert issued == 0
     resp = client.post(
         "/api/v1/sales/orders",
         json={
@@ -233,8 +251,7 @@ def test_purchase_rejects_unverified_recovery(stack):
             "idempotency_key": "idem-unverified", "terms_accepted": True,
         },
     )
-    assert resp.status_code == 400
-    assert resp.json()["error"] == "RECOVERY_UNVERIFIED"
+    assert resp.status_code == 200, resp.text
 
 
 def test_purchase_password_rules(stack):

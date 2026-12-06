@@ -157,6 +157,14 @@ docker build -t suzumail/bulwark:1.22.1-suzu.2 deploy/bulwark-custom-overlay/
   取代 BRAND-02 的 4b0034ec… 与同日中间构建 393dc8ca…（0660 权限版，
   已弃））。重建后 ID 应与此一致，不一致时先查基础 digest 与补丁
   脚本是否被改动。
+- **恢复确认横幅版（2026-12-06，购买流程修正批）**：产物
+  `suzumail/bulwark:1.22.1-suzu.5`，UMIDORI 实建镜像 ID
+  `sha256:349f0326e6baf1bd51cb8af95c6c9f01dc010c7e092916d5924a910b3a951fa1`
+  （R12 injected=3、patch＋--check 均 failures=0）。新增
+  suzu-recovery-banner.js（R12 loader 注入）。中间版 suzu.4
+  （015db75e…）因标记信搜索用中文主题作 Stalwart subject 过滤、
+  索引不命中中文子串而废弃；suzu.5 改英文主题过滤＋客户端兜底
+  扫描，活体全链通过。生产 suzu.3 由本批部署替换为 suzu.5。
 - **BRAND-04b 图标资产 SHA256**（branding/ 内，节选全量见存档）：
   icon-192 `5b29bc8c2824472b…`、icon-512 `1cb590b0404231ba…`、
   maskable-192 `d461ab6dc4e5b1de…`、maskable-512 `830d570e958cccf1…`、
@@ -175,3 +183,32 @@ docker build -t suzumail/bulwark:1.22.1-suzu.2 deploy/bulwark-custom-overlay/
    translations.json 的对应块并在本文件记一笔；若上游原生支持
    运行时默认语言且语义满足「手动＞默认 zh＞浏览器」，可退役
    R3～R5 并记一笔。
+
+## R12：恢复邮箱确认横幅（2026-12-06 验证后移改令）
+
+背景：主人改令把恢复邮箱验证从「购买前」后移到「开通后」。开通
+完成时销售侧签发同一验证令牌的两封信——恢复邮箱一封＋新邮箱内
+标记信一封（kind=RECOVERY_VERIFY_INBOX，主题「SuzuMail 请确认
+您的恢复邮箱 / …」）。用户登录邮箱后须在界面顶部看到横幅并能
+一键确认，确认后横幅消失。
+
+实现（本包内）：
+- `suzu-recovery-banner.js`（Suzu 自有代码，Dockerfile COPY 到
+  /app/public/）：登录态下经 Bulwark 同源 JMAP 代理
+  （/api/account/stalwart/jmap，cookie 鉴权）在当前账户邮箱里按
+  主题找标记信、提取 #token=，向销售 API 查状态并渲染顶部横幅：
+  pending→「立即确认」（POST 销售确认端点）；expired→「重新
+  发送」（POST /recovery-banner/resend 后轮询新标记信接续）；
+  confirmed→不渲染。令牌只在内存/请求体，不落 storage/URL。
+- 补丁规则 R12：把一行 loader（带 `suzu-recovery-banner-loader`
+  标记注释）追加到含「Skip to message list」的应用外壳 chunk
+  末尾；fail-loud 与幂等口径同其余规则。
+- 销售 API 侧 CORS 只放行 https://login.nopei.com 源对
+  recovery-banner/* 与 recovery-verifications/confirm（env
+  SALES_BANNER_ORIGIN 可覆盖）；横幅脚本的销售基址默认按
+  login.→mail. 同域推导，localStorage `suzu-sales-base` 可覆盖
+  （仅测试栈用）。
+
+升级维护：Bulwark 升版时若外壳 chunk 不再含该无障碍链接串，
+R12 会 fail-loud，届时按新外壳结构重新定位注入点并实测横幅
+显隐全链后再发版。

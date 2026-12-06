@@ -42,6 +42,11 @@ COPY branding/favicon.svg /app/public/favicon.svg
 COPY branding/favicon-32.png /app/public/favicon-32.png
 COPY branding/favicon.ico /app/public/favicon.ico
 
+# Recovery-confirmation banner script (2026-12-06 验证后移): served as
+# a static public file; patch rule R12 injects its loader into the app
+# shell chunk. The script itself is Suzu-owned code, not a patch.
+COPY suzu-recovery-banner.js /app/public/suzu-recovery-banner.js
+
 # The source tree is group-shared (files arrive as 0660); the app runs as
 # nextjs and must be able to READ every public asset (the PWA icon route
 # opens apple-touch-icon.png at runtime). Normalise modes explicitly so
@@ -51,6 +56,7 @@ RUN chmod 644 /app/public/icon-192x192.png /app/public/icon-512x512.png \
       /app/public/icon-maskable-dark-192x192.png /app/public/icon-maskable-dark-512x512.png \
       /app/public/apple-touch-icon.png /app/public/notification-badge-96x96.png \
       /app/public/favicon.svg /app/public/favicon-32.png /app/public/favicon.ico \
+      /app/public/suzu-recovery-banner.js \
       /app/public/branding/*.svg /app/public/branding/*.png
 
 # --- Levels 1+3: runtime config is compose env (NEXT_PUBLIC_APP_NAME & ---

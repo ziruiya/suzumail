@@ -1,9 +1,21 @@
-"""恢复邮箱验证（契约 §D recovery_identities / §E 绑定已验证恢复邮箱）。
+"""恢复邮箱验证（契约 §D recovery_identities / §E 绑定恢复邮箱）。
 
-口径：令牌 256 位随机、库里只存 SHA-256 摘要、30 分钟有效、一次性；
-重发冷却 60 秒，新令牌签发即作废同身份未消费的旧令牌。令牌原文只出现
+口径：令牌 256 位随机、库里只存 SHA-256 摘要、一次性；重发冷却
+60 秒，新令牌签发即作废同身份未消费的旧令牌。令牌原文只出现
 在 notification_outbox 的待发 payload 里，发送成功后由调度器抹除。
-未验证的恢复邮箱不得绑定账户、不得用于找回（开户 Saga 入队即验）。
+
+2026-12-06 主人改令（验证后移）：恢复邮箱在购买时只登记、不验证；
+付款开通后才签发验证令牌，用户在邮箱界面顶部横幅引导下、或验证
+邮件链接完成确认。确认前该恢复邮箱不得用于找回密码。令牌有效
+期随之后移为 72 小时（确认动作发生在开通后、由用户择时完成，
+30 分钟必然过期；摘要存储/一次性/重发作废旧令牌的体系不变）。
+
+2026-12-06 R5 返工（Dot 终审 M-01，凭据分离）：确认令牌是恢复
+邮箱所有权的证明，**只许投递到恢复邮箱本身**。新邮箱内的标记信
+（RECOVERY_VERIFY_INBOX）只携带非凭据的标记句柄 marker_id（令牌
+行 id），供邮箱横幅查状态与触发重发——句柄不能确认任何身份：
+确认只认令牌原文（摘要比对）。初版「同令牌双投」已废止：那会让
+只登录新邮箱的人在未证明拥有外部恢复邮箱的情况下完成确认。
 """
 
 from __future__ import annotations
@@ -17,7 +29,7 @@ from datetime import datetime, timedelta, timezone
 
 from .db import immediate, parse_iso, utc_iso
 
-TOKEN_TTL_SECONDS = 1800
+TOKEN_TTL_SECONDS = 259200  # 72 小时（2026-12-06 验证后移改令）
 RESEND_COOLDOWN_SECONDS = 60
 PURPOSE_RECOVERY_VERIFY = "RECOVERY_EMAIL_VERIFY"
 
@@ -101,12 +113,21 @@ def _cancel_outbox_for_tokens(
 
 
 def start_verification(
-    conn: sqlite3.Connection, identity_id: str, now: datetime
+    conn: sqlite3.Connection,
+    identity_id: str,
+    now: datetime,
+    *,
+    also_deliver_to: str | None = None,
 ) -> str:
     """签发验证令牌并写 Outbox；返回令牌原文（仅供受控内部接口/测试）。
 
     冷却内重复签发抛 CooldownError；签发新令牌时删除同身份未消费旧
     令牌，并联动取消其待发邮件、抹除其中的令牌原文（M-07）。
+    also_deliver_to 给定时（开通后场景＝新开通的邮箱地址），再排
+    一封 RECOVERY_VERIFY_INBOX 标记信到该地址，供邮箱界面顶部
+    横幅发现待确认事项。**标记信只带 marker_id（本次令牌行 id，
+    非凭据）与邮箱事实，绝不带令牌原文**（R5/M-01 凭据分离）：
+    确认令牌只投递恢复邮箱本身。
     """
     ts = utc_iso(now)
     with immediate(conn):
@@ -159,7 +180,68 @@ def start_verification(
                 token_id,
             ),
         )
+        if also_deliver_to:
+            conn.execute(
+                "INSERT INTO notification_outbox (id, kind, recipient, "
+                "payload_json, status, created_at, token_id) VALUES "
+                "(?, 'RECOVERY_VERIFY_INBOX', ?, ?, 'PENDING', ?, ?)",
+                (
+                    uuid.uuid4().hex,
+                    also_deliver_to,
+                    json.dumps(
+                        {"marker_id": token_id, "email": identity["email"],
+                         "address": also_deliver_to}
+                    ),
+                    ts,
+                    token_id,
+                ),
+            )
     return token
+
+
+def identity_for_marker(
+    conn: sqlite3.Connection, marker_id: str
+) -> dict | None:
+    """按标记句柄（令牌行 id）定位恢复身份；不存在返回 None。
+
+    句柄随标记信进入新邮箱，只用于横幅的状态查询与重发定位，
+    本身不是凭据：确认只认令牌原文（confirm_verification 的摘要
+    比对），句柄无法通过确认端点（R5/M-01）。被新令牌删除的旧
+    未消费令牌行不在库中——横幅会改用最新标记信里的句柄。
+    """
+    row = conn.execute(
+        "SELECT recovery_identity_id FROM verification_tokens WHERE "
+        "id=? AND purpose=?",
+        (marker_id, PURPOSE_RECOVERY_VERIFY),
+    ).fetchone()
+    if row is None:
+        return None
+    return get_identity(conn, row["recovery_identity_id"])
+
+
+def marker_status(
+    conn: sqlite3.Connection, marker_id: str, now: datetime
+) -> dict:
+    """横幅状态查询（按标记句柄）：只回状态与恢复邮箱（供文案）。
+
+    state ∈ pending | confirmed | expired | invalid。句柄不是
+    凭据，本查询不回任何可用于确认的信息。
+    """
+    row = conn.execute(
+        "SELECT * FROM verification_tokens WHERE id=? AND purpose=?",
+        (marker_id, PURPOSE_RECOVERY_VERIFY),
+    ).fetchone()
+    if row is None:
+        return {"state": "invalid"}
+    identity = get_identity(conn, row["recovery_identity_id"])
+    if identity is None:
+        return {"state": "invalid"}
+    email = identity["email"]
+    if row["consumed_at"] is not None or is_verified(identity):
+        return {"state": "confirmed", "email": email}
+    if parse_iso(row["expires_at"]) <= now:
+        return {"state": "expired", "email": email}
+    return {"state": "pending", "email": email}
 
 
 def confirm_verification(
@@ -216,6 +298,7 @@ CLAIM_STALE_SECONDS = 600  # SENDING 领取超过此时长视为崩溃遗留，�
 # 状态并抹除 payload，毁掉通知行）。新增邮件 kind 必须同步登记于此。
 MAIL_KINDS = (
     "RECOVERY_VERIFY",
+    "RECOVERY_VERIFY_INBOX",
     "PROVISIONED_WELCOME",
     "RENEWAL_APPLIED",
     "LIFECYCLE_NOTICE",

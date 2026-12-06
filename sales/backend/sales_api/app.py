@@ -215,17 +215,45 @@ def create_app(
     # M-08 访问日志脱敏：uvicorn.access 不得落盘任何令牌原文
     logging.getLogger("uvicorn.access").addFilter(_TokenRedactingLogFilter())
 
+    # 邮箱横幅跨源面（2026-12-06 验证后移）：Bulwark 所在源
+    # （login.nopei.com）需跨源调用横幅状态/重发与确认端点。只放行
+    # 这一个源、只对这组路径，凭据模式开启；其余任何源不发 CORS 头。
+    _banner_origin = os.environ.get(
+        "SALES_BANNER_ORIGIN", "https://login.nopei.com"
+    )
+
+    def _is_banner_path(path: str) -> bool:
+        return path.startswith("/api/v1/sales/recovery-banner/") or path in (
+            "/api/v1/sales/recovery-verifications/confirm",
+        )
+
     @app.middleware("http")
     async def _security_headers(request: Request, call_next):
         """敏感面缓存/引用策略（M-08）：店面 API 一律 no-store；带令牌
         的页面禁缓存、禁 Referrer 外带令牌。"""
-        response = await call_next(request)
         path = request.url.path
+        origin = request.headers.get("origin")
+        banner_cors = _is_banner_path(path) and origin == _banner_origin
+        if banner_cors and request.method == "OPTIONS":
+            response = JSONResponse({}, status_code=204)
+            response.headers["Access-Control-Allow-Origin"] = _banner_origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+            response.headers["Access-Control-Allow-Methods"] = "POST, OPTIONS"
+            response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+            response.headers["Access-Control-Max-Age"] = "600"
+            response.headers["Vary"] = "Origin"
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        response = await call_next(request)
         if path.startswith("/api/v1/sales/"):
             response.headers["Cache-Control"] = "no-store"
         if path in ("/reset-password", "/verify-recovery", "/renew"):
             response.headers["Cache-Control"] = "no-store"
             response.headers["Referrer-Policy"] = "no-referrer"
+        if banner_cors:
+            response.headers["Access-Control-Allow-Origin"] = _banner_origin
+            response.headers["Access-Control-Allow-Credentials"] = "true"
+            response.headers["Vary"] = "Origin"
         return response
     admission_provider = admission_provider or _default_admission_provider(db_path)
     changer_fn = (
@@ -286,10 +314,17 @@ def create_app(
     _test_subjects = {str(e).strip().lower() for e in test_subject_emails}
 
     def _gate_email_for_identity(conn, identity_id) -> str | None:
+        # test 门的授权证明＝恢复身份**已验证**（R5/M-03 保全）：
+        # 名单比对只认已验证身份的邮箱，未验证身份一律视同名单外。
+        # 2026-12-06 购买流程改令取消购前验证后，若此处只比邮箱
+        # 字符串，任何人填入名单内邮箱即可过门——故验证状态是本门
+        # 的独立证明，不随购买流程放宽。
         if not identity_id:
             return None
         identity = verification_mod.get_identity(conn, identity_id)
-        return identity["email"] if identity else None
+        if identity is None or not verification_mod.is_verified(identity):
+            return None
+        return identity["email"]
 
     def _require_commerce_gate(conn, email: str | None) -> None:
         if gate_mode == "open":
@@ -546,6 +581,47 @@ def create_app(
 
         return _run(request, fn)
 
+    @app.post("/api/v1/sales/recovery-identities")
+    async def register_recovery(request: Request) -> JSONResponse:
+        """恢复邮箱登记（2026-12-06 改令）：购买时只登记不验证，
+        结账以此取得 recovery_identity_id；验证在开通后完成。"""
+        body = await _json_body(request)
+
+        def fn(conn, session):
+            return sf.register_recovery_email(
+                conn, session, _s(body, "email", max_len=320), _now()
+            )
+
+        return _run(request, fn)
+
+    @app.post("/api/v1/sales/recovery-banner/status")
+    async def recovery_banner_status(request: Request) -> JSONResponse:
+        """邮箱横幅状态查询：按标记句柄 marker_id（非凭据，无需
+        销售会话），供 login.nopei.com 上的横幅脚本跨源调用。
+        句柄只能查状态与触发重发，不能确认身份（R5/M-01）。"""
+        body = await _json_body(request)
+
+        def fn(conn, session):
+            return verification_mod.marker_status(
+                conn, _s(body, "marker_id", max_len=64), _now()
+            )
+
+        return _run(request, fn)
+
+    @app.post("/api/v1/sales/recovery-banner/resend")
+    async def recovery_banner_resend(request: Request) -> JSONResponse:
+        """邮箱横幅重发确认信：按标记句柄定位身份重签，新令牌只
+        发恢复邮箱、新标记信（新句柄）发新邮箱；冷却/句柄无效回
+        STATE(409)。"""
+        body = await _json_body(request)
+
+        def fn(conn, session):
+            return sf.resend_recovery_confirmation(
+                conn, _s(body, "marker_id", max_len=64), _now()
+            )
+
+        return _run(request, fn)
+
     @app.post("/api/v1/sales/orders")
     async def create_order_route(request: Request) -> JSONResponse:
         body = await _json_body(request)
@@ -701,6 +777,8 @@ def create_app(
             )
             if outcome == "rate_limited":
                 return JSONResponse({"error": "rate_limited"}, status_code=429)
+            # R5/M-02：其余情形一律统一受理，不按账户存在性或恢复
+            # 邮箱验证状态区分响应（防枚举）。
             return {"accepted": True}
 
         return _run(request, fn)

@@ -73,6 +73,9 @@ _TOKEN_PAGES = {
 
 _SUBJECTS = {
     "RECOVERY_VERIFY": "SuzuMail 恢复邮箱验证 / Recovery e-mail verification",
+    # 邮箱内标记信（2026-12-06 验证后移）：主题即横幅的识别标记，
+    # Bulwark 覆盖层横幅脚本按发件人＋本主题在邮箱内定位此信。
+    "RECOVERY_VERIFY_INBOX": "SuzuMail 请确认您的恢复邮箱 / Please confirm your recovery e-mail",
     "PASSWORD_RESET": "SuzuMail 密码重置 / Password reset",
     "RENEWAL_ACCESS": "SuzuMail 续租确认 / Renewal confirmation",
     "PROVISIONED_WELCOME": "SuzuMail 开通完成 / Your mailbox is ready",
@@ -133,7 +136,35 @@ def _make_mail_sender(kind: str):
     page = _TOKEN_PAGES.get(kind)
 
     def sender(recipient: str, payload: dict) -> None:
-        if page is not None:
+        if kind == "RECOVERY_VERIFY_INBOX":
+            # 标记信（R5/M-01 凭据分离）：只给人看的说明＋非凭据的
+            # 标记句柄行。确认链接只发送到恢复邮箱本身，本信不带
+            # 任何令牌/链接；横幅脚本从正文提取 #marker= 句柄，
+            # 用它查状态与触发重发（句柄不能确认身份）。
+            marker_id = payload.get("marker_id")
+            if not marker_id:
+                raise RuntimeError(
+                    "RECOVERY_VERIFY_INBOX payload carries no marker_id"
+                )
+            body = (
+                f"{subject}\n\n"
+                "您的 SuzuMail 邮箱已开通。购买时登记的恢复邮箱"
+                f"（{payload.get('email', '')}）尚未确认——未确认前"
+                "不能用于找回密码。确认链接已单独发送到该恢复邮箱，"
+                "请打开那封邮件点击链接完成确认。\n"
+                "Your SuzuMail mailbox is ready. The recovery e-mail "
+                f"you registered ({payload.get('email', '')}) is not "
+                "confirmed yet; it cannot be used for password "
+                "recovery until confirmed. The confirmation link was "
+                "sent to that recovery e-mail address itself — open "
+                "that message and follow its link to confirm.\n\n"
+                "邮箱界面顶部的横幅可以查看确认状态与重新发送确认信。\n"
+                "The banner at the top of this mailbox shows the "
+                "confirmation status and can resend the confirmation "
+                "e-mail.\n\n"
+                f"SuzuMail ref #marker={marker_id}\n"
+            )
+        elif page is not None:
             base = os.environ.get("SALES_PUBLIC_BASE_URL", "").rstrip("/")
             if not base:
                 raise RuntimeError("SALES_PUBLIC_BASE_URL not configured")

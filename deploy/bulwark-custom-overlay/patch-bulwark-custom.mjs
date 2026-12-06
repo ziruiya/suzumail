@@ -41,6 +41,11 @@
  *   R9  Service worker (public/sw.js): push-notification fallback
  *       title/body "Bulwark" -> "SuzuMail". Cache names are program
  *       identifiers and stay.
+ *   R12 Recovery-confirmation banner loader (2026-12-06): appends a
+ *       marker-tagged loader for /suzu-recovery-banner.js to the
+ *       app-shell chunk(s) carrying the "Skip to message list" link.
+ *       The banner script is Suzu-owned (public/, copied by the
+ *       Dockerfile); this rule only injects its loader tag.
  *
  * Usage:
  *   node patch-bulwark-custom.mjs [--check] [--app /app]
@@ -377,6 +382,45 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   if (!check && hits > 0 && hits < 2) fail("R11-client-locale", `only ${hits} resolver copie(s) patched, expected >= 2 (static + server)`);
   if (!check && hits === 0) fail("R11-client-locale", "resolver source not found — upstream layout changed");
   note("R11-client-locale", { hits });
+}
+
+/* ---------------- R12: recovery-confirmation banner loader ---------- */
+{
+  // 2026-12-06 (验证后移改令): inject a tiny loader for the Suzu-owned
+  // /suzu-recovery-banner.js into the app-shell client chunk(s) — the
+  // chunk(s) carrying the mail layout's "Skip to message list" link,
+  // which load on every authenticated mail page. The banner script
+  // itself lives in public/ (see Dockerfile COPY) and does the work:
+  // find the recovery-confirmation marker mail via Bulwark's own JMAP
+  // proxy and render the top banner until the user confirms.
+  // Idempotent via the marker comment; fail-loud when neither the
+  // anchor nor the marker can be found (upstream layout changed).
+  const MARKER = "suzu-recovery-banner-loader";
+  const LOADER =
+    `/*${MARKER}*/(function(){try{var s=document.createElement("script");` +
+    `s.src="/suzu-recovery-banner.js";s.defer=true;` +
+    `document.head.appendChild(s);}catch(e){}})();`;
+  const ANCHOR = "Skip to message list";
+  let injected = 0, already = 0, candidates = 0;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    if (text.includes(MARKER)) { already++; continue; }
+    if (!text.includes(ANCHOR)) continue;
+    candidates++;
+    if (check) {
+      fail("R12-banner-loader", `${file}: banner loader not injected`);
+      continue;
+    }
+    writeFileSync(file, text + "\n" + LOADER + "\n");
+    injected++;
+  }
+  if (!check && injected === 0 && already === 0) {
+    fail("R12-banner-loader", "no app-shell chunk found (anchor missing) — upstream layout changed");
+  }
+  if (check && already === 0) {
+    fail("R12-banner-loader", "banner loader marker not found in any chunk");
+  }
+  note("R12-banner-loader", { injected, already, candidates });
 }
 
 /* ---------------- R9: service worker notification fallback ----------- */

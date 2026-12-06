@@ -163,6 +163,9 @@ export default function Result() {
                 </div>
               ) : null}
             </div>
+            {state === "active" ? (
+              <div className="notice neutral">{t("result.confirmRecoveryNote")}</div>
+            ) : null}
             <div className="result-actions">
               {state === "active" ? (
                 <a className="btn btn-primary btn-block" href={LOGIN_URL}>

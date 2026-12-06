@@ -43,7 +43,14 @@ export function ForgotPassword() {
             onChange={(e) => setAddress(e.target.value)}
           />
         </div>
-        {accepted ? <div className="notice success">{t("forgot.accepted")}</div> : null}
+        {accepted ? (
+          <div className="notice success">
+            {t("forgot.accepted")}
+            <br />
+            {t("forgot.unverifiedNote")}{" "}
+            <a href={LOGIN_URL}>{t("forgot.goConfirm")}</a>
+          </div>
+        ) : null}
         {rateLimited ? (
           <div className="notice warning">{t("forgot.rateLimited")}</div>
         ) : null}
