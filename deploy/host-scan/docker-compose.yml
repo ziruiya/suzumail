@@ -46,6 +46,11 @@ services:
       # OnInfected Reject / OnFail Defer live in this file; the
       # frozen wiring is incomplete without it (P0 batch3 lesson).
       - ../clamav/clamav-milter.conf:/etc/clamav/clamav-milter.conf:ro
+      # M5-80: the image's bundled clamd.conf leaves StreamMaxLength
+      # at the 25M compiled default, truncating scans of messages
+      # between 25 MiB and the 40 MiB cap; the repo config aligns
+      # the clamd size limits with the milter's 42M.
+      - ../clamav/clamd.conf:/etc/clamav/clamd.conf:ro
       - clamav-db:/var/lib/clamav
     mem_limit: 2560m
     cpus: 1.0

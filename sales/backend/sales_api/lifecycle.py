@@ -1856,6 +1856,14 @@ def resolve_remote_op(conn, client, op_id, *, operator, executor, execution_epoc
         sub = job = order = None
         if terminal == "APPLIED" and op["op_kind"] == "LIFECYCLE_ADVANCE":
             ref_sub_id, _, ref_target = op["op_ref"].rpartition(":")
+            # GPT 全审 M1-28：run_lifecycle 的挂起修复 op 用 ref 后缀
+            # "R2_SUSPENDED" 标识（与正常推进 op 的 "{sub}:SUSPENDED"
+            # 区分，避免 claim 去重互撞），其 detail.target 是
+            # "SUSPENDED"。解析侧须把该修复后缀归一到它命名的目标，
+            # 否则 ref_target != target 恒成立、修复类 op 一旦
+            # UNKNOWN 即永远 STATE_CHANGED 不可裁决（确定性逻辑错）。
+            if ref_target == "R2_SUSPENDED":
+                ref_target = "SUSPENDED"
             target = detail.get("target")
             sub = conn.execute(
                 "SELECT * FROM subscriptions WHERE id=?", (ref_sub_id,),

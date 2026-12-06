@@ -152,20 +152,41 @@ def build_paid_order(
 
 CLIENT = StalwartClient()
 
+# GPT 全审 M2-35：本脚本自建对象的封闭清单。cleanup 只许删这里
+# 列名的对象（且必须属于目标域），绝不按前缀跨域批删、绝不删
+# 全部邮件列表——旧实现丢弃 domain_id、按 s2/live 前缀跨域删账户
+# 并 destroy 全部列表，误把客户端指向生产即成数据事故。
+OWNED_ACCOUNT_NAMES = {"s2fix1", "s2argon", "s2pbk", "s2live1", "s2foreign"}
+OWNED_LIST_NAMES = {"s2fixlist"}
+
+
+def _refuse_production_target() -> None:
+    """生产硬拒：目标域或 API 地址指向生产（nopei.com）即中止，
+    本脚本只许对测试栈运行（M2-35）。"""
+    api_url = os.environ.get("SALES_STALWART_API_URL", "")
+    if DOMAIN == "nopei.com" or "nopei.com" in api_url:
+        raise SystemExit(
+            "live_evidence refuses production targets "
+            f"(domain={DOMAIN}, api={api_url})"
+        )
+
 
 def cleanup() -> None:
-    """删除全部 s2*/live 探针对象并验基线恢复。"""
+    """只删本脚本自建对象（封闭清单＋目标域双重限定）并验基线。"""
+    _refuse_production_target()
     try:
         domain_id = CLIENT.domain_id_for(DOMAIN)
-        _ = domain_id
         for acct in CLIENT.list_accounts():
-            if str(acct.get("name", "")).startswith(("s2", "live")):
+            if str(acct.get("name", "")) in OWNED_ACCOUNT_NAMES \
+                    and str(acct.get("domainId", "")) == domain_id:
                 CLIENT.delete_account(str(acct["id"]))
         for lst in CLIENT.list_mailing_lists():
-            # 列表删除走同一 set/destroy 语义
-            CLIENT.call(
-                [["x:MailingList/set", {"destroy": [str(lst["id"])]}, "d"]]
-            )
+            if str(lst.get("name", "")) in OWNED_LIST_NAMES \
+                    and str(lst.get("domainId", "")) == domain_id:
+                # 列表删除走同一 set/destroy 语义
+                CLIENT.call(
+                    [["x:MailingList/set", {"destroy": [str(lst["id"])]}, "d"]]
+                )
     except Exception as exc:  # noqa: BLE001
         report("CLEANUP", False, f"{type(exc).__name__}: {exc}")
         return
@@ -179,7 +200,8 @@ def cleanup() -> None:
 
 
 def main() -> int:
-    # 起点清理（清掉先前手工探针残留 s2probe1/s2list 等）
+    _refuse_production_target()
+    # 起点清理（清掉先前运行残留的自建探针对象）
     cleanup()
 
     # L1 同步全覆盖（账户夹具带别名在建户时一并写入，形状经探针实证）

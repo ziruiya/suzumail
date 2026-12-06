@@ -326,7 +326,14 @@ def resend_recovery_confirmation(
         )
     except verification_mod.CooldownError:
         raise StorefrontError(ERR_STATE)
-    return {"state": "pending", "email": identity["email"]}
+    # GPT 全审 M6-5：把权威后继句柄随应答回给横幅（句柄是非凭据
+    # 标记、与标记信同级，本端点本就以旧句柄持有为据），横幅据此
+    # 精确接续，不再从邮箱里猜「任意不同句柄」。
+    return {
+        "state": "pending",
+        "email": identity["email"],
+        "marker_id": verification_mod.latest_marker_id(conn, identity["id"]),
+    }
 
 
 def _inbox_address_for_identity(

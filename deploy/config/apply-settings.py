@@ -46,9 +46,17 @@ def query_ids(t):
     return mr.get("ids", [])
 
 def patch(t, oid, fields):
-    mr = call([[f"{t}/set", {"accountId": ACCT, "update": {oid: fields}}, "0"]])[0][1]
+    # GPT 全审 M5-64：方法级 error 应答与 notUpdated 同等对待，且
+    # 目标对象必须出现在 updated 中才算写入成功——只查
+    # notUpdated 时，error 应答会被静默当作成功。
+    resp = call([[f"{t}/set", {"accountId": ACCT, "update": {oid: fields}}, "0"]])[0]
+    if resp[0] == "error":
+        raise RuntimeError(f"{t}/{oid} method error: {resp[1]}")
+    mr = resp[1]
     if mr.get("notUpdated"):
         raise RuntimeError(f"{t}/{oid} notUpdated: {mr['notUpdated']}")
+    if oid not in (mr.get("updated") or {}):
+        raise RuntimeError(f"{t}/{oid} not confirmed in updated: {mr}")
 
 def flatten(d, prefix=""):
     out = {}
@@ -60,14 +68,15 @@ def flatten(d, prefix=""):
             out[key] = v
     return out
 
-def main():
-    apply = "--apply" in sys.argv
-    mpath = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                         "settings-manifest.json")
-    if "--manifest" in sys.argv:
-        mpath = sys.argv[sys.argv.index("--manifest") + 1]
-    manifest = json.load(open(mpath))
-    changes, ok = [], []
+def evaluate(manifest):
+    """Read current state and diff against the manifest.
+
+    Returns (ok, changes, missing, plan): plan entries are
+    (type, object_id, patch_fields) ready for patch(); missing
+    entries name mandatory objects (milters/throttles) that do not
+    exist at all — a patch cannot create them, so their presence is
+    a hard failure for --apply (GPT 全审 M5-63)."""
+    changes, ok, missing, plan = [], [], [], []
 
     # --- singletons ------------------------------------------------------
     for t, fields in manifest["singletons"].items():
@@ -80,24 +89,23 @@ def main():
                 diff[path] = val
         if diff:
             changes.append((t, "singleton", diff))
-            if apply:
-                # Build a /set patch: plain fields directly; "a/b/c"
-                # paths by deep-setting into a copy of the current
-                # top-level value (whole-field replace).
-                patch_fields = {}
-                for path, val in diff.items():
-                    parts = path.split("/")
-                    if len(parts) == 1:
-                        patch_fields[path] = val
-                    else:
-                        top = parts[0]
-                        if top not in patch_fields:
-                            patch_fields[top] = json.loads(json.dumps(cur[top]))
-                        node = patch_fields[top]
-                        for p in parts[1:-1]:
-                            node = node[p]
-                        node[parts[-1]] = val
-                patch(t, "singleton", patch_fields)
+            # Build a /set patch: plain fields directly; "a/b/c"
+            # paths by deep-setting into a copy of the current
+            # top-level value (whole-field replace).
+            patch_fields = {}
+            for path, val in diff.items():
+                parts = path.split("/")
+                if len(parts) == 1:
+                    patch_fields[path] = val
+                else:
+                    top = parts[0]
+                    if top not in patch_fields:
+                        patch_fields[top] = json.loads(json.dumps(cur[top]))
+                    node = patch_fields[top]
+                    for p in parts[1:-1]:
+                        node = node[p]
+                    node[parts[-1]] = val
+            plan.append((t, "singleton", patch_fields))
         else:
             ok.append(t)
 
@@ -108,13 +116,13 @@ def main():
         target = next((m for m in milters if m["port"] == spec["port"]), None)
         if target is None:
             changes.append(("x:MtaMilter", f"port {spec['port']}", "MISSING OBJECT"))
+            missing.append(("x:MtaMilter", f"port {spec['port']}"))
             continue
         diff = {k: v for k, v in spec.items()
                 if k not in ("host",) and target.get(k) != v}
         if diff:
             changes.append(("x:MtaMilter", target["id"], diff))
-            if apply:
-                patch("x:MtaMilter", target["id"], diff)
+            plan.append(("x:MtaMilter", target["id"], diff))
         else:
             ok.append(f"x:MtaMilter:{spec['port']}")
 
@@ -125,13 +133,44 @@ def main():
         target = next((x for x in throttles if x.get("key") == spec["key"]), None)
         if target is None:
             changes.append(("x:MtaInboundThrottle", str(spec["key"]), "MISSING OBJECT"))
+            missing.append(("x:MtaInboundThrottle", str(spec["key"])))
             continue
         if target.get("rate") != spec["rate"]:
             changes.append(("x:MtaInboundThrottle", target["id"], {"rate": spec["rate"]}))
-            if apply:
-                patch("x:MtaInboundThrottle", target["id"], {"rate": spec["rate"]})
+            plan.append(("x:MtaInboundThrottle", target["id"], {"rate": spec["rate"]}))
         else:
             ok.append(f"x:MtaInboundThrottle:{sorted(spec['key'])}")
+    return ok, changes, missing, plan
+
+
+def main():
+    apply = "--apply" in sys.argv
+    mpath = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "settings-manifest.json")
+    if "--manifest" in sys.argv:
+        mpath = sys.argv[sys.argv.index("--manifest") + 1]
+    manifest = json.load(open(mpath))
+
+    ok, changes, missing, plan = evaluate(manifest)
+
+    if apply:
+        for t, oid, fields in plan:
+            patch(t, oid, fields)
+        # GPT 全审 M5-64：写入后必须有权威读回——重新全量评估，
+        # 仍有差异或强制对象缺失即失败退出，绝不报成功。
+        ok2, changes2, missing2, _plan2 = evaluate(manifest)
+        print(f"post-apply conforming: {len(ok2)} -> {ok2}")
+        if changes2:
+            print("post-apply STILL NON-CONFORMING:")
+            for c in changes2:
+                print("  ", c)
+        if missing:
+            print(f"mandatory objects MISSING (cannot be created by patch): {missing}")
+        if changes2 or missing or missing2:
+            print("APPLY INCOMPLETE — not reporting success")
+            return 4
+        print("APPLY VERIFIED: manifest fully conforming on readback")
+        changes = []
 
     # --- listeners (report only) -------------------------------------------
     try:
@@ -150,7 +189,7 @@ def main():
     else:
         print("changes needed: none")
     print("listeners (report only):", lrep)
-    return 0 if not changes or apply else 3
+    return 0 if not changes else 3
 
 if __name__ == "__main__":
     sys.exit(main())

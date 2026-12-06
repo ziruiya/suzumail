@@ -361,11 +361,15 @@ class Ledger:
         return deferred, pending, retry
 
     def queue_stats(self, account):
+        # GPT 全审 M5-47：未决状态必须全入监控——此前只计
+        # pending+deferred，error（含重试耗尽）从积压计数与最老
+        # 未扫年龄里消失，扫描器故障时会报出「积压为空」的假象。
         with self._lock:
             n, oldest = self.db.execute(
                 "SELECT COUNT(*), MIN(received_at) FROM messages"
-                " WHERE account=? AND status IN (?,?)",
-                (account, STATUS_PENDING, STATUS_DEFERRED)).fetchone()
+                " WHERE account=? AND status IN (?,?,?)",
+                (account, STATUS_PENDING, STATUS_DEFERRED,
+                 STATUS_ERROR)).fetchone()
         return n or 0, oldest
 
 
@@ -506,6 +510,31 @@ class Scanner:
         if "s" not in resp[0][1].get("created", {}):
             raise JmapError(f"notify submit failed: {resp}")
 
+    def _email_set_verified(self, client, account_id, email_id, update):
+        """Email/set 且必须有权威确认（GPT 全审 M5-45）。
+
+        此前三处隔离/打标调用只看 HTTP 200 就把台账记成成功：
+        JMAP 方法级 error 或 notUpdated 都能让一封已确认的病毒信
+        留在原邮箱而台账显示「已隔离」。现在应答必须同时满足：
+        方法名不是 error、目标邮件出现在 updated 中、不在
+        notUpdated 中——否则抛 JmapError，由周期循环把该行记为
+        error 并重试，绝不记假成功。"""
+        resp = client.call([["Email/set", {
+            "accountId": account_id,
+            "update": {email_id: update}}, "0"]])
+        name = resp[0][0] if resp and resp[0] else None
+        result = resp[0][1] if resp and len(resp[0]) > 1 else None
+        if name == "error" or not isinstance(result, dict):
+            raise JmapError(f"Email/set method error: {resp!r}")
+        not_updated = result.get("notUpdated") or {}
+        if email_id in not_updated:
+            raise JmapError(
+                f"Email/set notUpdated for {email_id}: "
+                f"{not_updated[email_id]!r}")
+        if email_id not in (result.get("updated") or {}):
+            raise JmapError(
+                f"Email/set did not confirm update of {email_id}: {resp!r}")
+
     # -- per-message processing ------------------------------------------
     def process(self, client, account_id, quarantine_id, account_email,
                 row):
@@ -523,11 +552,9 @@ class Scanner:
             self.cfg["clamd"]["host"], int(self.cfg["clamd"]["port"]), raw,
             timeout=float(self.cfg["clamd"].get("timeout_s", 120)))
         if verdict == "found" and classify_found(name) == "virus":
-            client.call([["Email/set", {
-                "accountId": account_id,
-                "update": {email_id: {
-                    "mailboxIds": {quarantine_id: True},
-                    f"keywords/{KEYWORD_VIRUS}": True}}}, "0"]])
+            self._email_set_verified(client, account_id, email_id, {
+                "mailboxIds": {quarantine_id: True},
+                f"keywords/{KEYWORD_VIRUS}": True})
             self.ledger.set_status(account_email, email_id,
                                    STATUS_QUARANTINED, f"virus: {name}")
             self.notify(account_email, "virus", subject,
@@ -538,11 +565,9 @@ class Scanner:
                            subject=subject)
             return
         if attach_total > self.limit:
-            client.call([["Email/set", {
-                "accountId": account_id,
-                "update": {email_id: {
-                    "mailboxIds": {quarantine_id: True},
-                    f"keywords/{KEYWORD_OVERSIZE}": True}}}, "0"]])
+            self._email_set_verified(client, account_id, email_id, {
+                "mailboxIds": {quarantine_id: True},
+                f"keywords/{KEYWORD_OVERSIZE}": True})
             self.ledger.set_status(
                 account_email, email_id, STATUS_QUARANTINED,
                 f"attachments {attach_total} > {self.limit}")
@@ -555,10 +580,8 @@ class Scanner:
                            subject=subject)
             return
         if verdict == "found":   # incomplete-scan alert verdict
-            client.call([["Email/set", {
-                "accountId": account_id,
-                "update": {email_id: {
-                    f"keywords/{KEYWORD_INCOMPLETE}": True}}}, "0"]])
+            self._email_set_verified(client, account_id, email_id, {
+                f"keywords/{KEYWORD_INCOMPLETE}": True})
             self.ledger.set_status(account_email, email_id,
                                    STATUS_INCOMPLETE, f"alert: {name}")
             self.notify(account_email, "incomplete", subject,

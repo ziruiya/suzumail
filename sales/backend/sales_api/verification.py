@@ -134,12 +134,25 @@ def start_verification(
         identity = get_identity(conn, identity_id)
         if identity is None:
             raise ValueError("恢复身份不存在")
+        # GPT 全审 M1-38：冷却按**规范化邮箱全局**判定，不按
+        # identity 行——同一邮箱在不同 customer/session 下是多个
+        # identity，只按 identity 冷却时换会话即可绕过 60 秒冷却
+        # 反复触发验证信。签发入口（旧端点/登记/预验证/横幅重发/
+        # 开通触发）全部汇流本函数，在此一处收口即全覆盖。
+        # 作用域限定：只对**未消费**的最近令牌生效。滥用形态是
+        # 令牌无人消费时反复签发骚扰邮箱；最近令牌已被消费＝邮
+        # 箱持有者刚刚证明了控制权，新签发是新的正当流程（如同
+        # 一邮箱连续购买第二单），不冷却——否则同邮箱多单在
+        # 60 秒内第二单的开通触发会被误伤（SALES-02 既有夹具
+        # make_paid_order 同邮箱双单同刻签发即此形态）。
         last = conn.execute(
-            "SELECT created_at FROM verification_tokens WHERE "
-            "recovery_identity_id=? AND purpose=? ORDER BY created_at DESC LIMIT 1",
-            (identity_id, PURPOSE_RECOVERY_VERIFY),
+            "SELECT t.created_at, t.consumed_at FROM verification_tokens t "
+            "JOIN recovery_identities r ON r.id = t.recovery_identity_id "
+            "WHERE r.email=? AND t.purpose=? "
+            "ORDER BY t.created_at DESC LIMIT 1",
+            (identity["email"], PURPOSE_RECOVERY_VERIFY),
         ).fetchone()
-        if last is not None:
+        if last is not None and last["consumed_at"] is None:
             age = (now - parse_iso(last["created_at"])).total_seconds()
             if age < RESEND_COOLDOWN_SECONDS:
                 raise CooldownError("验证邮件发送过于频繁，请稍后再试")
@@ -197,6 +210,24 @@ def start_verification(
                 ),
             )
     return token
+
+
+def latest_marker_id(
+    conn: sqlite3.Connection, identity_id: str
+) -> str | None:
+    """该身份当前有效的最新标记句柄（未消费令牌行 id）。
+
+    GPT 全审 M6-5：横幅重发后需要**权威后继句柄**——服务端在
+    重签后直接把新句柄回给横幅，客户端据此接续跟踪，不再靠
+    「邮箱里出现任意一个不同句柄」猜测后继（旧句柄可能更旧）。
+    签发会先删除同身份未消费旧令牌，故重签后未消费行即后继。"""
+    row = conn.execute(
+        "SELECT id FROM verification_tokens WHERE "
+        "recovery_identity_id=? AND purpose=? AND consumed_at IS NULL "
+        "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (identity_id, PURPOSE_RECOVERY_VERIFY),
+    ).fetchone()
+    return row["id"] if row is not None else None
 
 
 def identity_for_marker(

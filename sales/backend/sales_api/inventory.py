@@ -70,6 +70,17 @@ def sync_inventory(
         version = source.source_version()
     except Exception as exc:  # 来源不可用：保留旧投影，记录失败尝试并毒化新鲜度
         with immediate(conn):
+            # GPT 全审 M1-12：失败分支补与成功分支相同的防迟到检查
+            # ——本轮开始之后已有更新的成功同步落库时，本轮的迟到
+            # 失败不得覆盖新快照的状态（不记 attempt、不毒化新鲜
+            # 度），与本函数 docstring 的 superseded 口径一致。
+            last = last_successful_sync_at(conn)
+            if last is not None and last > started:
+                conn.execute(
+                    "UPDATE inventory_sync_state SET last_error=? WHERE id=1",
+                    ("superseded by newer sync",),
+                )
+                return SyncResult(ok=False, count=0, error="superseded")
             conn.execute(
                 "UPDATE inventory_sync_state SET last_error=?, last_attempt_at=?, "
                 "last_attempt_ok=0 WHERE id=1",

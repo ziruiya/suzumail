@@ -178,16 +178,34 @@ def _count_recovery_accounts(
     """同恢复邮箱已关联的有效商业邮箱：已开通账户（未删除）＋已付款
     待开通订单＋**未付款但仍可支付的订单**（M-03：只数已付款单时，
     多个未付款订单随后集中付款即可突破上限——未付款订单是有效
-    预留，付款截止已过的自动出局）。"""
+    预留，付款截止已过的自动出局）。
+
+    GPT 全审 M1-34：聚合边界必须是**规范化邮箱**而不是 identity
+    行 id——同一邮箱在不同 customer/session 下会生成多个
+    recovery_identities 行，按 id 计数等于每换一个会话就重置
+    5 个上限。邮箱在 identity 写入时已 strip().lower() 规范化
+    （verification.get_or_create_identity），故按 email 跨全部
+    identity 行聚合即为规范化邮箱口径。identity 不存在时回落到
+    按 id 计数（结果恒为该 id 名下计数，不放大）。"""
+    identity = conn.execute(
+        "SELECT email FROM recovery_identities WHERE id=?",
+        (recovery_identity_id,),
+    ).fetchone()
+    if identity is not None:
+        scope = "IN (SELECT id FROM recovery_identities WHERE email=?)"
+        key = identity["email"]
+    else:
+        scope = "=?"
+        key = recovery_identity_id
     row = conn.execute(
         "SELECT (SELECT COUNT(*) FROM mail_accounts WHERE "
-        "recovery_identity_id=? AND status<>'DELETED') + "
-        "(SELECT COUNT(*) FROM orders WHERE recovery_identity_id=? "
+        f"recovery_identity_id {scope} AND status<>'DELETED') + "
+        f"(SELECT COUNT(*) FROM orders WHERE recovery_identity_id {scope} "
         "AND account_id IS NULL AND ("
         "(payment_status='PAID' AND fulfillment_status<>'COMPLETED') "
         "OR (payment_status IN ('UNPAID', 'UNKNOWN') AND "
         "(payment_deadline IS NULL OR payment_deadline>?)))) AS n",
-        (recovery_identity_id, recovery_identity_id, utc_iso(now)),
+        (key, key, utc_iso(now)),
     ).fetchone()
     return int(row["n"])
 

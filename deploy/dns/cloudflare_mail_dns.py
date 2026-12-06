@@ -90,20 +90,46 @@ def main():
     if not token or not args.zone_id:
         sys.exit("CF_API_TOKEN env and --zone-id (or CF_ZONE_ID) are required for dry-run/apply")
 
+    # GPT 全审 M5-67：existing 必须按 (type, name) 保存**全部**记录
+    # 的列表——旧实现用 dict 单值，同名多条 TXT（如根域的 SPF 与
+    # 站点验证 TXT 并存）互相覆盖，随后 PUT 会把幸存的那条无关
+    # 记录改写成本脚本的目标值。匹配改为按内容/家族签名定位
+    # 本脚本自有的那条，无关记录永不触碰。
     existing = {}
     page = 1
     while True:
         out = cf("GET", f"/zones/{args.zone_id}/dns_records?per_page=100&page={page}", token)
         for rec in out["result"]:
-            existing[(rec["type"], rec["name"])] = rec
+            existing.setdefault((rec["type"], rec["name"]), []).append(rec)
         if page >= out["result_info"]["total_pages"]:
             break
         page += 1
 
+    def family_match(r, candidate):
+        """candidate 是否是本脚本管理的同族记录（可被 UPDATE）。
+
+        TXT 按内容签名认领：SPF 只认 v=spf1、DMARC 只认 v=DMARC1、
+        DKIM 只认 v=DKIM1——同名的其他 TXT（验证串等）不认领。
+        A/MX 等单实例类型按 (type, name) 认领首条。"""
+        if r["type"] != "TXT":
+            return True
+        content = candidate.get("content", "")
+        want = r["content"]
+        if want.startswith("v=spf1"):
+            return content.startswith("v=spf1")
+        if want.startswith("v=DMARC1"):
+            return content.startswith("v=DMARC1")
+        if "._domainkey" in r["name"]:
+            return "v=DKIM1" in content
+        return content == want
+
     zone_name = "nopei.com"
     for r in records:
         fqdn = zone_name if r["name"] == "@" else f"{r['name']}.{zone_name}"
-        cur = existing.get((r["type"], fqdn))
+        candidates = existing.get((r["type"], fqdn), [])
+        cur = next((c for c in candidates if c["content"] == r["content"]), None)
+        if cur is None:
+            cur = next((c for c in candidates if family_match(r, c)), None)
         body = {"type": r["type"], "name": r["name"], "content": r["content"], "ttl": r["ttl"]}
         if "priority" in r:
             body["priority"] = r["priority"]

@@ -230,7 +230,35 @@ def apply_source_restrictions(
     address = f"{account['normalized_address']}@{domain}"
     marks = load_marks(conn, account_id, source)
     if set(desired) == marks["disabled"] and freeze == marks["freeze_applied"]:
-        return "NOOP"
+        # GPT 全审 M1-14：本地 marks 与期望一致不等于远端仍在执法
+        # ——管理员直改服务器、恢复操作或其他远端写入都可能已把
+        # 限制撤掉，只看本地台账会让 NOOP 永远不纠偏。返回 NOOP
+        # 前先抽验远端：本来源的禁用集仍在远端禁用集之内、且本
+        # 来源施加的冻结在远端仍成立（主凭据过期值已落位且已过
+        # 期）。抽验不符 → 落入下方完整申领/规划路径按远端现状
+        # 重新收敛；抽验本身失败（主体不可达等）异常照常上抛，
+        # 由调用方按失败计数，绝不静默当作已执法。
+        # 抽验是只读核对，按 pid 直读主体即可：不用
+        # _check_principal 的地址断言——那是写路径的所有权守卫，
+        # 且其地址由 domain 参数拼成，与若干调用方（如
+        # sending_tier.sync_account_block 不传 domain）口径不一，
+        # 借它做只读抽验会把域口径差异误报成执法失败。
+        remote = client.get_account(pid)
+        if remote is not None:
+            remote_disabled = lifecycle._disabled(
+                lifecycle._permissions(remote))
+            if not set(desired) <= remote_disabled:
+                pass  # 远端漂移：落入完整路径纠偏
+            elif freeze and marks["freeze_applied"]:
+                snapshot = lifecycle._expiry_snapshot(remote)
+                current = snapshot.get(_password_key(remote))
+                if current is not None and parse_iso(current) <= now:
+                    return "NOOP"
+                # 冻结已不在远端成立：落入完整路径纠偏
+            else:
+                return "NOOP"
+        # remote is None（主体消失）同样落入完整路径，由其
+        # _check_principal 给出权威失败口径。
     digest = hashlib.sha256(
         f"{source}|{sorted(desired)}|{freeze}".encode()).hexdigest()[:12]
     ref = f"{source}:{account_id}:{digest}"

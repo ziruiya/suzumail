@@ -196,11 +196,19 @@ def _dispatch_mail(conn) -> int:
     return sent
 
 
-def _revoker(account: dict, new_password: str | None, only_keys=None) -> dict:
-    """Session revocation step, same assembly as app.py's default."""
+def _make_revoker():
+    """Session revocation step: the app.py default revoker OBJECT.
+
+    GPT 全审 M2-6：此前这里包了一层裸函数再转发——包装函数没有
+    list_secondary_keys / supports_key_filter 属性，storefront 的
+    撤销义务执行据此判定「执行者不支持快照」，生产重试撤销因此
+    绕过凭据快照保护、全量删除二级凭据（可误删密码重置后合法
+    新增的凭据），且测试栈用的是另一装配、验收未覆盖此差异。
+    修复＝直接把默认 revoker 本体交给 run_pending_revocations，
+    与 app.py 的装配逐字一致，快照保护在生产同样生效。"""
     from sales_api.app import _default_session_revoker
 
-    return _default_session_revoker()(account, new_password, only_keys)
+    return _default_session_revoker()
 
 
 def _tick(db_path: Path, client: StalwartClient) -> None:
@@ -217,8 +225,13 @@ def _tick(db_path: Path, client: StalwartClient) -> None:
             )
         inventory.sync_inventory(conn, StalwartInventorySource(client, DOMAIN), now)
         provisioning.run_due_jobs(conn, client, WORKER_ID, now, domain=DOMAIN)
+        # GPT 全审 M2-5：生产 worker 此前从不调用 run_due_renewals
+        # ——已付款的续费 job 无人履约（付费续费永不生效）。调用序
+        # 与已签收的测试栈/证据装配一致：开通 job → 续费履约 →
+        # 生命周期推进。
+        lifecycle.run_due_renewals(conn, client, WORKER_ID, now, domain=DOMAIN)
         lifecycle.run_lifecycle(conn, client, now, domain=DOMAIN)
-        storefront.run_pending_revocations(conn, _revoker, now)
+        storefront.run_pending_revocations(conn, _make_revoker(), now)
     finally:
         conn.close()
     # Payment reconciliation needs its own Cilipay client; isolated
