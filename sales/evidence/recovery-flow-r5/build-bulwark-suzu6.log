@@ -1,0 +1,180 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 4.90kB done
+#1 DONE 0.1s
+
+#2 [internal] load metadata for ghcr.io/bulwarkmail/webmail:1.22.1@sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307
+#2 DONE 0.1s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [internal] load build context
+#4 DONE 0.0s
+
+#5 [ 1/30] FROM ghcr.io/bulwarkmail/webmail:1.22.1@sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307
+#5 resolve ghcr.io/bulwarkmail/webmail:1.22.1@sha256:fa3f75716ebce58fdea0fe31d0202b5d42c5396ad943c774ff311556c433c307 0.1s done
+#5 DONE 0.1s
+
+#4 [internal] load build context
+#4 transferring context: 17.82kB done
+#4 DONE 0.0s
+
+#6 [10/30] COPY branding/favicon.svg /app/public/branding/SuzuMail_Favicon.svg
+#6 CACHED
+
+#7 [16/30] COPY branding/icon-512x512.png /app/public/icon-512x512.png
+#7 CACHED
+
+#8 [ 3/30] COPY branding/Bulwark_Logo_Color.svg /app/public/branding/Bulwark_Logo_Color.svg
+#8 CACHED
+
+#9 [23/30] COPY branding/favicon.svg /app/public/favicon.svg
+#9 CACHED
+
+#10 [ 2/30] COPY branding/Bulwark_Favicon.svg /app/public/branding/Bulwark_Favicon.svg
+#10 CACHED
+
+#11 [ 5/30] COPY branding/Bulwark_Logo_White.svg /app/public/branding/Bulwark_Logo_White.svg
+#11 CACHED
+
+#12 [12/30] COPY branding/suzu-bell-white.svg /app/public/branding/SuzuMail_Logo_White.svg
+#12 CACHED
+
+#13 [15/30] COPY branding/icon-192x192.png /app/public/icon-192x192.png
+#13 CACHED
+
+#14 [19/30] COPY branding/icon-maskable-dark-192x192.png /app/public/icon-maskable-dark-192x192.png
+#14 CACHED
+
+#15 [ 8/30] COPY branding/Bulwark_Logo_with_Lettering_Dark_and_Color.png /app/public/branding/Bulwark_Logo_with_Lettering_Dark_and_Color.png
+#15 CACHED
+
+#16 [ 6/30] COPY branding/Bulwark_Logo_with_Lettering_Dark_Color.svg /app/public/branding/Bulwark_Logo_with_Lettering_Dark_Color.svg
+#16 CACHED
+
+#17 [20/30] COPY branding/icon-maskable-dark-512x512.png /app/public/icon-maskable-dark-512x512.png
+#17 CACHED
+
+#18 [24/30] COPY branding/favicon-32.png /app/public/favicon-32.png
+#18 CACHED
+
+#19 [ 9/30] COPY branding/Bulwark_Logo_with_Lettering_White_and_Color.png /app/public/branding/Bulwark_Logo_with_Lettering_White_and_Color.png
+#19 CACHED
+
+#20 [22/30] COPY branding/notification-badge-96x96.png /app/public/notification-badge-96x96.png
+#20 CACHED
+
+#21 [21/30] COPY branding/apple-touch-icon.png /app/public/apple-touch-icon.png
+#21 CACHED
+
+#22 [11/30] COPY branding/suzu-bell.svg /app/public/branding/SuzuMail_Logo_Color.svg
+#22 CACHED
+
+#23 [13/30] COPY branding/suzu-lettering-dark.svg /app/public/branding/SuzuMail_Logo_with_Lettering_Dark_Color.svg
+#23 CACHED
+
+#24 [ 7/30] COPY branding/Bulwark_Logo_with_Lettering_White_and_Color.svg /app/public/branding/Bulwark_Logo_with_Lettering_White_and_Color.svg
+#24 CACHED
+
+#25 [14/30] COPY branding/suzu-lettering-white.svg /app/public/branding/SuzuMail_Logo_with_Lettering_White_and_Color.svg
+#25 CACHED
+
+#26 [18/30] COPY branding/icon-maskable-light-512x512.png /app/public/icon-maskable-light-512x512.png
+#26 CACHED
+
+#27 [ 4/30] COPY branding/Bulwark_Logo_Color.png /app/public/branding/Bulwark_Logo_Color.png
+#27 CACHED
+
+#28 [17/30] COPY branding/icon-maskable-light-192x192.png /app/public/icon-maskable-light-192x192.png
+#28 CACHED
+
+#29 [25/30] COPY branding/favicon.ico /app/public/favicon.ico
+#29 CACHED
+
+#30 [26/30] COPY suzu-recovery-banner.js /app/public/suzu-recovery-banner.js
+#30 DONE 0.1s
+
+#31 [27/30] RUN chmod 644 /app/public/icon-192x192.png /app/public/icon-512x512.png       /app/public/icon-maskable-light-192x192.png /app/public/icon-maskable-light-512x512.png       /app/public/icon-maskable-dark-192x192.png /app/public/icon-maskable-dark-512x512.png       /app/public/apple-touch-icon.png /app/public/notification-badge-96x96.png       /app/public/favicon.svg /app/public/favicon-32.png /app/public/favicon.ico       /app/public/suzu-recovery-banner.js       /app/public/branding/*.svg /app/public/branding/*.png
+#31 DONE 0.9s
+
+#32 [28/30] COPY translations.json /tmp/bulwark-custom/translations.json
+#32 DONE 0.3s
+
+#33 [29/30] COPY patch-bulwark-custom.mjs /tmp/bulwark-custom/patch-bulwark-custom.mjs
+#33 DONE 0.2s
+
+#34 [30/30] RUN node /tmp/bulwark-custom/patch-bulwark-custom.mjs --app /app       --translations /tmp/bulwark-custom/translations.json  && node /tmp/bulwark-custom/patch-bulwark-custom.mjs --check --app /app       --translations /tmp/bulwark-custom/translations.json  && grep -q '#F39800' /app/public/branding/Bulwark_Favicon.svg  && rm -rf /tmp/bulwark-custom
+#34 1.920 [R1-tz] {"patched":6,"already":0,"untranslated":0}
+#34 2.323 [R2-locale] {"perLocale":{"zh":249,"ja":246,"en":246},"filesPatched":9}
+#34 15.20 [R3-default-locale] {"hits":8,"mwHits":1,"filesWithZhDefault":8}
+#34 15.21 [R4-middleware] {"hits":1}
+#34 15.71 [R5-request-config] {"hits":2}
+#34 15.71 [R6-manifest] {"hits":3}
+#34 16.17 [R7-name-fallback] {"hits":8}
+#34 16.70 [R8-outbound-id] {"src":"; Bulwark Webmail","hits":7}
+#34 17.08 [R8-outbound-id] {"src":"rp:{name:\"Bulwark Webmail\"","hits":2}
+#34 17.46 [R10-hardcoded] {"src":"author:\"Bulwark\"","hits":2}
+#34 17.85 [R10-hardcoded] {"src":"alt:\"Bulwark Mail\"","hits":2}
+#34 18.30 [R10-hardcoded] {"src":"client_name:\"Bulwark Webmail\"","hits":9}
+#34 18.62 [R10-hardcoded] {"src":"for Bulwark's server only","hits":2}
+#34 19.01 [R10-hardcoded] {"src":"Where Bulwark's server reaches this server","hits":2}
+#34 19.44 [R10-hardcoded] {"src":"registers a client for Bulwark Mobile:","hits":2}
+#34 19.87 [R10-hardcoded] {"src":"PRODID:-//Bulwark Mail//Bulwark Webmail//EN","hits":10}
+#34 20.27 [R10-hardcoded] {"src":"Bulwark is starting and connecting to its shared store.","hits":4}
+#34 20.79 [R10-hardcoded] {"src":"Bulwark lost its shared store data","hits":4}
+#34 21.21 [R10-hardcoded] {"src":"This Bulwark instance has local data","hits":4}
+#34 21.62 [R10-hardcoded] {"src":"Bulwark does not use its shared store because","hits":8}
+#34 22.04 [R10-hardcoded] {"src":"Address of the Bulwark server","hits":4}
+#34 22.45 [R10-hardcoded] {"src":"Allow a Bulwark server on plain http","hits":4}
+#34 22.86 [R10-hardcoded] {"src":"\"Bulwark server\"","hits":12}
+#34 23.31 [R10-hardcoded] {"altFallback":4}
+#34 23.63 [R11-client-locale] {"hits":2}
+#34 24.04 [R12-banner-loader] {"injected":3,"already":0,"candidates":3}
+#34 24.04 [R9-sw] {"hits":2}
+#34 24.04 {"mode":"patch","failures":0}
+#34 24.61 [R1-tz] {"patched":0,"already":6,"untranslated":0}
+#34 24.99 [R2-locale] {"perLocale":{},"filesPatched":0}
+#34 34.63 [R3-default-locale] {"hits":0,"mwHits":0,"filesWithZhDefault":8}
+#34 34.64 [R4-middleware] {"hits":0}
+#34 35.03 [R5-request-config] {"hits":0}
+#34 35.03 [R6-manifest] {"hits":0}
+#34 35.42 [R7-name-fallback] {"hits":0}
+#34 35.79 [R8-outbound-id] {"src":"; Bulwark Webmail","hits":0}
+#34 36.16 [R8-outbound-id] {"src":"rp:{name:\"Bulwark Webmail\"","hits":0}
+#34 36.54 [R10-hardcoded] {"src":"author:\"Bulwark\"","hits":0}
+#34 36.94 [R10-hardcoded] {"src":"alt:\"Bulwark Mail\"","hits":0}
+#34 37.25 [R10-hardcoded] {"src":"client_name:\"Bulwark Webmail\"","hits":0}
+#34 37.55 [R10-hardcoded] {"src":"for Bulwark's server only","hits":0}
+#34 37.87 [R10-hardcoded] {"src":"Where Bulwark's server reaches this server","hits":0}
+#34 38.23 [R10-hardcoded] {"src":"registers a client for Bulwark Mobile:","hits":0}
+#34 38.58 [R10-hardcoded] {"src":"PRODID:-//Bulwark Mail//Bulwark Webmail//EN","hits":0}
+#34 38.97 [R10-hardcoded] {"src":"Bulwark is starting and connecting to its shared store.","hits":0}
+#34 39.32 [R10-hardcoded] {"src":"Bulwark lost its shared store data","hits":0}
+#34 39.65 [R10-hardcoded] {"src":"This Bulwark instance has local data","hits":0}
+#34 40.04 [R10-hardcoded] {"src":"Bulwark does not use its shared store because","hits":0}
+#34 40.41 [R10-hardcoded] {"src":"Address of the Bulwark server","hits":0}
+#34 40.77 [R10-hardcoded] {"src":"Allow a Bulwark server on plain http","hits":0}
+#34 41.19 [R10-hardcoded] {"src":"\"Bulwark server\"","hits":0}
+#34 41.74 [R10-hardcoded] {"altFallback":0}
+#34 42.21 [R11-client-locale] {"hits":0}
+#34 42.60 [R12-banner-loader] {"injected":0,"already":3,"candidates":0}
+#34 42.60 [R9-sw] {"hits":0}
+#34 42.60 {"mode":"check","failures":0}
+#34 DONE 42.7s
+
+#35 exporting to image
+#35 exporting layers
+#35 exporting layers 2.5s done
+#35 exporting manifest sha256:f4f4c8568cf8818420686a00e9a8da82481e3f4e5370d1d8b38913345693781c 0.1s done
+#35 exporting config sha256:3fc8a2919ed2e487e2a562f7dc5fd617f857f2d1122471856d773f1e8f605252 0.0s done
+#35 exporting attestation manifest sha256:50536cf55c0c2cb1a1e1ffecf6e81535b7f805c5b5e45c31a92f1d6f4cf486a7 0.0s done
+#35 exporting manifest list sha256:bcb13aae9454551fe5a8f3b0138af33c38e55ccec0f33cf233ed3590a002364b 0.0s done
+#35 naming to docker.io/suzumail/bulwark:1.22.1-suzu.6
+#35 naming to docker.io/suzumail/bulwark:1.22.1-suzu.6 done
+#35 unpacking to docker.io/suzumail/bulwark:1.22.1-suzu.6
+#35 unpacking to docker.io/suzumail/bulwark:1.22.1-suzu.6 0.5s done
+#35 DONE 3.3s
+BULWARK_BUILD_EXIT=0

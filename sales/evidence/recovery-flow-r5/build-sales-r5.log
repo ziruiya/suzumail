@@ -1,0 +1,94 @@
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 1.62kB done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
+#2 DONE 0.1s
+
+#3 [internal] load metadata for docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#3 DONE 1.4s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 386B done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 DONE 0.0s
+
+#6 [stage-1 1/8] FROM docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#6 resolve docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+#6 resolve docker.io/library/python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 0.2s done
+#6 DONE 0.2s
+
+#5 [internal] load build context
+#5 transferring context: 238.27kB 0.1s done
+#5 DONE 0.1s
+
+#7 [frontend 1/6] FROM docker.io/library/node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623
+#7 resolve docker.io/library/node@sha256:49f7adaf9f1574bc45c20ea317139b39a59d7e758d0e93745e112fd85cb42623 0.2s done
+#7 DONE 0.3s
+
+#8 [stage-1 2/8] WORKDIR /app
+#8 CACHED
+
+#9 [stage-1 3/8] COPY deploy/requirements.lock /app/requirements.lock
+#9 CACHED
+
+#10 [stage-1 4/8] RUN pip install --no-cache-dir -r /app/requirements.lock
+#10 CACHED
+
+#11 [frontend 3/6] COPY frontend/package.json frontend/package-lock.json ./
+#11 CACHED
+
+#12 [frontend 2/6] WORKDIR /build
+#12 CACHED
+
+#13 [frontend 4/6] RUN npm ci
+#13 CACHED
+
+#14 [stage-1 5/8] COPY backend/sales_api /app/backend/sales_api
+#14 DONE 0.2s
+
+#15 [frontend 5/6] COPY frontend/ ./
+#15 DONE 0.3s
+
+#16 [stage-1 6/8] COPY deploy/app_main.py deploy/worker_main.py /app/deploy/
+#16 DONE 1.9s
+
+#17 [frontend 6/6] RUN npm run build
+#17 2.180 
+#17 2.180 > suzumail-sales-frontend@0.4.0 build
+#17 2.180 > vite build
+#17 2.180 
+#17 3.463 vite v7.3.8 building client environment for production...
+#17 3.778 transforming...
+#17 8.654 ✓ 94 modules transformed.
+#17 9.234 rendering chunks...
+#17 9.278 computing gzip size...
+#17 9.353 dist/index.html                   0.47 kB │ gzip:   0.33 kB
+#17 9.353 dist/assets/index-BHzjq6Iv.css   12.50 kB │ gzip:   3.12 kB
+#17 9.353 dist/assets/index-DsCM-obQ.js   332.45 kB │ gzip: 105.78 kB
+#17 9.355 ✓ built in 5.74s
+#17 DONE 9.5s
+
+#18 [stage-1 7/8] COPY --from=frontend /build/dist /app/frontend-dist
+#18 DONE 0.1s
+
+#19 [stage-1 8/8] RUN chmod -R a+rX /app/backend /app/deploy /app/frontend-dist /app/requirements.lock     && useradd --create-home --uid 10001 sales     && mkdir -p /data     && chown sales:sales /data
+#19 DONE 1.1s
+
+#20 exporting to image
+#20 exporting layers
+#20 exporting layers 0.7s done
+#20 exporting manifest sha256:666762c36a8788c47d816166531edac969db053ef8d3eb4924091db1086f29c2 0.0s done
+#20 exporting config sha256:cad84be46792cb2a2beb95e2d48ca0f3b928aceefc8369670d6be73d5802eb13 0.1s done
+#20 exporting attestation manifest sha256:9929354a12999a747e55a70462793b8abcf3e2f6d979c3003e2d8b549389d7b2 0.1s done
+#20 exporting manifest list sha256:69165f8d62f67aa51f9e10bb4aa316c5cbc785586d137afa27bd6c02804a4cdc
+#20 exporting manifest list sha256:69165f8d62f67aa51f9e10bb4aa316c5cbc785586d137afa27bd6c02804a4cdc 0.0s done
+#20 naming to docker.io/suzumail/sales:1.0.0-r5 done
+#20 unpacking to docker.io/suzumail/sales:1.0.0-r5
+#20 unpacking to docker.io/suzumail/sales:1.0.0-r5 0.4s done
+#20 DONE 1.4s
+SALES_BUILD_EXIT=0
