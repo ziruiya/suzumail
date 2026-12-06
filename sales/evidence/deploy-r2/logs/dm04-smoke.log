@@ -1,0 +1,44 @@
+VOL=/tmp/sales-smoke-vol.1qYXFL AUTH=/tmp/sales-smoke-auth.AIElSw
+=== [1] APP refuses to start without explicit SALES_COMMERCE_GATE ===
+SALES_COMMERCE_GATE must be set explicitly to open|test|closed (D-M03 hard gate); refusing to start
+exit_code_expected_nonzero (SystemExit)
+=== [2] APP starts with gate=test; migrations + key interfaces ===
+171185a28bb2e1f01cf064e7dff246bf7e9990b696c91c413d5fa231aa0d5de1
+{"status":"ok"}
+[sales-app] commerce_gate=test db=/data/sales.db
+INFO:     Started server process [1]
+INFO:     Waiting for application startup.
+--- SPA index:
+200
+--- availability API:
+{"status":"stale","name":"sakura"}
+--- order attempt without verified subject identity (gate must 503):
+{"error":"SALES_CLOSED"}
+--- migrations applied in image-built DB:
+schema_migrations count/max: (33, '0033_sales08_r2')
+db owner uid: 10001
+=== [3] deletion authority ledger round-trip inside image (as sales user) ===
+authority path: /auth/deletion-authority.db
+recorded: True
+loaded: 1 smoke@nopei.com
+ledger file uid: 10001
+=== [4] WORKER starts from same image and stays alive ===
+30a3e89e9d555c8d45238694d3db86516fbbeccda5a1539f0f5d1734ae447ab9
+worker status: Up 12 seconds
+2026-12-06 00:32:08,646 INFO worker started: id=sales-worker-1 domain=nopei.com db=/data/sales.db
+=== [5] identity summary ===
+image id: sha256:df581994dd52edbe2b39f234f0c959c8203c9809cd02ae22600a672970bb5cdc
+sales_api import OK; gate param present: True
+fastapi 0.165.2 | uvicorn 0.55.0 | httpx 0.29.0
+/tmp/sales-smoke-auth.AIElSw:
+total 12
+drwx------    2 10001 10001     60 Dec  6 09:32 .
+drwxrwxrwt 2498 root  root  153740 Dec  6 09:32 ..
+-rw-r--r--    1 10001 10001  12288 Dec  6 09:32 deletion-authority.db
+
+/tmp/sales-smoke-vol.1qYXFL:
+total 660
+drwx------    2 10001 10001     60 Dec  6 09:32 .
+drwxrwxrwt 2498 root  root  153740 Dec  6 09:32 ..
+-rw-r--r--    1 10001 10001 675840 Dec  6 09:32 sales.db
+SMOKE DONE

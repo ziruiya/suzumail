@@ -1,0 +1,90 @@
++ BOUND_ID=sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
++ BOUND_BIN=04c7a7c39d425c4a1dbd3ce00ea33b09dbaf7a7c8d3024f6b963322c518e044a
++ SRC=suzumail/stalwart:1.2.0-sales08r6
++ REF=127.0.0.1:5000/suzumail/stalwart:1.2.0-sales08r6
++ date -Is
+2026-12-06T09:14:38+09:00
++ docker image inspect suzumail/stalwart:1.2.0-sales08r6 --format 'SRC_ID={{.Id}}'
+SRC_ID=sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
++ ss -ltn
++ grep ':5000 '
++ echo 'port 5000 free'
+port 5000 free
++ docker rm -f suzumail-drill-registry
++ docker run -d --name suzumail-drill-registry -p 127.0.0.1:5000:5000 registry:2
+9c581793b9fbb082072b9ee2c1aa9b4667e80b058951548b542cadc6eaf2b1be
++ sleep 3
++ curl -s http://127.0.0.1:5000/v2/
+{}+ echo ' <- registry API up'
+ <- registry API up
++ docker tag suzumail/stalwart:1.2.0-sales08r6 127.0.0.1:5000/suzumail/stalwart:1.2.0-sales08r6
++ docker push 127.0.0.1:5000/suzumail/stalwart:1.2.0-sales08r6
+The push refers to repository [127.0.0.1:5000/suzumail/stalwart]
+e7482683e43c: Pushed
+2c1ce468d9f3: Waiting
+44136fa355b3: Pushed
+2c1ce468d9f3: Pushed
+72a669200e3c: Pushed
+8c16438578cf: Pushed
+77fa1b2de9fd: Pushed
+5c27c3c5354b: Pushed
+5ca57634aa85: Pushed
+5a92edfdb96f: Pushed
+8bbac7138ad2: Pushed
+28de3658ab61: Pushed
+01934fe9b843: Pushed
+1.2.0-sales08r6: digest: sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08 size: 856
+++ docker image inspect 127.0.0.1:5000/suzumail/stalwart:1.2.0-sales08r6 --format '{{range .RepoDigests}}{{println .}}{{end}}'
+++ grep '^127.0.0.1:5000/suzumail/stalwart@'
+++ head -1
++ MANIFEST_REF=127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
++ echo MANIFEST_REF=127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
+MANIFEST_REF=127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
++ DIGEST=sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
++ echo MANIFEST_DIGEST=sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
+MANIFEST_DIGEST=sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
++ curl -s http://127.0.0.1:5000/v2/suzumail/stalwart/tags/list
+{"name":"suzumail/stalwart","tags":["1.2.0-sales08r6"]}
++ echo
+
++ docker rmi 127.0.0.1:5000/suzumail/stalwart:1.2.0-sales08r6
++ docker pull 127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
+127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08: Pulling from suzumail/stalwart
+Digest: sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
+Status: Downloaded newer image for 127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
+127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
+++ docker image inspect 127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08 --format '{{.Id}}'
++ PULLED_ID=sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
++ echo PULLED_ID=sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
+PULLED_ID=sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
++ '[' sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08 = sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08 ']'
++ echo IMAGE_ID_MATCH=YES
+IMAGE_ID_MATCH=YES
+++ docker run --rm 127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08 sha256sum /usr/local/bin/stalwart
+++ cut '-d ' -f1
+Stalwart Server v1.2.0
+
+Usage: stalwart [OPTIONS]
+
+Options:
+  -c, --config <PATH>              Start server with the specified configuration file
+  -e, --export <PATH>              Export all store data to a specific path
+  -i, --import <PATH>              Import store data from a specific path
+  -o, --console                    Open the store console
+  -h, --help                       Print help
+  -V, --version                    Print version
+
++ BIN_SHA=
++ echo PULLED_BINARY_SHA256=
+PULLED_BINARY_SHA256=
++ '[' '' = 04c7a7c39d425c4a1dbd3ce00ea33b09dbaf7a7c8d3024f6b963322c518e044a ']'
++ echo BINARY_SHA_MATCH=NO
+BINARY_SHA_MATCH=NO
++ echo PIN=127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
+PIN=127.0.0.1:5000/suzumail/stalwart@sha256:35eda33c8e5937515c174a1c0350352cc4f8b71d8c4b6026d04b269e3092ad08
++ date -Is
+2026-12-06T09:14:46+09:00
+--- binary sha recheck with --entrypoint sha256sum ---
+2026-12-06T09:14:53+09:00
+04c7a7c39d425c4a1dbd3ce00ea33b09dbaf7a7c8d3024f6b963322c518e044a  /usr/local/bin/stalwart
+expected: 04c7a7c39d425c4a1dbd3ce00ea33b09dbaf7a7c8d3024f6b963322c518e044a

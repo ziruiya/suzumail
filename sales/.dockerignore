@@ -1,0 +1,13 @@
+# Build context exclusions for the Sales image (sales/deploy/Dockerfile).
+# Keeps the context to the three build inputs: frontend/, backend/,
+# deploy/. Evidence archives and test trees never enter the image.
+**/__pycache__
+**/*.pyc
+frontend/node_modules
+frontend/dist
+backend/tests
+backend/sales_api.egg-info
+backend/build
+evidence
+tools
+docs

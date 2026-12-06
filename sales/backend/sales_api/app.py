@@ -17,6 +17,9 @@ SALES-04 落地店面：/api/v1/sales/* 公开业务接口（查名/展示池/
   StalwartClient 环境配置）；
 - mock_gateway=True 时挂载测试收银台（页面明示「测试网关」，
   生产绝不启用）。
+- commerce_gate（DEPLOY R2 / D-M03）：J-02 真金验收通过前的商业
+  入口技术硬门，语义见 create_app 内「商业入口硬门」注释；支付
+  回调端点永远不受本门影响。
 """
 
 from __future__ import annotations
@@ -34,6 +37,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 from . import capacity as capacity_mod
 from . import risk as risk_mod
 from . import storefront as sf
+from . import verification as verification_mod
 from .db import connect, migrate
 from .mock_gateway import MockGateway
 from .payments import CilipayClient, PaymentConfig, get_attempt_by_out_trade_no, handle_notify
@@ -198,6 +202,8 @@ def create_app(
     frontend_dir: str | Path | None = None,
     mock_gateway: bool = False,
     cookie_secure: bool = True,
+    commerce_gate: str | None = None,
+    test_subject_emails=None,
 ) -> FastAPI:
     conn = connect(db_path)
     try:
@@ -243,6 +249,58 @@ def create_app(
             raise ValueError("mock_gateway 需要测试商户配置（pid/key）")
         mock = MockGateway(config)
         gateway_transport = mock.transport
+
+    # ---------------------------------------------------- 商业入口硬门
+    # DEPLOY R2 / D-M03：J-02 真金验收通过前的商业入口技术硬门。
+    # 模式来源：create_app 参数 commerce_gate 优先，其次环境变量
+    # SALES_COMMERCE_GATE；两者都未给时为 open（库层兼容既有测试
+    # 与开发装配）。生产装配 sales/deploy/app_main.py 强制要求显式
+    # 设置 SALES_COMMERCE_GATE，未设置拒绝启动——不存在静默 open
+    # 的生产路径。取值非法时按 closed 处理（fail-closed）。
+    # - open：正常营业（J-02 通过后）。
+    # - test：仅授权测试主体可交易。建单/支付尝试/续租建单按订单
+    #   或会话绑定的已验证恢复身份邮箱与授权名单比对（参数
+    #   test_subject_emails 优先，其次 SALES_TEST_SUBJECT_EMAILS
+    #   逗号分隔），名单外一律 503 SALES_CLOSED。预锁仍开放（受
+    #   既有风控限流约束；预锁本身不产生订单与支付，交易面在
+    #   建单/支付尝试处按身份硬拦）。
+    # - closed：全部交易面关闭（预锁/建单/支付尝试/续租建单）。
+    # 支付回调 /api/v1/payments/cilipay/notify 永远不受本门影响：
+    # 已付款的回调与对账在任何模式下都必须可达（D-M03 原文要求）。
+    # 本门只停新增交易，不停回调对账：J-02 失败时部署侧把模式由
+    # test 改回 closed 即可冻结新交易，回调链路不动。
+    _gate_raw = (
+        commerce_gate
+        if commerce_gate is not None
+        else os.environ.get("SALES_COMMERCE_GATE")
+    )
+    gate_mode = (_gate_raw or "open").strip().lower()
+    if gate_mode not in ("open", "test", "closed"):
+        gate_mode = "closed"
+    if test_subject_emails is None:
+        test_subject_emails = [
+            e.strip().lower()
+            for e in os.environ.get("SALES_TEST_SUBJECT_EMAILS", "").split(",")
+            if e.strip()
+        ]
+    _test_subjects = {str(e).strip().lower() for e in test_subject_emails}
+
+    def _gate_email_for_identity(conn, identity_id) -> str | None:
+        if not identity_id:
+            return None
+        identity = verification_mod.get_identity(conn, identity_id)
+        return identity["email"] if identity else None
+
+    def _require_commerce_gate(conn, email: str | None) -> None:
+        if gate_mode == "open":
+            return
+        if (
+            gate_mode == "test"
+            and email
+            and email.strip().lower() in _test_subjects
+        ):
+            return
+        raise sf.StorefrontError(sf.ERR_SALES_CLOSED)
 
     def _now() -> datetime:
         return datetime.now(timezone.utc)
@@ -445,6 +503,8 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
+            if gate_mode == "closed":
+                raise sf.StorefrontError(sf.ERR_SALES_CLOSED)
             name = _s(body, "name", max_len=128)
             verdict = risk_mod.admit(
                 conn, "claim",
@@ -491,6 +551,12 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
+            _require_commerce_gate(
+                conn,
+                _gate_email_for_identity(
+                    conn, _s(body, "recovery_identity_id", max_len=128) or None
+                ),
+            )
             # 幂等重提先行（M-03）：同键订单已存在时这是重提而非
             # 新建——跳过频率准入（不消耗频率、不接受限购判定），
             # 由建单函数内的幂等核验（归属/标的一致性）直接返回
@@ -540,6 +606,17 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
+            _order_row = conn.execute(
+                "SELECT recovery_identity_id FROM orders WHERE order_no=?",
+                (order_no,),
+            ).fetchone()
+            _require_commerce_gate(
+                conn,
+                _gate_email_for_identity(
+                    conn,
+                    _order_row["recovery_identity_id"] if _order_row else None,
+                ),
+            )
             client = _gateway_client()
             if client is None:
                 raise sf.StorefrontError(sf.ERR_STATE)
@@ -593,6 +670,17 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
+            _cust = session.get("customer_id")
+            _email = None
+            if _cust:
+                _irow = conn.execute(
+                    "SELECT email FROM recovery_identities "
+                    "WHERE customer_id=? AND verified_at IS NOT NULL "
+                    "ORDER BY verified_at DESC LIMIT 1",
+                    (_cust,),
+                ).fetchone()
+                _email = _irow["email"] if _irow else None
+            _require_commerce_gate(conn, _email)
             return sf.create_renewal_order(
                 conn,
                 session,
