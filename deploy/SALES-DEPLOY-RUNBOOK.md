@@ -157,7 +157,7 @@
 ### S6 notify 永久路由＋M-08 日志门
 1. notify 永久形态：mail 块内 `handle /api/v1/payments/cilipay/notify`（以售卖后端实际路由为准）→ sales 容器——**同机容器网络直达，不再经 WG 绕 UMIDORI**（D-08 临时形态至此退役）。公网伪签名请求回 `fail`（fail-closed）三视角验（本机/公网/支付机）。**永久性条款（D-M03）**：notify handle 一经落位即为永久路由，其后任何前门回退（回 Bulwark、置维护页）只许改前端兜底目标，**不得删除或覆盖 notify handle 分流**；J-02 失败且已产生真实付款时尤其如此——回调与对账必须持续可达（与 S8 失败处置呼应）。
 2. M-08 Caddy 侧：现行 Caddy 无 access log——若切换后保持无日志，登记此状态为门证据；**若启用 access log，必须先配敏感参数过滤**（剥离 query 中的 token/key 类参数）才许开。验法：带 dummy token 的探针请求（query＋fragment 各一）→ grep Caddy 日志（如启用）＋售卖应用 access log＋Stalwart 日志，三处均无 token 原文；片段式链接（#fragment）本身不进任何服务端日志（浏览器不发送 fragment），应用侧日志脱敏为第二道。
-- 回滚点：notify handle 段删除＋reload；日志配置恢复无日志形态。
+- 回滚点：保留永久 notify handle 分流及销售后端回调、对账能力；仅允许恢复日志配置或前端兜底目标。必要时将商业入口切为 closed，并重新验证 notify 可达性。不得删除或覆盖永久 notify 路由。
 
 ### S7 Telegram 通知生产启用
 1. token 同源复制：面板机 154.36.174.51 `/www/wwwroot/ticket-bridge/.env` 的 BOT_TOKEN → Sakura 售卖站运行环境 env（0600），chat_id=920975214 同文件落位。**不经聊天/仓库中转明文**，机对机复制后两端 sha256 指纹对版（只对指纹不对明文）。
