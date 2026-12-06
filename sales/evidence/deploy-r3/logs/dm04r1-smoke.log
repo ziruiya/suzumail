@@ -1,0 +1,6 @@
+PASS RECOVERY_VERIFY: https://mail.nopei.com/verify-recovery#token=TOKVERIFY1
+PASS PASSWORD_RESET: https://mail.nopei.com/reset-password#token=TOKRESET22
+PASS RENEWAL_ACCESS: https://mail.nopei.com/renew#token=TOKRENEW333
+PASS PASSWORD_CHANGED: notice sent, no token link
+PASS all outbox rows SENT; dispatch count = 4
+DM04R1_SMOKE: ALL_PASS

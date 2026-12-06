@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, os.environ.get("SALES_BACKEND_DIR", "/app/backend"))
 
 from sales_api import (  # noqa: E402
+    account_access,
     inventory,
     lifecycle,
     payments,
@@ -47,8 +48,50 @@ WORKER_ID = os.environ.get("SALES_WORKER_ID", "sales-worker-1")
 TICK_SECONDS = float(os.environ.get("SALES_WORKER_TICK_SECONDS", "5"))
 
 
-def _mail_sender(recipient: str, payload: dict) -> None:
-    """Verification/reset mail sender via SMTP submission.
+# ------------------------------------------------------------------ mail
+# Outbox mail assembly (DEPLOY R3 / D-M04-R1).
+#
+# The signed-off dispatcher (verification.dispatch_outbox) hands its
+# sender only (recipient, payload) — it does not pass the outbox
+# kind. Kind routing therefore lives here, in the deployment
+# assembly layer: the worker dispatches once per kind through the
+# dispatcher's `kinds` filter, with a sender closure bound to that
+# kind. The mail type is NEVER guessed from payload fields.
+#
+# Token-bearing kinds build their links exclusively through the
+# signed-off unified constructor account_access.build_access_link
+# (fragment `#token=` only; a plaintext query-string token link is
+# forbidden —
+# SALES-05 / M-08). The remaining kinds are token-free notices whose
+# body is composed from the payload facts of that kind.
+
+_TOKEN_PAGES = {
+    "RECOVERY_VERIFY": "/verify-recovery",
+    "PASSWORD_RESET": "/reset-password",
+    "RENEWAL_ACCESS": "/renew",
+}
+
+_SUBJECTS = {
+    "RECOVERY_VERIFY": "SuzuMail 恢复邮箱验证 / Recovery e-mail verification",
+    "PASSWORD_RESET": "SuzuMail 密码重置 / Password reset",
+    "RENEWAL_ACCESS": "SuzuMail 续租确认 / Renewal confirmation",
+    "PROVISIONED_WELCOME": "SuzuMail 开通完成 / Your mailbox is ready",
+    "RENEWAL_APPLIED": "SuzuMail 续租完成 / Renewal applied",
+    "LIFECYCLE_NOTICE": "SuzuMail 账户通知 / Account notice",
+    "PASSWORD_CHANGED": "SuzuMail 密码已变更 / Password changed",
+}
+
+# Assembly invariant: every mail kind the dispatcher may hand out has
+# exactly one route here. A new kind registered in the signed-off
+# MAIL_KINDS without an assembly route fails the worker at import
+# time instead of degrading into payload guessing at runtime.
+assert set(_SUBJECTS) == set(verification.MAIL_KINDS), (
+    "mail assembly routes out of sync with verification.MAIL_KINDS"
+)
+
+
+def _smtp_send(recipient: str, subject: str, body: str) -> None:
+    """SMTP submission transport.
 
     Deployment wiring (DEPLOY S6) provides SALES_SMTP_* and the
     public base URL; without them this raises, so the outbox row
@@ -57,33 +100,69 @@ def _mail_sender(recipient: str, payload: dict) -> None:
     host = os.environ.get("SALES_SMTP_HOST", "")
     user = os.environ.get("SALES_SMTP_USER", "")
     password = os.environ.get("SALES_SMTP_PASSWORD", "")
-    base = os.environ.get("SALES_PUBLIC_BASE_URL", "").rstrip("/")
-    if not host or not user or not password or not base:
-        raise RuntimeError("SALES_SMTP_* / SALES_PUBLIC_BASE_URL not configured")
-    # NOTE: the outbox payload does not carry its kind; token-bearing
-    # payloads are the recovery-verification mail ({"token","email"})
-    # or the password-reset mail ({"token","address"}). Final mail
-    # copy/templates are DEPLOY S6 wiring; this sender is the
-    # transport assembly only and stays fail-closed without config.
-    token = payload.get("token", "")
-    if token and "email" in payload:
-        link = f"{base}/verify-recovery?token={token}"
-        subject = "SuzuMail 恢复邮箱验证 / Recovery e-mail verification"
-    elif token:
-        link = f"{base}/reset-password?token={token}"
-        subject = "SuzuMail 密码重置 / Password reset"
-    else:
-        link = ""
-        subject = "SuzuMail 通知 / Notification"
+    if not host or not user or not password:
+        raise RuntimeError("SALES_SMTP_* not configured")
     msg = EmailMessage()
     msg["From"] = os.environ.get("SALES_MAIL_FROM", user)
     msg["To"] = recipient
     msg["Subject"] = subject
-    msg.set_content(f"{subject}\n\n{link}\n" if link else f"{subject}\n")
+    msg.set_content(body)
     with smtplib.SMTP(host, int(os.environ.get("SALES_SMTP_PORT", "587")), timeout=30) as smtp:
         smtp.starttls()
         smtp.login(user, password)
         smtp.send_message(msg)
+
+
+def _notice_lines(payload: dict) -> list[str]:
+    """Fact lines for token-free notice kinds, in a fixed order."""
+    labels = (
+        ("address", "邮箱地址 / Address"),
+        ("event", "事件 / Event"),
+        ("plan_code", "套餐 / Plan"),
+        ("starts_at", "生效 / Starts"),
+        ("expires_at", "到期 / Expires"),
+        ("grace_until", "宽限至 / Grace until"),
+        ("deletion_at", "删除日 / Deletion"),
+    )
+    return [f"{label}: {payload[key]}" for key, label in labels if payload.get(key)]
+
+
+def _make_mail_sender(kind: str):
+    """Build the sender closure for exactly one outbox kind."""
+    subject = _SUBJECTS[kind]
+    page = _TOKEN_PAGES.get(kind)
+
+    def sender(recipient: str, payload: dict) -> None:
+        if page is not None:
+            base = os.environ.get("SALES_PUBLIC_BASE_URL", "").rstrip("/")
+            if not base:
+                raise RuntimeError("SALES_PUBLIC_BASE_URL not configured")
+            token = payload.get("token")
+            if not token:
+                raise RuntimeError(f"{kind} outbox payload carries no token")
+            link = account_access.build_access_link(base, page, token)
+            body = f"{subject}\n\n{link}\n"
+        else:
+            lines = [subject, ""] + _notice_lines(payload)
+            body = "\n".join(lines) + "\n"
+        _smtp_send(recipient, subject, body)
+
+    return sender
+
+
+def _dispatch_mail(conn) -> int:
+    """Dispatch the mail outbox once per kind (kind routing).
+
+    Each kind is claimed separately through the signed-off
+    dispatcher's `kinds` filter so the sender bound to that kind —
+    and only that kind — composes the message.
+    """
+    sent = 0
+    for kind in verification.MAIL_KINDS:
+        sent += verification.dispatch_outbox(
+            conn, _make_mail_sender(kind), kinds=(kind,)
+        )
+    return sent
 
 
 def _revoker(account: dict, new_password: str | None, only_keys=None) -> dict:
@@ -97,7 +176,7 @@ def _tick(db_path: Path, client: StalwartClient) -> None:
     now = datetime.now(timezone.utc)
     conn = connect(db_path)
     try:
-        verification.dispatch_outbox(conn, _mail_sender)
+        _dispatch_mail(conn)
         if os.environ.get("SUZUMAIL_TG_BOT_TOKEN") and os.environ.get(
             "SUZUMAIL_TG_OWNER_CHAT_ID"
         ):

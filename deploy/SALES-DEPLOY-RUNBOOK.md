@@ -4,6 +4,8 @@
 
 **R2 修订（2026-12-06，DEPLOY R1 裁决 D-M01／D-M02／D-M06）**：本文件连同 SOP 附件与授权包已入仓（`deploy/SALES-DEPLOY-RUNBOOK.md` 等，见 §7）；新增回滚总纪律（§2 前置节）；24h 内存地板与 72h 观察的关系、S0 邮件数据快照引用已对齐（§0.3、§1）；upgrade.sh 仓库路径与离线镜像加载兼容依据已写明（§3）。
 
+**R3 修订（2026-12-06，DEPLOY R2 裁决 D-M01-R1／D-M03-R1／D-M04-R1）**：服务器切换已写入步骤序（新增 S2A：离线分发→upgrade.sh 切换→提交门），§3 清单删除「重新构建候选／复跑活体矩阵」的旧口径、与冻结镜像 sales08r6 对齐；新增商业入口模式切换与读回纪律（§2A），S2／S5／S8 的模式时点已冻结；§5 浓缩清单与上述同步——**本文件为部署日唯一执行版本，不留双口径**。生产 sender 装配（D-M04-R1）已在镜像 suzumail/sales:1.0.0-r3 落实（kind 路由＋统一片段构造器，证据 sales/evidence/deploy-r3/）。
+
 ## 0. 备工读回事实（2026-12-03 19:47 JST 实测）
 
 ### 0.1 DNS（CF zone `7369049cacd4027836d1ec684aca557f`，CF API 全量读回）
@@ -57,8 +59,8 @@
 
 - [ ] SALES-06 GPT ACCEPT 关账；SALES-07（含 Telegram 分发器、正式 sender 接线）GPT 关账；SALES-08 联合验收签收。
 - [ ] PRODUCTION_RELEASE 放行（契约现为 NOT_AUTHORIZED）；U-10 口径确认在案（D-08 已按「与 uid 1001 同主体」执行并记录，放行时复核一眼）。
-- [ ] **SERVER_CANDIDATE_REBINDING 完成**（见 §3 检查表）：生产候选镜像含全部仅在测试候选上验过的服务器补丁，活体矩阵已对该镜像复跑通过，镜像 id＋二进制 sha256 已登记。
-- [ ] **M-08 四项部署硬门**有落地方案（见 §4 检查表），其中 Caddy 敏感 URL 日志保护与 sender kind 路由在 S5/S6 验。
+- [ ] **SERVER_CANDIDATE_REBINDING 完成**（见 §3 检查表）：生产候选镜像含全部仅在测试候选上验过的服务器补丁，活体矩阵已在 SALES-08 对该镜像跑过并签收（部署日不复跑），镜像 id＋二进制 sha256 已登记。
+- [ ] **M-08 四项部署硬门**有落地方案（见 §4 检查表）；其中 Caddy 敏感 URL 日志保护在 S6 验，sender kind 路由已于 DEPLOY R3 在装配层落实并经镜像内冒烟（证据 sales/evidence/deploy-r3/），S6 只做真实发送验。
 - [ ] 退款人工流程 SOP 已入契约附件（讯虎通道无 API 退款，2026-12-03 实证；用户已裁决按人工流程口径）。
 - [ ] 备份：Sakura `/root/muse-backups-<日期>-salesdeploy/` 落齐——Caddyfile、docker-compose.yml、.env 键名清单（不印值）、x:Http 全量读回转储、Stalwart 配置导出、售卖库（如已有）快照。**另须引用切换前完整、可恢复的生产邮件数据快照（D-M06）**：登记现行 restic QUALIFIED 快照 id 与恢复点时间、完整性证明（restic check 结果）、停写隔离证明形态（备份停写周期与快照点的对应记录）；S0 复核该引用仍是最新 QUALIFIED 点，缺任一项不开工。
 - [ ] 观察项知悉：切换不处理 Junk 分类偏严等台账项；x:Http 热修四项为生产现行值，S4 只许改 Allow-Origin 一处（见该步）。
@@ -75,6 +77,24 @@
 
 补充三条硬规则：①新服务器打开生产 RocksDB 后，旧版本能否安全打开已变更数据**未经证明不得假设**——恢复写入后的回退一律走「新版本前向修复」路径，不走旧镜像＋旧快照的组合，除非隔离连续性证明另行成立；②切换期间新进入的邮件属于生产事实，任何快照恢复动作前必须先证明该时段邮件不丢失（隔离连续性证明），证明不了就不许恢复快照；③保留旧镜像只是保留代码，不等于具备安全回滚能力——回滚能力以本纪律＋切换前快照引用（§1）为准。
 
+### 商业入口模式切换与读回纪律（D-M03，强制）
+
+售卖 APP 的 `SALES_COMMERCE_GATE` 三态（open／test／closed）由本纪律约束切换时点；程序只认显式配置、不会自行判断 J-02 是否已经签收，故模式切换是执行单的强制步骤而非运营约定：
+
+| 节点 | 强制模式 | 说明 |
+|---|---|---|
+| S2 首次启动 | closed 或 test | 未显式设置拒绝启动；落位自检用 test，对外交易面尚未开放 |
+| S5 前门切换 | test | 名单外交易一律拒绝（503 `SALES_CLOSED`）；仅名单内已验证身份可走全链，供 S8 的 J-02 使用 |
+| S8 J-02 失败 | closed | notify 回调与支付对账保持运行（硬门只停新增交易）；已产生的真实付款按回滚总纪律处置 |
+| S8 J-02 全部通过 | open | 仅在 PRODUCTION_RELEASE／商业入口开放放行后切换 |
+
+**每次切换后必须读回实际生效模式**（只改 env 文件不算切换完成），两项读回缺一不可：
+
+1. **进程读回**：`docker exec <sales 容器> printenv SALES_COMMERCE_GATE` 读回目标值，且 `docker inspect` 的容器 StartedAt 晚于 env 变更时刻（证明运行进程已带新值重启，而非旧进程残留）。
+2. **行为探针**：经容器网络以未验证身份调用建单接口——closed／test 必须回 503 `SALES_CLOSED`；test 模式再以名单内已验证身份走通建单（证明名单通道可用）；切 open 后以普通身份建单成功为据；切 closed 后另以回调探针确认 notify 仍应答（验签失败回 fail 属正常应答，证明回调面对账未停）。
+
+**不符停点**：任一读回与目标模式不符 → 停在当步、不进下一步，先查装配（env 注入、容器重启状态）再重读；J-02 失败切 closed 后同样完成两项读回，才许宣布入口已关。
+
 ### S0 基线复核（只读）
 - 五容器 healthy、MemAvailable ≥700MiB、监听集＝冻结集（22/25/465/587/993/443/4190＋WG 51820/udp，80 关闭）、Caddyfile 无临时 notify 段、x:Http 热修四项读回存档。
 - 回滚点：无改动，无需回滚。
@@ -90,7 +110,20 @@
 ### S2 售卖站容器落位（先行上线、不接流量）
 1. compose 加 suzumail-sales（256m）＋suzumail-sales-worker（128m）两服务，env 经机密文件注入（cilipay pid/key 按 Secure Vault 口径、Stalwart 管理通道凭据、站点密钥）；`docker compose up -d` 只起这两服务。
 2. 容器内健康检查通过；经容器网络以 Host: mail.nopei.com 直打销售 API 自检（库存投影新鲜度、查名接口、健康端点）；MemAvailable 读回 ≥700MiB 且两容器实占合计 ≤250MiB。
+3. **商业入口模式（D-M03）**：首次启动必须显式设置 `SALES_COMMERCE_GATE=closed` 或 `test`（生产装配未设置即拒绝启动，不存在静默 open 路径）；启动后按「商业入口模式切换与读回纪律」完成实际生效模式的两项读回，一致才算落位完成。
 - 回滚点：`docker compose stop/rm` 两新服务，生产五容器零影响。注（D-M02）：此时销售库尚无真实资金事实，可整体摘除；**S8 产生真实付款后本条失效**，按回滚总纪律第三行处理。
+
+### S2A 服务器镜像切换（Stalwart → sales08r6，upgrade.sh）
+
+服务器候选已冻结为 suzumail/stalwart:1.2.0-sales08r6（绑定与版本戳兼容证据见 §3），本步只做分发与切换，**不重建、不复跑活体矩阵**：
+
+1. 离线包（docker save 导出）传 Sakura 并 load；load 后双读回：image id＝sha256:35eda33c…、镜像内 Stalwart 二进制 sha256＝04c7a7c3…，不一致即停。
+2. Sakura 本机起 host-local registry（127.0.0.1:5000，仅回环），把 load 的镜像**原样** push，取得其 manifest digest。
+3. 部署 pin 写为 `127.0.0.1:5000/suzumail/stalwart:1.2.0-sales08r6@sha256:<manifest digest>` 落入 compose .env 的 CANDIDATE_IMAGE；按 digest 拉回，比对 image id 与绑定值一致。
+4. 执行 `deploy/upgrade/upgrade.sh` 切换（TARGET_IMAGE＝上述 pin）。
+5. **提交门（全过才算提交完成）**：运行容器 `.Config.Image` 与 pin 逐字一致；容器 healthy；x:Http 热修四项读回与 S0 存档 IDENTICAL（此时 Allow-Origin 仍为 mail，S4 未执行）；25/465/587/993 邮件探针全通；五容器 healthy。
+
+- 回滚点：提交门未过 → 按 upgrade.sh 既有机制回滚至 suzu.2，停在当步查因；提交完成并恢复写入后发现问题，按回滚总纪律走前向修复，不走旧镜像＋旧快照组合。
 
 ### S3 Bulwark 迁 login
 1. Caddyfile 新增字面块 `login.nopei.com { tls /data/certs/login.nopei.com.crt .key; reverse_proxy bulwark:3000 }`（与现 mail 块同构）；`caddy validate` 通过后 reload。
@@ -108,6 +141,7 @@
 ### S5 mail.nopei.com 切售卖站前端（前门切换，与 S3 撤旧块同刻）
 1. Caddyfile mail 块改：`reverse_proxy` 目标 bulwark:3000 → 售卖站服务（sales 容器端口）；notify 路径在此步按 §S6 同刻落位（同一 mail 块内 handle 分流，先于前端兜底）。
 2. validate→reload；读回验：https://mail.nopei.com ＝售卖首页（选名大输入框＋三靓号卡）、https://login.nopei.com ＝Webmail 正常、inbound 块零变化、25/587/993 邮件探针全通。
+3. **模式读回（D-M03）**：按模式纪律两项读回确认实际生效模式＝test（进程读回＋未验证身份建单 503 探针＋名单内身份可建单），不符停在此步——前门已对外可见，模式未达 test 不许进 S6。
 3. 旧会话说明：mail 域下 Bulwark 会话不迁移，用户在 login 重新登录（预期行为，切换公告口径）。
 - 回滚点：mail 块改回 bulwark:3000＋reload（login 块保留无害），回到 S4 形态。
 
@@ -123,15 +157,15 @@
 - 回滚点：摘除售卖 env 中 token/chat_id＋重启 worker，通知静默、主链无感。
 
 ### S8 经正式前端全链真金复测（J-02）
-1. 经 https://mail.nopei.com 正式前端走一单真实购买（测试地址、¥9.9 微信通道——与用户实测同路径）：下单→扫码付款→notify 到达（S6 永久路由）→**生产 Stalwart 真邮箱开通**（非模拟器）→E1/E2 Telegram 通知各到一条→查单对账三方一致。
+1. 前置读回：按模式纪律确认 gate=test 实际生效（两项读回），未达 test 不开测。经 https://mail.nopei.com 正式前端走一单真实购买（测试地址、¥9.9 微信通道——与用户实测同路径）：下单→扫码付款→notify 到达（S6 永久路由）→**生产 Stalwart 真邮箱开通**（非模拟器）→E1/E2 Telegram 通知各到一条→查单对账三方一致。
 2. 邮箱可用性验：新地址在 login.nopei.com 登录、收发各一封实测。
 3. 退款腿：按人工退款 SOP 在台账登记并执行一遍流程演练（API 退款不可用为已知事实；是否真退该测试单按用户当日裁决，默认比照 2026-12-03 口径处理并记录）。
-4. 复测全过才宣布商业入口开放；任一环失败→按各步回滚点退回最近绿色形态，入口保持关闭（mail 前门可临时回 Bulwark 或置维护页，不带病开放）。**但（D-M02）**：J-02 一旦已产生真实付款，失败处置改为「停新增交易＋保全全部资金事实＋前向修复」，**禁止**以恢复切换前快照或回滚销售库的方式处理；已开通的真实账户与邮件同理保全。
+4. **模式收尾（D-M03）**：复测全过且经放行后，按模式纪律切 open 并完成两项读回（进程读回＋普通身份建单成功），才算商业入口开放完成；任一环失败→立即切 closed 并完成两项读回（含 notify 回调仍应答的探针），同时按各步回滚点退回最近绿色形态（mail 前门可临时回 Bulwark 或置维护页，不带病开放）。**但（D-M02）**：J-02 一旦已产生真实付款，失败处置改为「停新增交易＋保全全部资金事实＋前向修复」，**禁止**以恢复切换前快照或回滚销售库的方式处理；已开通的真实账户与邮件同理保全。
 - 收尾：DNS-RECORDS.md 改写为切换后形态（login 新增、mail 角色变更）；本 runbook 勾选状态归档；备份目录补入切换后 Caddyfile/compose 终版。
 
 ## 3. SERVER_CANDIDATE_REBINDING 检查表（G0 内完成，缺一不许 S2）
 
-背景：SALES-05/06 的服务器侧补丁只在 UMIDORI 测试候选上验过（生产现行 Stalwart 镜像为品牌批的 suzumail/stalwart:1.2.0-suzu.2）；GPT 各轮裁决均登记 SERVER_CANDIDATE_REBINDING: REQUIRED_BEFORE_DEPLOYMENT。生产 compose 已有候选机制（deploy/candidate/build-candidate.sh＋.env 的 CANDIDATE_IMAGE＋upgrade.sh），rebinding 走此既有通道，不另起炉灶。
+背景：SALES-05/06 的服务器侧补丁只在 UMIDORI 测试候选上验过（生产现行 Stalwart 镜像为品牌批的 suzumail/stalwart:1.2.0-suzu.2）；GPT 各轮裁决均登记 SERVER_CANDIDATE_REBINDING: REQUIRED_BEFORE_DEPLOYMENT。生产 compose 已有候选机制（deploy/candidate/build-candidate.sh＋.env 的 CANDIDATE_IMAGE＋upgrade.sh），rebinding 走此既有通道，不另起炉灶。**R3 口径**：候选已冻结为 sales08r6 且绑定/兼容已在 R1 关闭，本表只列部署日核验项；构建与活体矩阵项已由 SALES-08 签收关闭，不在本单重开，切换执行位置见 S2A。
 
 **路径澄清（D-M01）**：upgrade.sh 的仓库实际路径＝`deploy/upgrade/upgrade.sh`（与 `deploy/upgrade/verify_isolated.py` 同目录，仓库内存在、可读）；R1 审查按 `deploy/upgrade.sh` 查找故未读回。本单及授权包中所有「upgrade.sh」均指该路径。
 
@@ -141,17 +175,17 @@
 3. 部署 pin 写为 `127.0.0.1:5000/suzumail/stalwart:1.2.0-sales08r6@sha256:<manifest digest>` 落入 compose .env 的 CANDIDATE_IMAGE，由 upgrade.sh 按既有机制消费；按 digest 拉回后再次比对 image id 与绑定值一致才许启动。
 这样 pin 仍是 registry manifest digest（不是本地 image id）、CANDIDATE_DEPLOYABLE 的成立条件（存在可校验的 registry 引用）被满足，绑定保护没有被绕过，只是 registry 的位置从远端改成本机回环。此方法的实机演练证据（load→push→按 digest 拉回→image id 比对）在测试栈完成并随 R2 补件包提交（证据路径见授权包 R2 补充 §D-M01）。
 
-- [ ] 补丁清单对齐：①已建 SMTP 会话撤销补丁（测试镜像 suzumail/stalwart:1.2.0-suzu-smtp3）；②SALES-06 authentication.rs 凭据过期执法补丁（R2 候选 28b15199 起，含 R3 返工的最终形态）；③R3 关账时登记的其余服务器侧差分（如有）。以 SALES-06 关账候选提交为唯一基线枚举，不许凭记忆列。
-- [ ] 生产候选构建：自关账提交经 build-candidate.sh 构建，记录镜像 id＋Stalwart 二进制 sha256；与品牌批基线 suzu.2 的差分清单落档。
-- [ ] 活体矩阵对**该候选镜像**复跑：SMTP 会话撤销 DATA/BDAT 两臂、凭据四态（有效/过期/冻结/删除）×全入口（IMAP/JMAP/SMTP/Passkey）矩阵、删除后再售隔离矩阵——全部在 UMIDORI 测试栈对候选镜像执行并留证。
-- [ ] 部署装载：upgrade.sh 切 CANDIDATE_IMAGE 后 x:Http 热修四项读回 IDENTICAL（S4 的 Origin 改指如已执行则按新值）、引擎/账本零回归读回（沿品牌部署验收口径）。
-- [ ] 登记：候选镜像 id/sha256 写入 DEPLOY 记录与仓内 DEPLOY.md（仓库收尾批并项）。
+- [ ] 绑定基线（已冻结，不重建）：候选＝suzumail/stalwart:1.2.0-sales08r6（代码 53b9591f／证据 ab95f074／远端 main 2cb3f527）；补丁链 smtp3→sales06r3→sales08r2→…→sales08r6 已随 SALES-06／SALES-08 各轮签收逐项验过；版本戳兼容已实证（DEPLOY R1 裁决 SERVER_EDITION_COMPATIBILITY: PROVEN，生产数据副本双启读回通过）。**本单不重新构建候选、不复跑活体矩阵**——矩阵证据即 SALES-08 关账证据（sales/evidence/sales08-r4/、sales08-r4b/、sales08-r5/）。
+- [ ] 身份读回（部署日，S2A 第 1 步）：离线 load 后 image id＝sha256:35eda33c…、镜像内二进制 sha256＝04c7a7c3…双读回，不一致即停。
+- [ ] 分发与 pin（部署日，S2A 第 2–3 步）：host-local registry push 取 manifest digest，pin 落 .env 的 CANDIDATE_IMAGE，按 digest 拉回比对 image id 一致（演练证据 sales/evidence/deploy-r2/）。
+- [ ] 部署装载（部署日，S2A 第 4–5 步提交门）：upgrade.sh 切换后运行容器 `.Config.Image` 与 pin 逐字一致、x:Http 热修四项读回 IDENTICAL（S4 的 Origin 改指如已执行则按新值）、引擎/账本零回归读回（沿品牌部署验收口径）、邮件探针全通。
+- [ ] 登记：切换后镜像 id/sha256 写入 DEPLOY 记录与仓内 DEPLOY.md（仓库收尾批并项）。
 
 ## 4. M-08 部署硬门检查表（源：SALES-05 R1 裁决 §五，四项均 PENDING）
 
 - [ ] **Caddy 敏感 URL 日志保护**——S6 执行并留探针证据（dummy token 三处日志零命中，或无日志状态登记）。
-- [ ] **正式 sender 统一片段链接构造器**——恢复验证/密码重置/续租确认等全部令牌邮件链接经同一构造器产出片段式（#…）链接，前端读取后即清 URL；代码读回＋一封真实测试信点开验。
-- [ ] **sender 按 kind 路由模板**——dispatch_outbox 传递邮件 kind，恢复验证／密码重置／续租确认／PASSWORD_CHANGED 四类各发一封实测，模板与 kind 对应无误用。
+- [ ] **正式 sender 统一片段链接构造器**——恢复验证/密码重置/续租确认等全部令牌邮件链接经同一构造器产出片段式（#…）链接，前端读取后即清 URL；代码读回＋一封真实测试信点开验。（装配层已于 DEPLOY R3 落实：worker 装配统一经 `account_access.build_access_link` 构造，镜像内冒烟实证 sales/evidence/deploy-r3/；本项余下仅 S6 的真实测试信点开验。）
+- [ ] **sender 按 kind 路由模板**——邮件组成按 outbox kind 路由（装配层逐 kind 调用 `dispatch_outbox(kinds=(kind,))`、以 kind 绑定 sender 组成），恢复验证／密码重置／续租确认／PASSWORD_CHANGED 四类各发一封实测，模板与 kind 对应无误用。（装配层已于 DEPLOY R3 落实并经镜像内冒烟，含「payload 诱饵字段不得改路由」用例，证据 sales/evidence/deploy-r3/；本项余下仅 S6/S8 的四类实测信验。）
 - [ ] **实际通知发送与失败恢复**——经生产 sender（SMTP2GO 中继）真实发送成功一轮；注入一次发送失败，验 outbox 重试/退避与主链零影响。
 
 ## 5. 切换当日动作清单（浓缩版，供执行时逐项打勾）
@@ -159,18 +193,19 @@
 1. G0 全门复核＋备份落盘（S0 基线读回）。
 2. CF 加 login A 记录 → 双验生效。
 3. 开 80 双层 → staging 签发预演 → 正式签发 → 证书落位 → 关 80 双层并读回。
-4. 售卖两容器落位（带 limit）→ 内网自检＋资源读回。
-5. Caddy 加 login 块 → Webmail 在 login 读回验。
-6. x:Http 只改 Allow-Origin → 重启装载 → CORS 回归＋登录实测。
-7. mail 块切售卖前端＋notify handle 同刻落位 → 三门户读回验＋邮件探针。
-8. M-08 日志探针验（dummy token 三处零命中）。
-9. Telegram token 同源复制 → getMe＋测试通知＋桥零改动复核。
-10. J-02 真金一单全链（正式前端＋真邮箱＋E1/E2 通知＋对账）→ 开放商业入口。
-11. DNS-RECORDS.md 与本单归档更新；24h MemAvailable 地板观察入台账。
+4. 售卖两容器落位（带 limit）→ 内网自检＋资源读回 → gate＝closed/test 实际生效两项读回（模式纪律）。
+5. 服务器镜像切换（S2A）：离线 load 双读回 → 本机 registry 取 digest 定 pin → upgrade.sh 切换 → 提交门全验。
+6. Caddy 加 login 块 → Webmail 在 login 读回验。
+7. x:Http 只改 Allow-Origin → 重启装载 → CORS 回归＋登录实测。
+8. mail 块切售卖前端＋notify handle 同刻落位 → gate＝test 实际生效两项读回 → 三门户读回验＋邮件探针。
+9. M-08 日志探针验（dummy token 三处零命中）。
+10. Telegram token 同源复制 → getMe＋测试通知＋桥零改动复核。
+11. J-02 真金一单全链（正式前端＋真邮箱＋E1/E2 通知＋对账）→ 全过切 open 并读回／失败切 closed 并读回 → 开放商业入口。
+12. DNS-RECORDS.md 与本单归档更新；24h MemAvailable 地板观察入台账。
 
 ## 6. 阻塞项与未决（如实登记）
 
-- **前置批次未关账**：SALES-06 R3 返工在跑（截至本单定稿）；SALES-07（含 Telegram 分发器与正式 sender 接线，为 M-08 三项的代码前提）未开工；SALES-08 未开工。三者＋PRODUCTION_RELEASE 放行为 G0 硬前置，本备工不改变此序。
+- **前置状态（R3 更新）**：SALES-06／07／08 已全部关账（2026-12-04～06）；DEPLOY 授权审查经 R1／R2 两轮，余 D-M01-R1／D-M03-R1／D-M04-R1 三项已随 R3 补件落实、待复审。剩余硬前置只有 PRODUCTION_RELEASE 放行本身，本备工不改变此序。
 - **证书真实挑战未预演**：见 §0.2——以 S1 的 staging 先行签发缓解，残余风险为切换当日首次真实签发失败（回滚成本低：此时 login 尚无流量）。
 - **退款无 API 路径**：讯虎通道硬限制，人工 SOP 入契约附件为 G0 项；J-02 退款腿按 SOP 演练，不作 API 验。
 - **观察（非阻塞）**：备工读回时点（19:47）suzumail-proxy 容器显示刚重启约 37 秒，与并行执行的 D-08 临时路由撤除动作时间吻合，其后服务在位；切换当日 S0 须复核五容器 healthy 连续时长，异常先查因再开工。

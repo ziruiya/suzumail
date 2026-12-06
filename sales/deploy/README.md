@@ -1,13 +1,15 @@
-# Sales production image — build & identity record (DEPLOY R2 / D-M04)
+# Sales production image — build & identity record (DEPLOY R2 / D-M04, R3 / D-M04-R1)
 
 Build (context = repository root, on the build host):
 
 ```bash
-docker build -f sales/deploy/Dockerfile -t suzumail/sales:1.0.0-r2 sales/
-docker image inspect suzumail/sales:1.0.0-r2 --format '{{.Id}}'
+docker build -f sales/deploy/Dockerfile -t suzumail/sales:1.0.0-r3 sales/
+docker image inspect suzumail/sales:1.0.0-r3 --format '{{.Id}}'
 ```
 
-Identity binding for this batch is recorded in
+Identity binding for the current image (`1.0.0-r3`, worker sender
+assembly rework) is recorded in `sales/evidence/deploy-r3/INDEX.md`;
+the previous build (`1.0.0-r2`) is recorded in
 `sales/evidence/deploy-r2/INDEX.md` (image id, base-image digests,
 dependency lock hash, smoke results). The DEPLOY runbook (S2)
 requires re-recording the image id on the target host before any
