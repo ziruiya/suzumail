@@ -17,6 +17,7 @@ import hashlib
 import imaplib
 import json
 import os
+import secrets
 import ssl
 import sys
 import tempfile
@@ -47,7 +48,15 @@ DOMAIN = os.environ.get("SALES_LIVE_DOMAIN", "p0.local")
 IMAP_HOST = os.environ.get("SALES_LIVE_IMAP_HOST", "127.0.0.1")
 IMAP_PORT = int(os.environ.get("SALES_LIVE_IMAP_PORT", "18993"))
 QUOTA = 20_000_000_000
-BASELINE_NAMES = {"admin", "loadtest", "aux", "scanner"}
+BASELINE_NAMES = {"admin", "loadtest", "aux", "scanner", "suzu-live-instance"}
+
+# A09-R3-B（R4）：服务器侧可读回的随机实例标识落点——测试栈里
+# 一个专用系统账户（永不登录、永不收信），其 description 字段
+# 存放部署时注入的随机令牌。实例身份＝该令牌（服务器侧状态）
+# 与连接端点/域名映射指纹的组合摘要；令牌在服务器上读不到、
+# 或与登记绑定不一致，即不是当初登记的那个实例。
+IDENTITY_ACCOUNT_NAME = "suzu-live-instance"
+IDENTITY_DESCRIPTION_PREFIX = "suzu-live-instance-token:"
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -182,6 +191,28 @@ CLIENT = StalwartClient()
 #   6. 邮件列表删除必须核验成功（set 应答 destroyed 成员，或
 #      权威读回确认已不存在）才销记；notDestroyed/方法错误时
 #      登记保留待查，绝不先销记后丢授权。
+#
+# R4 返工（A09-R3-A/B/C）：
+#   7. 生产安全门不再经 domain_id_for——它读 domain_names() 的
+#      进程内缓存（refresh=False 默认），「不存在」结论可能来
+#      自过期缓存。现口径：安全门直接 domain_names(refresh=
+#      True) 取权威全量映射、在映射内直判生产域存否；映射获
+#      取失败或客户端无此接口一律拒绝（A09-R3-A）。
+#   8. 实例身份不再只靠指纹（api_url＋域名映射）：同端点同映射
+#      的两个实例指纹必然相同。现口径：测试栈部署时向服务器
+#      注入随机实例令牌（专用系统账户 suzu-live-instance 的
+#      description 字段，经 JMAP 读回——见文件头常量），身份
+#      摘要以该令牌为首要成分；每次安全门执行都重新读回令牌
+#      与权威映射现算身份，不做进程级永久缓存。令牌缺失/读不
+#      回/与登记不符一律不得清理（A09-R3-B）。令牌的注入只发
+#      生在部署入口 provision_instance_identity()（main 起始处
+#      调用）：它只能为**尚无身份**的栈建立身份，永远无法让旧
+#      登记授权到新身份上——新栈现算身份与旧登记绑定不一致，
+#      cleanup/_register 仍整体拒绝。
+#   9. 账户删除与列表删除对齐：必须核验 destroyed 确认或权威
+#      读回已不存在，才销记；此前账户删除只查 notDestroyed 即
+#      销记。逐条登记 instanceId 改严格相等——缺失（None）即
+#      不授权，与顶层绑定同口径（A09-R3-C）。
 PRODUCTION_DOMAIN = "nopei.com"
 REGISTRY_PATH = Path(
     os.environ.get(
@@ -211,20 +242,77 @@ def _save_registry(reg: dict) -> None:
     tmp.replace(REGISTRY_PATH)
 
 
-_INSTANCE_ID: str | None = None
+def _server_instance_token() -> str | None:
+    """从服务器侧读回部署时注入的随机实例令牌（A09-R3-B）。
+
+    落点：专用系统账户 IDENTITY_ACCOUNT_NAME 的 description 字
+    段（`suzu-live-instance-token:<hex>`），经 JMAP 账户列表读
+    回。账户不存在、description 形态不符或令牌为空都视为身份
+    缺失（返回 None），由调用方 fail-closed。
+    """
+    for acct in CLIENT.list_accounts():
+        if str(acct.get("name", "")) != IDENTITY_ACCOUNT_NAME:
+            continue
+        desc = str(acct.get("description") or "")
+        if not desc.startswith(IDENTITY_DESCRIPTION_PREFIX):
+            return None
+        token = desc[len(IDENTITY_DESCRIPTION_PREFIX):].strip()
+        return token or None
+    return None
+
+
+def provision_instance_identity() -> str:
+    """部署入口：为尚无身份的测试栈注入随机实例令牌并读回核验。
+
+    只许在测试栈部署时调用（main 起始处）。已存在令牌时原样返
+    回，绝不覆盖——覆盖等于换身份，旧登记应随之整体失效而不
+    是被悄悄重新授权。新建账户后必须读回与写入值严格一致。
+    """
+    existing = _server_instance_token()
+    if existing is not None:
+        return existing
+    for acct in CLIENT.list_accounts():
+        if str(acct.get("name", "")) == IDENTITY_ACCOUNT_NAME:
+            raise SystemExit(
+                "live_evidence refuses: identity account exists but "
+                "carries no readable instance token; refusing to "
+                "overwrite an unverifiable deployment identity"
+            )
+    token = secrets.token_hex(16)
+    domain_id = CLIENT.domain_id_for(DOMAIN)
+    CLIENT.create_account(
+        IDENTITY_ACCOUNT_NAME, domain_id, secrets.token_urlsafe(32), 0,
+        f"{IDENTITY_DESCRIPTION_PREFIX}{token}",
+    )
+    readback = _server_instance_token()
+    if readback != token:
+        raise SystemExit(
+            "live_evidence refuses: instance token readback mismatch "
+            "after provisioning; deployment identity not established"
+        )
+    return token
 
 
 def _instance_identity() -> str:
-    """经核验的目标测试实例身份指纹（A09-R2）。
+    """经核验的目标测试实例身份（A09-R2＋A09-R3-B）。
 
-    在正向授权与生产域权威不存在都通过后，由目标服务器**实际
-    域名映射**（权威全量读回）、连接端点与测试域构成。声明的
-    测试域名本身不是实例身份：两个实例可以同名同域，映射/端点
-    不同即不同实例。结果进程内缓存（实例在单次运行内不变）。
+    首要成分是**服务器侧可读回的随机实例令牌**（部署时注入，
+    见 _server_instance_token）——指纹成分（连接端点＋权威域名
+    映射＋测试域）只作附加区分，单独绝不构成身份：同端点同映
+    射的两个实例指纹相同、令牌不同，身份即不同。每次调用都重
+    新读回令牌与权威映射现算，不做进程级缓存——安全门每次执
+    行都必须复验实际目标仍是此前确认的实例。令牌缺失即
+    SystemExit fail-closed。
     """
-    global _INSTANCE_ID
-    if _INSTANCE_ID is not None:
-        return _INSTANCE_ID
+    token = _server_instance_token()
+    if not token:
+        raise SystemExit(
+            "live_evidence refuses: server-side instance identity "
+            "is missing or unreadable (no instance token on "
+            f"{IDENTITY_ACCOUNT_NAME}); run the deployment step "
+            "provision_instance_identity() when the test stack is "
+            "deployed — cleanup is never authorized without it"
+        )
     domain_names = getattr(CLIENT, "domain_names", None)
     if callable(domain_names):
         domains = domain_names(refresh=True)
@@ -237,14 +325,14 @@ def _instance_identity() -> str:
         mapping = [(CLIENT.domain_id_for(DOMAIN), DOMAIN.lower())]
     payload = json.dumps(
         {
+            "instance_token": token,
             "api_url": os.environ.get("SALES_STALWART_API_URL", ""),
             "domain": DOMAIN,
             "domains": mapping,
         },
         sort_keys=True,
     )
-    _INSTANCE_ID = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-    return _INSTANCE_ID
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 def _register(kind: str, obj_id: str, name: str, domain_id: str) -> None:
@@ -288,37 +376,51 @@ def _authorize_test_instance() -> str:
             "live_evidence refuses production targets "
             f"(domain={DOMAIN}, api={api_url})"
         )
-    # 服务器状态层：目标服务器实际托管生产域 → 无论连接字符串
-    # 如何伪装（IP/localhost/代理）都拒绝。
-    # A09-R2 fail-closed：只有**权威不存在**（全量域名清单成功
-    # 取回、其中确无生产域——客户端以「域名不存在」这一唯一结
-    # 论性错误表达）才放行；连接/权限/方法/解析等一切不确定异
-    # 常一律拒绝，绝不把查询失败解释成生产域不存在。
-    try:
-        CLIENT.domain_id_for(PRODUCTION_DOMAIN)
-    except Exception as exc:  # noqa: BLE001 — 须逐字核对结论性错误
-        if str(exc) == f"域名不存在：{PRODUCTION_DOMAIN}":
-            return _instance_identity()
+    _assert_not_production()
+    return _instance_identity()
+
+
+def _assert_not_production() -> None:
+    """服务器状态层生产硬拒（A09/A09-R3-A）：目标服务器实际托管
+    生产域 → 无论连接字符串如何伪装（IP/localhost/代理）都拒绝。
+
+    直接以 refresh=True 取**权威全量域名映射**、在映射内直判
+    生产域存否——不再经 domain_id_for（它读 domain_names() 的
+    进程内缓存，「不存在」可能来自过期缓存）。映射获取失败、
+    客户端无此接口等一切不确定结果一律拒绝，绝不把查询失败
+    解释成生产域不存在。
+    """
+    domain_names = getattr(CLIENT, "domain_names", None)
+    if not callable(domain_names):
         raise SystemExit(
-            "live_evidence refuses: production-domain query did not "
-            f"authoritatively establish absence ({type(exc).__name__}: "
-            f"{exc}); failing closed"
+            "live_evidence refuses: client cannot produce an "
+            "authoritative domain mapping; failing closed"
+        )
+    try:
+        mapping = domain_names(refresh=True)
+    except Exception as exc:  # noqa: BLE001 — 一切不确定结果拒绝
+        raise SystemExit(
+            "live_evidence refuses: authoritative domain mapping "
+            f"could not be retrieved ({type(exc).__name__}: {exc}); "
+            "failing closed"
         ) from exc
-    raise SystemExit(
-        "live_evidence refuses: target server actually hosts the "
-        f"production domain {PRODUCTION_DOMAIN}"
-    )
+    hosted = {str(name).lower() for name in mapping.values()}
+    if PRODUCTION_DOMAIN in hosted:
+        raise SystemExit(
+            "live_evidence refuses: target server actually hosts "
+            f"the production domain {PRODUCTION_DOMAIN}"
+        )
 
 
-def _list_destroy_confirmed(res, obj_id: str) -> bool:
-    """列表删除成功核验（A09-R2）：set 应答 destroyed 成员命中才
-    算成功；notDestroyed 命中即失败；应答未明示时以权威读回
-    （对象已不存在）为准。读回异常向上抛，由 cleanup  fail-
-    closed 处理（不销记）。"""
+def _destroy_confirmed(res, obj_id: str, method: str, exists) -> bool:
+    """删除成功核验（A09-R2 列表＋A09-R3-C 账户对齐）：set 应答
+    destroyed 成员命中才算成功；notDestroyed 命中即失败；应答
+    未明示时以权威读回（exists() 现查对象仍在与否）为准。读回
+    异常向上抛，由 cleanup fail-closed 处理（不销记）。"""
     args = None
     if isinstance(res, list):
         for entry in res:
-            if entry and entry[0] == "x:MailingList/set":
+            if entry and entry[0] == method:
                 args = entry[1]
     elif isinstance(res, dict):
         args = res
@@ -327,9 +429,7 @@ def _list_destroy_confirmed(res, obj_id: str) -> bool:
             return True
         if obj_id in (args.get("notDestroyed") or {}):
             return False
-    return obj_id not in {
-        str(lst.get("id")) for lst in CLIENT.list_mailing_lists()
-    }
+    return not exists()
 
 
 def cleanup() -> None:
@@ -356,7 +456,9 @@ def cleanup() -> None:
             if acct is None:
                 reg["accounts"].pop(obj_id, None)
                 continue
-            if meta.get("instanceId") not in (None, identity):
+            # A09-R3-C：逐条 instanceId 严格相等——缺失（None）
+            # 与不符同样不授权，与顶层绑定同口径。
+            if meta.get("instanceId") != identity:
                 report("CLEANUP registry mismatch (kept)", False,
                        f"account {obj_id} bound to another instance")
                 continue
@@ -367,7 +469,23 @@ def cleanup() -> None:
                 report("CLEANUP registry mismatch (kept)", False,
                        f"account {obj_id} name/domain changed")
                 continue
-            CLIENT.delete_account(obj_id)
+            res = CLIENT.call(
+                [["x:Account/set", {"destroy": [obj_id]}, "d"]]
+            )
+            # A09-R3-C：账户删除与列表删除对齐——必须核验
+            # destroyed 确认或权威读回已不存在才销记；未经确认
+            # 的响应（只查 notDestroyed 的旧 delete_account 口
+            # 径）不得销记，登记保留待查。
+            if not _destroy_confirmed(
+                res, obj_id, "x:Account/set",
+                lambda oid=obj_id: oid in {
+                    str(a.get("id")) for a in CLIENT.list_accounts()
+                },
+            ):
+                report("CLEANUP account destroy not verified (kept)",
+                       False,
+                       f"account {obj_id} destroy not confirmed by server")
+                continue
             reg["accounts"].pop(obj_id, None)
         lists = {str(l["id"]): l for l in CLIENT.list_mailing_lists()}
         for obj_id, meta in list(reg["lists"].items()):
@@ -375,7 +493,7 @@ def cleanup() -> None:
             if lst is None:
                 reg["lists"].pop(obj_id, None)
                 continue
-            if meta.get("instanceId") not in (None, identity):
+            if meta.get("instanceId") != identity:
                 report("CLEANUP registry mismatch (kept)", False,
                        f"list {obj_id} bound to another instance")
                 continue
@@ -391,7 +509,12 @@ def cleanup() -> None:
             # A09-R2：删除必须核验成功才销记——notDestroyed/方法
             # 错误/读回仍在时登记保留待查（方法错误由 CLIENT.call
             # 抛错走下方 fail-closed 分支，同样不销记不落盘）。
-            if not _list_destroy_confirmed(res, obj_id):
+            if not _destroy_confirmed(
+                res, obj_id, "x:MailingList/set",
+                lambda oid=obj_id: oid in {
+                    str(l.get("id")) for l in CLIENT.list_mailing_lists()
+                },
+            ):
                 report("CLEANUP list destroy not verified (kept)", False,
                        f"list {obj_id} destroy not confirmed by server")
                 continue
@@ -410,6 +533,23 @@ def cleanup() -> None:
 
 
 def main() -> int:
+    # A09-R3-B 部署身份注入点：栈部署后首次运行在此建立服务器
+    # 侧随机实例令牌（已存在则原样读回、绝不覆盖）；此后的
+    # _authorize/cleanup/_register 只读回核验、从不创建。注入是
+    # 写操作，必须排在正向授权声明与生产硬拒之后——未过门的
+    # 目标连身份账户都不许建。
+    declared = os.environ.get("SALES_LIVE_TEST_INSTANCE", "")
+    api_url = os.environ.get("SALES_STALWART_API_URL", "")
+    if (
+        declared != DOMAIN
+        or DOMAIN == PRODUCTION_DOMAIN
+        or PRODUCTION_DOMAIN in api_url
+    ):
+        # 与 _authorize_test_instance 同口径的前置拒绝（细节报错
+        # 由随后正式授权给出，这里只保证注入绝不先行）。
+        _authorize_test_instance()
+    _assert_not_production()
+    provision_instance_identity()
     _authorize_test_instance()
     # 起点清理（按创建登记回收先前运行残留的自建探针对象）
     cleanup()
@@ -473,7 +613,8 @@ def main() -> int:
     # L2 分页完整
     paged = CLIENT.list_accounts(page_size=2)
     full = CLIENT.list_accounts(page_size=200)
-    report("L2 pagination", len(paged) == len(full) == 5,
+    report("L2 pagination",
+           len(paged) == len(full) == len(BASELINE_NAMES) + 1,
            f"paged={len(paged)} full={len(full)}")
 
     # L3 方法级错误识别

@@ -202,8 +202,21 @@ class _FakeClient:
             return "test-domain-id"
         raise RuntimeError(f"域名不存在：{name}")
 
+    def domain_names(self, refresh=False):
+        # R4/A09-R3-A：生产门改走 refresh=True 权威映射直判
+        out = {"test-domain-id": "p0.local"}
+        if self.hosts_production:
+            out["prod-domain-id"] = "nopei.com"
+        return out
+
     def list_accounts(self):
-        return list(self._accounts)
+        # R4/A09-R3-B：含部署时注入的实例身份账户（服务器侧令牌）
+        identity = {
+            "id": "identity-1", "name": "suzu-live-instance",
+            "domainId": "test-domain-id",
+            "description": "suzu-live-instance-token:tok-r2",
+        }
+        return [identity, *self._accounts]
 
     def list_mailing_lists(self):
         return list(self._lists)
@@ -212,9 +225,21 @@ class _FakeClient:
         self.deleted_accounts.append(obj_id)
 
     def call(self, calls):
-        args = calls[0][1]
-        self.destroyed_lists.extend(args.get("destroy") or [])
-        return {}
+        # R4/A09-R3-C：账户删除改走 set 应答 destroyed 核验路径
+        method, args, tag = calls[0]
+        destroy = list(args.get("destroy") or [])
+        if method == "x:Account/set":
+            self.deleted_accounts.extend(destroy)
+            self._accounts = [
+                a for a in self._accounts
+                if str(a["id"]) not in destroy]
+            return [[method, {"destroyed": destroy,
+                              "notDestroyed": {}}, tag]]
+        self.destroyed_lists.extend(destroy)
+        self._lists = [
+            lst for lst in self._lists if str(lst["id"]) not in destroy]
+        return [[method, {"destroyed": destroy,
+                          "notDestroyed": {}}, tag]]
 
 
 def test_a09_refuses_without_positive_test_instance_declaration(monkeypatch):

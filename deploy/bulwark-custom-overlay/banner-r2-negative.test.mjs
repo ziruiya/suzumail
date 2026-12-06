@@ -702,4 +702,72 @@ const M2 = "b".repeat(32);
   ok("A04-R2 兜底轮询超时递增 epoch，在途旧结果失效");
 }
 
-console.log(`\n${passed} banner negative tests passed (R2 8 + R3 4)`);
+/* ---------------- T13: A02-R3 在途重发期间发现失效不得误杀重发 -- */
+{
+  const w = makeWorld();
+  w.setAccounts([{ email: "acc-a@p0.local", jmap: "A" }]);
+  w.jmapImpl = jmapFromMails({ A: [{ id: "m1", marker: M1 }] });
+  w.statusByMarker.set(M1, { state: "pending", email: "rec@example.com" });
+  w.statusByMarker.set(M2, { state: "pending", email: "rec@example.com" });
+  w.run();
+  await flush();
+  assert.ok(w.bannerEl(), "pending 横幅应出现");
+  // 周期发现进入飞行（挂起）
+  let resolveQuery;
+  w.deferredJmap = new Promise((r) => (resolveQuery = r));
+  w.fireTimers(15000);
+  await flush();
+  // A 发起重发（应答挂起）——phase=resending
+  let resolveResend;
+  w.resendImpl = () => new Promise((r) => (resolveResend = r));
+  w.bannerEl().findButton().click();
+  await flush();
+  assert.ok(
+    w.bannerEl().textContent.includes("处理中"),
+    "重发中应显示处理中，实际：" + w.bannerEl().textContent
+  );
+  // 飞行途中新增非绑定账户 B → 候选签名变化 → invalidateDiscovery
+  // 被调用。R3 旧实现在此递增共享 gen，误杀在途重发。
+  w.setAccounts([
+    { email: "acc-a@p0.local", jmap: "A" },
+    { email: "acc-b@p0.local", jmap: "B" },
+  ]);
+  w.fireStorage("account-registry");
+  await flush();
+  // 重发应答此时返回（后继 M2）：必须正常落地、离开 resending
+  resolveResend({
+    status: 200,
+    data: { state: "pending", marker_id: M2, email: "rec@example.com" },
+  });
+  await flush();
+  const after = w.bannerEl();
+  assert.ok(after, "重发结算后应有横幅");
+  assert.ok(
+    !after.textContent.includes("处理中"),
+    "phase 必须离开 resending（不得假死），实际：" + after.textContent
+  );
+  assert.ok(after.findButton(), "结算后必须恢复可操作（重发按钮）");
+  // 再次点重发：请求体必须是已落地的后继 M2
+  w.salesCalls.length = 0;
+  w.resendImpl = async () => ({ status: 200, data: { state: "confirmed" } });
+  after.findButton().click();
+  await flush();
+  const resendCall = w.salesCalls.find((c) => c.url.endsWith("/resend"));
+  assert.ok(resendCall, "应发出第二次重发");
+  assert.equal(
+    resendCall.body.marker_id,
+    M2,
+    "发现失效后重发应答仍须正常落地（后继 M2 生效）"
+  );
+  // 收尾：挂起的发现落地不得把状态打回处理中
+  w.deferredJmap = null;
+  resolveQuery({ methodResponses: [["Email/query", { ids: ["m1"] }, "q"]] });
+  await flush();
+  assert.ok(
+    !w.bannerEl() || !w.bannerEl().textContent.includes("处理中"),
+    "迟到发现落地后不得重回 resending"
+  );
+  ok("A02-R3 发现失效只废 discoverOp：在途重发应答正常落地离开 resending");
+}
+
+console.log(`\n${passed} banner negative tests passed (R2 8 + R3 4 + R4 1)`);

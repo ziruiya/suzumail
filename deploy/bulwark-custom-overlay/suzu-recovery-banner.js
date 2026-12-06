@@ -51,7 +51,8 @@
  *   A02-R2 候选集合生命周期变化（包括 accountId 尚为 null 的首
  *        次发现期）一律使旧发现失效：清空候选时无条件走失效路
  *        径（不以已绑定为前提）；集合签名变化且有在途发现时先
- *        递增 gen 使其失效。每轮发现持有独立操作令牌 discoverOp，
+ *        使其失效（R4 起只作废 discoverOp 令牌、不递增 gen，见
+ *        下段）。每轮发现持有独立操作令牌 discoverOp，
  *        只有令牌持有者能清 discovering——旧请求不得释放新代际
  *        的单飞；落地前除 gen 外还要按**当前**候选集合复核每条
  *        结果的账户仍在场。
@@ -59,6 +60,14 @@
  *        任一变化，迟到发现结果不得写 tracked/confirmedAccounts/
  *        markerId。重发结算（settleResend）与兜底轮询超时在落终
  *        态时递增 resendEpoch，使该操作剩余的在途结果全部失效。
+ *
+ * 2026-12-07 GPT R3 复核 R4 返工（A02-R3）：
+ *   发现失效与重发彻底解耦：invalidateDiscovery() 不再递增共享
+ *   gen，只作废 discoverOp 令牌——重发路径只认 gen＋resendEpoch，
+ *   发现路径只认 discoverOp，两路失效互不相扰（R3 版递增 gen 会
+ *   误杀在途重发、phase 假死 resending）。发现结果落地写状态前
+ *   必须验证令牌所有权，非持有者一律丢弃。绑定真消失仍走
+ *   resetBinding 整体失效。
  */
 (function () {
   "use strict";
@@ -538,11 +547,17 @@
     hideBanner();
   }
 
-  // R3/A02：仅使在途发现失效（gen 递增＋令牌作废＋释放其单飞），
-  // 不动当前绑定/跟踪——用于候选集合签名变化（账户增删/切换）时
-  // 正在飞行的旧集合发现：其结果不得落地，新集合的发现可立即接续。
+  // R4/A02-R3：仅使在途发现失效——**只**作废发现自己的操作令牌
+  // discoverOp 并释放其单飞，绝不递增共享 gen。R3 版递增 gen 的
+  // 做法与重发状态机耦合：在途重发的应答同样按 gen 校验，签名
+  // 变化触发本函数即误杀重发（应答被丢弃、phase 永久停在
+  // resending 假死）。现口径：重发路径只认 gen＋resendEpoch，
+  // 发现路径只认 discoverOp，两路失效互不相扰；发现结果落地时
+  // 除 gen/epoch 外还须验证令牌所有权（见 discover 落地段）。
+  // 当前绑定/跟踪不动——用于候选集合签名变化（账户增删/切换）
+  // 时正在飞行的旧集合发现；绑定账户真正消失仍走 resetBinding
+  // 整体失效（gen/epoch 递增）。
   function invalidateDiscovery() {
-    state.gen++;
     state.discoverOp = null;
     state.discovering = false;
   }
@@ -805,9 +820,10 @@
       return;
     }
     var signature = candidateSignature(candidates);
-    // R3/A02：候选集合在发现飞行途中发生变化（签名与上轮不同
-    // 且仍有在途发现）→ 先使旧集合的发现失效（gen 递增＋令牌
-    // 作废），本轮按新集合重新发现；旧结果落地时 gen 已不符。
+    // R3/A02＋R4/A02-R3：候选集合在发现飞行途中发生变化（签名
+    // 与上轮不同且仍有在途发现）→ 先以 discoverOp 令牌使旧集合
+    // 的发现失效（不递增共享 gen——在途重发不受影响），本轮按
+    // 新集合重新发现；旧结果落地时令牌所有权校验不通过即丢弃。
     if (signature !== state.lastSignature && state.discovering) {
       invalidateDiscovery();
     }
@@ -872,10 +888,15 @@
       .then(function () {
         // R3/A02：只有令牌持有者能释放单飞——若本轮已被新代际
         // 取代（discoverOp 已换/已清），旧请求连标记都不许动。
-        if (state.discoverOp === op) {
+        // R4/A02-R3：落地写状态同样必须验证令牌所有权——本轮令
+        // 牌已被作废（签名变化失效/整体重置）时，无论 gen/epoch
+        // 是否仍巧合一致，迟到结果一律不得写 tracked/markerId。
+        var ownsOp = state.discoverOp === op;
+        if (ownsOp) {
           state.discoverOp = null;
           state.discovering = false;
         }
+        if (!ownsOp) return;
         // R3/A04：**写入前**的真正 epoch 拒绝——gen 或 resendEpoch
         // 任一已变（登出/集合变化/重发已开始或已结算），迟到结果
         // 一律不得写 tracked/confirmedAccounts/markerId。旧实现先

@@ -189,15 +189,21 @@ class _FakeClientR3:
     """假 Stalwart 客户端（R3）：域名映射/删除应答可编程。"""
 
     def __init__(self, domains, accounts=(), lists=(),
-                 prod_error=None, destroy_mode="ok"):
+                 prod_error=None, destroy_mode="ok",
+                 instance_token="tok-r3"):
         self._domains = dict(domains)  # domainId -> name
         self._accounts = list(accounts)
         self._lists = list(lists)
         self.prod_error = prod_error
         self.destroy_mode = destroy_mode
+        self.instance_token = instance_token
         self.deleted_accounts: list[str] = []
 
     def domain_names(self, refresh=False):
+        # R4/A09-R3-A：生产门改走 refresh=True 权威映射——查询
+        # 异常在此抛出（旧夹具只在 domain_id_for 抛，已随门改）。
+        if self.prod_error is not None:
+            raise self.prod_error
         return dict(self._domains)
 
     def domain_id_for(self, name):
@@ -210,7 +216,16 @@ class _FakeClientR3:
         raise RuntimeError(f"域名不存在：{name}")
 
     def list_accounts(self):
-        return list(self._accounts)
+        # R4/A09-R3-B：含部署时注入的实例身份账户（服务器侧令牌）
+        if self.instance_token is None:
+            return list(self._accounts)
+        identity = {
+            "id": "identity-1", "name": "suzu-live-instance",
+            "domainId": "dX",
+            "description":
+                f"suzu-live-instance-token:{self.instance_token}",
+        }
+        return [identity, *self._accounts]
 
     def list_mailing_lists(self):
         return list(self._lists)
@@ -222,6 +237,15 @@ class _FakeClientR3:
 
     def call(self, calls):
         method, args, _tag = calls[0]
+        if method == "x:Account/set":
+            # R4/A09-R3-C：账户删除走 set 应答 destroyed 核验
+            destroy = list(args.get("destroy") or [])
+            self.deleted_accounts.extend(destroy)
+            self._accounts = [
+                a for a in self._accounts
+                if str(a["id"]) not in destroy]
+            return [[method, {"destroyed": destroy,
+                              "notDestroyed": {}}, _tag]]
         assert method == "x:MailingList/set"
         destroy = list(args.get("destroy") or [])
         if self.destroy_mode == "ok":
