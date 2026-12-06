@@ -32,6 +32,20 @@
  *   M6-8 传输失败/非 200 与服务端权威 invalid 严格区分：前者
  *        记为 unknown（保留已知状态、下轮重试），不再误判为
  *        句柄失效或无标记。
+ *
+ * 2026-12-07 GPT 终审 R2 返工（A02–A06）：
+ *   A02 发现入口先做账户生命周期检查（登出重置/确认登记按在
+ *        场修剪）再单飞拒绝；落地前重验代际；多账户各自独立跟
+ *        踪（state.tracked），确认后接续下一账户；全部确认只进
+ *        待机标记、候选集合签名变化即恢复发现，不再永久停轮询。
+ *   A03 From/主题降为扫描预筛；真实性与账户归属由服务端按可
+ *        信投递记录核验（状态/重发请求附带发现账户邮箱）。
+ *   A04 重发独立 epoch＋完整转移表（pending/expired/confirmed/
+ *        invalid/unknown 均落终态或可操作态）；发现结果在重发
+ *        期间不得覆盖服务端回传的权威后继。
+ *   A05 fetchWithTimeout 的超时覆盖响应体读取与解析全程。
+ *   A06 JMAP 应答校验方法名/调用标签/必要字段；主腿空且兜底
+ *        失败＝UNKNOWN，不冒充权威空结果。
  */
 (function () {
   "use strict";
@@ -60,7 +74,11 @@
     timer: null,
     resendTimer: null,
     discovering: false,
-    confirmedAccounts: {}, // 已确认账户集合：不再对其发现
+    confirmedAccounts: {}, // 已确认账户集合（本会话内）：不再对其发现
+    resendEpoch: 0, // R2/A04：重发操作代际，独立于 gen
+    tracked: {}, // R2/A02：accountId → {markerId, email, state} 多账户独立跟踪
+    lastSignature: null, // 候选账户集合签名（发现新账户用）
+    allConfirmed: false, // 全部候选已确认时的低成本待机标记
   };
 
   function salesBase() {
@@ -113,6 +131,11 @@
 
   /* ---------------- 带超时的 fetch（M6-7） ------------------------ */
 
+  // R2/A05：超时必须覆盖**整个操作**——fetch resolve 只代表响应
+  // 头到达，服务器只发头不发体时旧实现已清 timer、r.json() 可永
+  // 久挂起（discovering/resending 假死）。现返回包装对象：timer
+  // 保持武装，直到 json()/text() 完整读完/解析完（或失败）才清
+  // 理；AbortController 在此之前随时可中断挂起的体读取。
   function fetchWithTimeout(url, options, timeoutMs) {
     var controller = new AbortController();
     var timer = window.setTimeout(function () {
@@ -123,13 +146,30 @@
       if (Object.prototype.hasOwnProperty.call(options, k)) opts[k] = options[k];
     }
     opts.signal = controller.signal;
+    function clear() {
+      window.clearTimeout(timer);
+    }
     return fetch(url, opts).then(
       function (r) {
-        window.clearTimeout(timer);
-        return r;
+        return {
+          ok: r.ok,
+          status: r.status,
+          json: function () {
+            return r.json().then(
+              function (v) { clear(); return v; },
+              function (e) { clear(); throw e; }
+            );
+          },
+          text: function () {
+            return r.text().then(
+              function (v) { clear(); return v; },
+              function (e) { clear(); throw e; }
+            );
+          },
+        };
       },
       function (e) {
-        window.clearTimeout(timer);
+        clear();
         throw e;
       }
     );
@@ -194,6 +234,22 @@
     return m ? m[1] : null;
   }
 
+  // R2/A06：JMAP 应答必须校验方法名、调用标签与必要字段。HTTP
+  // 200 + method error（如 ["error", {...}, "q"]）在旧实现里被
+  // 静默解释成空数组＝「没有邮件」，把 UNKNOWN 冒充成权威
+  // EMPTY。校验不过一律抛错，由 findMarkers 归类为 UNKNOWN。
+  function jmapArgs(res, methodName, tag, field) {
+    var mr = res && res.methodResponses && res.methodResponses[0];
+    if (!mr || mr[0] !== methodName || mr[2] !== tag) {
+      throw new Error("jmap method error or mismatched response");
+    }
+    var args = mr[1];
+    if (!args || !Array.isArray(args[field])) {
+      throw new Error("jmap response missing field " + field);
+    }
+    return args[field];
+  }
+
   function queryIds(accountId, filter, limit) {
     return jmap([
       [
@@ -207,13 +263,7 @@
         "q",
       ],
     ]).then(function (res) {
-      return (
-        (res.methodResponses &&
-          res.methodResponses[0] &&
-          res.methodResponses[0][1] &&
-          res.methodResponses[0][1].ids) ||
-        []
-      );
+      return jmapArgs(res, "Email/query", "q", "ids");
     });
   }
 
@@ -232,19 +282,17 @@
         "g",
       ],
     ]).then(function (res) {
-      return (
-        (res.methodResponses &&
-          res.methodResponses[0] &&
-          res.methodResponses[0][1] &&
-          res.methodResponses[0][1].list) ||
-        []
-      );
+      return jmapArgs(res, "Email/get", "g", "list");
     });
   }
 
   function markersFromMails(list) {
-    // M6-4：主题命中之外，发件人必须是系统发件人——邮箱内容是
-    // 不可信输入，普通来信里的 #marker= 文本不进入发现流程。
+    // M6-4＋R2/A03：主题＋发件人匹配在这里**只是扫描预筛**（减
+    // 少无谓的状态查询），不再构成真实性证明——From 与主题都是
+    // 邮件内容属性、可伪造。标记真实性与目标账户归属由服务端
+    // 按可信投递记录核验（checkStatus 附带发现账户邮箱，服务
+    // 端以 outbox 的 RECOVERY_VERIFY_INBOX 投递记录为准回
+    // invalid/真实状态），横幅只认服务端裁决。
     var markers = [];
     (list || []).forEach(function (mail) {
       var subject = mail.subject || "";
@@ -266,8 +314,11 @@
     return markers;
   }
 
-  // 返回值语义（M6-8）：数组＝权威结果（可为空）；null＝传输失败
-  // 未知，调用方不得据此改变已显示状态。
+  // 返回值语义（M6-8＋R2/A06）：数组＝权威结果（FOUND 或经双腿
+  // 完整校验的 EMPTY）；null＝UNKNOWN（任一腿传输/方法错误）。
+  // 关键修正：兜底腿存在的理由正是主腿可能因索引漏检——主腿
+  // 为空且兜底腿失败时，两腿合起来什么都没证明，必须是
+  // UNKNOWN，绝不冒充权威空结果。
   function findMarkers(accountId) {
     // 主腿：服务端 subject 过滤（英文半句，Stalwart 索引可命中）。
     return queryIds(accountId, { subject: MARKER_SUBJECT_EN }, 5)
@@ -279,16 +330,13 @@
         if (markers.length) return markers;
         // 兜底腿：服务端过滤落空时，扫最近 10 封在客户端按主题
         // ＋发件人匹配，不依赖服务器全文索引的分词行为。兜底腿
-        // 失败不推翻主腿的空结果（主腿已权威答复「无此主题」）。
+        // 成功才构成权威 EMPTY/FOUND；失败即整轮 UNKNOWN。
         return queryIds(accountId, {}, 10)
           .then(function (ids) {
             return getMails(accountId, ids);
           })
           .then(function (recent) {
             return markersFromMails(recent);
-          })
-          .catch(function () {
-            return [];
           });
       })
       .catch(function () {
@@ -322,9 +370,13 @@
 
   // M6-8：只有服务端 200 应答里的 state 才是权威（含 invalid）；
   // 非 200 与传输失败一律记 unknown，绝不冒充 invalid。
-  function checkStatus(markerId) {
+  // A03：附带发现该句柄的账户邮箱，服务端据可信投递记录核验
+  // 归属——伪造标记信（同 From/同主题/抄来的句柄）在错误账户
+  // 里只会得到 invalid。
+  function checkStatus(markerId, accountEmail) {
     return salesPost("/api/v1/sales/recovery-banner/status", {
       marker_id: markerId,
+      account_email: accountEmail || undefined,
     })
       .then(function (r) {
         if (r.status === 200 && r.data && r.data.state) return r.data;
@@ -457,12 +509,16 @@
   function resetBinding() {
     // 绑定账户消失（登出/切换）或代际变更：整体重置——清句柄、
     // 清邮箱、隐藏横幅、停重发轮询；已递增的 gen 让一切在途
-    // 异步结果在落地前被丢弃。
+    // 异步结果在落地前被丢弃。discovering 一并清零：在途发现
+    // 的结果会被 gen 校验丢弃，单飞标记不得继续压住新代际的
+    // 发现（R2/A02 竞态修正的一部分）。
     state.gen++;
+    state.resendEpoch++;
     state.markerId = null;
     state.email = null;
     state.accountId = null;
     state.phase = "idle";
+    state.discovering = false;
     clearResendTimer();
     hideBanner();
   }
@@ -477,6 +533,39 @@
 
   /* ---------------- 动作 -------------------------------------------- */
 
+  // 当前绑定账户确认完成：登记已确认、清其跟踪、隐藏横幅，并
+  // 立即接续下一个仍未确认的已跟踪账户（多账户独立跟踪，A02）。
+  function confirmCurrent() {
+    if (state.accountId) {
+      state.confirmedAccounts[state.accountId] = true;
+      delete state.tracked[state.accountId];
+    }
+    state.phase = "confirmed";
+    hideBanner();
+    state.markerId = null;
+    state.accountId = null;
+    state.gen++;
+    bindNextTracked();
+    maybeStopAll();
+  }
+
+  // 绑定到下一个已跟踪的未确认账户并呈现其状态（无则保持空绑）。
+  function bindNextTracked() {
+    var candidates = candidateAccounts();
+    for (var i = 0; i < candidates.length; i++) {
+      var id = candidates[i].accountId;
+      var tr = state.tracked[id];
+      if (tr && !state.confirmedAccounts[id]) {
+        state.accountId = id;
+        state.markerId = tr.markerId;
+        state.email = tr.email || state.email;
+        if (tr.state === "expired") showExpired();
+        else showPending();
+        return;
+      }
+    }
+  }
+
   function applyStatus(s, gen) {
     // 按代际落状态：gen 与当前代际不符的结果一律丢弃（M6-3）。
     if (gen !== state.gen) return;
@@ -486,42 +575,75 @@
     } else if (s.state === "expired") {
       if (state.phase !== "resending") showExpired();
     } else if (s.state === "confirmed") {
-      if (state.accountId) state.confirmedAccounts[state.accountId] = true;
-      state.phase = "confirmed";
-      hideBanner();
-      state.markerId = null;
-      state.accountId = null;
-      state.gen++;
-      maybeStopAll();
+      confirmCurrent();
     }
     // unknown：不改变已显示状态，留待下轮发现重试（M6-8）。
   }
 
   function maybeStopAll() {
-    // 全部候选账户都已确认 → 停轮询（原「确认即停」语义按账户
-    // 推广）；仍有未确认候选时继续发现。
+    // R2/A02：不再 stop() 掉轮询定时器——「停止当前账户跟踪」
+    // 不得永久停止未来账户发现（storage 事件覆盖不了本页自身
+    // 写入等全部情形）。改为待机标记：全部候选已确认且候选集
+    // 合签名未变时，周期 discover 只做廉价生命周期检查；新账
+    // 户出现（签名变化）即自动恢复发现。
     var candidates = candidateAccounts();
+    if (!candidates.length) return;
     for (var i = 0; i < candidates.length; i++) {
-      if (!state.confirmedAccounts[candidates[i].accountId]) return;
+      if (!state.confirmedAccounts[candidates[i].accountId]) {
+        state.allConfirmed = false;
+        return;
+      }
     }
-    if (candidates.length) stop();
+    state.allConfirmed = true;
+  }
+
+  // R2/A04：重发结算——完整转移表。resending 态收到后继句柄的
+  // 权威状态后，每个 state 都有明确落点，绝不假死：
+  //   pending   → showPending（恢复可操作横幅）
+  //   expired   → showExpired（直接落终态；旧实现经 applyStatus
+  //               被「resending 不渲染」守卫吞掉，永久假死）
+  //   confirmed → confirmCurrent（登记确认＋接续下一账户）
+  //   invalid   → showExpired(retry)（句柄已失效，落可操作态）
+  //   unknown   → showExpired(retry)（无权威答复，落可操作态）
+  function settleResend(s, epoch, gen) {
+    if (gen !== state.gen || epoch !== state.resendEpoch) return;
+    if (s.email) state.email = s.email;
+    if (s.state === "pending") {
+      showPending();
+    } else if (s.state === "expired") {
+      showExpired();
+    } else if (s.state === "confirmed") {
+      confirmCurrent();
+    } else {
+      // invalid / unknown
+      showExpired(texts().retry);
+    }
   }
 
   function doResend() {
     if (!state.markerId || state.phase === "resending") return;
     state.phase = "resending";
+    // A04：独立操作 epoch——本次重发之后到达的任何旧发现结果
+    // （同 gen 内）都不得覆盖服务端回传的新后继（discover 侧以
+    // phase/epoch 双重守卫，见 discover 落地段）。
+    var epoch = ++state.resendEpoch;
     var gen = state.gen;
     var t = texts();
     var oldMarker = state.markerId;
     var accountId = state.accountId;
+    var accountEmail = null;
+    candidateAccounts().forEach(function (c) {
+      if (c.accountId === accountId) accountEmail = c.email;
+    });
     showNotice(t.busy);
     salesPost("/api/v1/sales/recovery-banner/resend", {
       marker_id: oldMarker,
+      account_email: accountEmail || undefined, // A03 归属核验
     })
       .then(function (r) {
-        if (gen !== state.gen) return;
+        if (gen !== state.gen || epoch !== state.resendEpoch) return;
         if (r.status === 200 && r.data && r.data.state === "confirmed") {
-          applyStatus({ state: "confirmed", email: r.data.email }, gen);
+          settleResend({ state: "confirmed", email: r.data.email }, epoch, gen);
           return;
         }
         if (r.status !== 200) {
@@ -530,62 +652,52 @@
         }
         showNotice(t.resent);
         // M6-5：服务端回传的 marker_id 是权威后继，直接采用并
-        // 查其状态；应答无后继（旧服务端）才轮询邮箱兜底。
+        // 按转移表结算其状态；应答无后继（旧服务端）才轮询兜底。
         if (r.data && r.data.marker_id && r.data.marker_id !== oldMarker) {
           state.markerId = r.data.marker_id;
-          checkStatus(state.markerId).then(function (s) {
-            if (gen !== state.gen) return;
-            if (s.state === "pending") {
-              if (s.email) state.email = s.email;
-              showPending();
-            } else if (s.state === "unknown") {
-              // 无权威答复：落到可再次操作的终态，不许停在
-              // resending 假死（M6-6）。
-              showExpired(t.retry);
-            } else {
-              applyStatus(s, gen);
-            }
+          if (accountId && state.tracked[accountId]) {
+            state.tracked[accountId].markerId = r.data.marker_id;
+          }
+          checkStatus(state.markerId, accountEmail).then(function (s) {
+            settleResend(s, epoch, gen);
           }).catch(function () {
-            if (gen === state.gen) showExpired(t.retry);
+            settleResend({ state: "unknown" }, epoch, gen);
           });
           return;
         }
-        // 兜底轮询：只接受「与旧句柄不同且能查到非 invalid 状态」
-        // 的句柄；到界必须落终态并恢复可操作横幅（M6-6）。
+        // 兜底轮询：只接受「与旧句柄不同」的句柄，按转移表结算；
+        // invalid/unknown 继续轮询，到界落可操作终态（M6-6）。
         var tries = 0;
         clearResendTimer();
         state.resendTimer = window.setInterval(function () {
           tries++;
-          if (gen !== state.gen) {
+          if (gen !== state.gen || epoch !== state.resendEpoch) {
             clearResendTimer();
             return;
           }
-          if (tries > RESEND_MAX_TRIES || state.phase === "confirmed") {
+          if (tries > RESEND_MAX_TRIES) {
             clearResendTimer();
-            if (state.phase !== "confirmed") showExpired(t.retry);
+            showExpired(t.retry);
             return;
           }
           if (!accountId) return;
           findMarkers(accountId).then(function (markers) {
-            if (gen !== state.gen || markers === null) return;
+            if (gen !== state.gen || epoch !== state.resendEpoch) return;
+            if (markers === null) return;
             var fresh = markers.filter(function (x) {
               return x !== oldMarker;
             });
             if (!fresh.length) return;
             var candidate = fresh[0];
-            checkStatus(candidate).then(function (s) {
-              if (gen !== state.gen) return;
+            checkStatus(candidate, accountEmail).then(function (s) {
+              if (gen !== state.gen || epoch !== state.resendEpoch) return;
               if (s.state === "invalid" || s.state === "unknown") return;
               clearResendTimer();
               state.markerId = candidate;
-              if (s.state === "pending") {
-                // resending 期间 applyStatus 不渲染 pending，
-                // 这里直接落到待确认横幅（恢复重发按钮）。
-                if (s.email) state.email = s.email;
-                showPending();
-              } else {
-                applyStatus(s, gen);
+              if (accountId && state.tracked[accountId]) {
+                state.tracked[accountId].markerId = candidate;
               }
+              settleResend(s, epoch, gen);
             }).catch(function () {
               /* 单轮失败不落终态，继续轮询至到界（M6-6） */
             });
@@ -593,21 +705,24 @@
         }, RESEND_POLL_MS);
       })
       .catch(function () {
-        if (gen === state.gen) showExpired(t.retry);
+        if (gen === state.gen && epoch === state.resendEpoch) {
+          showExpired(t.retry);
+        }
       });
   }
 
   /* ---------------- 发现循环 ---------------------------------------- */
 
   // 在一个账户里找第一个有权威状态（非 invalid/unknown）的句柄。
-  function discoverInAccount(accountId, gen) {
-    return findMarkers(accountId).then(function (markers) {
+  // 状态查询附带账户邮箱做服务端归属核验（A03）。
+  function discoverInAccount(cand, gen) {
+    return findMarkers(cand.accountId).then(function (markers) {
       if (markers === null || !markers.length) return null;
       var chain = Promise.resolve(null);
       markers.forEach(function (mid) {
         chain = chain.then(function (found) {
           if (found) return found;
-          return checkStatus(mid).then(function (s) {
+          return checkStatus(mid, cand.email).then(function (s) {
             return s.state === "invalid" || s.state === "unknown"
               ? null
               : { mid: mid, s: s };
@@ -618,14 +733,51 @@
     });
   }
 
+  function candidateSignature(candidates) {
+    return candidates
+      .map(function (c) {
+        return c.accountId;
+      })
+      .sort()
+      .join(",");
+  }
+
   function discover() {
-    if (state.discovering) return;
     var candidates = candidateAccounts();
+    // R2/A02：**账户生命周期检查必须先于单飞拒绝**。旧顺序先看
+    // discovering 就返回——A 账户发现中登出时 gen 不递增，A 的
+    // 迟到结果能通过 gen 校验让旧横幅复活。现顺序：先处置登出
+    // /绑定消失/确认登记过期，再决定要不要单飞返回。
     if (!candidates.length) {
       // 无任何候选账户（已登出）：绑定若在，整体重置（M6-3）。
       if (state.accountId) resetBinding();
+      state.confirmedAccounts = {};
+      state.tracked = {};
+      state.allConfirmed = false;
+      state.lastSignature = "";
       return;
     }
+    var signature = candidateSignature(candidates);
+    // 已确认登记按「在场」修剪：账户登出后其确认登记失效，重
+    // 新登录须重新发现/确认（确认状态按账户＋会话管理，A02）。
+    Object.keys(state.confirmedAccounts).forEach(function (id) {
+      if (
+        !candidates.some(function (c) {
+          return c.accountId === id;
+        })
+      ) {
+        delete state.confirmedAccounts[id];
+      }
+    });
+    Object.keys(state.tracked).forEach(function (id) {
+      if (
+        !candidates.some(function (c) {
+          return c.accountId === id;
+        })
+      ) {
+        delete state.tracked[id];
+      }
+    });
     // 绑定账户已不在候选集合（登出/被移除）→ 先重置再重新发现。
     if (
       state.accountId &&
@@ -635,30 +787,75 @@
     ) {
       resetBinding();
     }
+    // 全部已确认且候选集合未变 → 待机（仅生命周期检查，见上）；
+    // 新账户出现（签名变化）自动恢复发现（A02）。
+    if (state.allConfirmed && signature === state.lastSignature) return;
+    if (signature !== state.lastSignature) state.allConfirmed = false;
+    state.lastSignature = signature;
+    if (state.discovering) return;
     state.discovering = true;
     var gen = state.gen;
-    var chain = Promise.resolve(null);
+    var epoch = state.resendEpoch;
+    // A02：多账户独立跟踪——逐个候选各自发现、各自登记，不再
+    // 「绑定一个就跳过其余」；横幅绑定第一个未确认命中，其余账
+    // 户的跟踪结果保留在 state.tracked 里待接续。
+    var results = {};
+    var chain = Promise.resolve();
     candidates.forEach(function (cand) {
-      chain = chain.then(function (bound) {
-        if (bound) return bound;
+      chain = chain.then(function () {
         if (state.confirmedAccounts[cand.accountId]) return null;
-        // 已绑定某账户时，只跟踪该账户（首个有权威标记的账户
-        // 胜出，直到其确认或消失）；未绑定时逐个候选尝试。
-        if (state.accountId && state.accountId !== cand.accountId) {
+        return discoverInAccount(cand, gen).then(function (found) {
+          if (found) results[cand.accountId] = found;
           return null;
-        }
-        return discoverInAccount(cand.accountId, gen).then(function (found) {
-          return found ? { accountId: cand.accountId, found: found } : null;
         });
       });
     });
     chain
-      .then(function (hit) {
+      .then(function () {
         state.discovering = false;
-        if (gen !== state.gen || !hit) return;
-        state.accountId = hit.accountId;
-        state.markerId = hit.found.mid;
-        applyStatus(hit.found.s, gen);
+        // 落地前重验：代际未变、且（若在重发中）操作代际未变——
+        // 迟到的旧账户/旧操作结果一律不得落地（A02/A04）。
+        if (gen !== state.gen) return;
+        candidates.forEach(function (cand) {
+          var found = results[cand.accountId];
+          if (!found) return;
+          if (found.s.state === "confirmed") {
+            state.confirmedAccounts[cand.accountId] = true;
+            delete state.tracked[cand.accountId];
+          } else {
+            state.tracked[cand.accountId] = {
+              markerId: found.mid,
+              email: found.s.email || cand.email,
+              state: found.s.state,
+            };
+          }
+        });
+        maybeStopAll();
+        // 重发进行中：发现结果只更新跟踪表，不得覆盖重发已采用
+        // 的权威后继与当前横幅（A04）。
+        if (state.phase === "resending" && epoch === state.resendEpoch) {
+          return;
+        }
+        if (state.phase === "resending") return;
+        // 当前绑定仍有效（其跟踪状态未确认）→ 按其最新状态呈现。
+        if (
+          state.accountId &&
+          state.tracked[state.accountId] &&
+          !state.confirmedAccounts[state.accountId]
+        ) {
+          var cur = state.tracked[state.accountId];
+          state.markerId = cur.markerId;
+          applyStatus({ state: cur.state, email: cur.email }, gen);
+          return;
+        }
+        if (state.accountId && state.confirmedAccounts[state.accountId]) {
+          // 绑定账户刚在别处确认完成：收尾并接续下一账户。
+          state.accountId = null;
+          state.markerId = null;
+          state.phase = "idle";
+          hideBanner();
+        }
+        bindNextTracked();
       })
       .catch(function () {
         state.discovering = false;

@@ -8,18 +8,22 @@
 #
 # GPT 全审 M6-10/M6-12 后本脚本分三段且每段硬验：
 #   1. 验包：ZIP 的 sha256 必须与 EXPECTED_SHA（或 ZIP 同目录的
-#      .sha256 旁车文件）一致；RESOURCE_URL 必须是指向**同一批
-#      字节**的 file:// URL——URL 路径在本机可见时直接核哈希，
-#      容器内路径不可见时须给 RESOURCE_FILE（该 URL 在宿主机上
-#      的对应文件）核哈希，两者都无法核验即中止，绝不让服务器
-#      去加载一个没有验过的包。
+#      .sha256 旁车文件）一致——**两者皆无即非零退出**（R2/A07：
+#      无可信预期摘要时不存在「警告后继续」）。RESOURCE_URL 必
+#      须是指向**同一批字节**的 file:// URL，且该批字节必须在
+#      **Stalwart 实际文件系统命名空间内**核验：URL 路径在宿主
+#      可见时直接核哈希；不可见时须给 STALWART_CONTAINER，在容
+#      器命名空间内 sha256sum 该路径（docker exec），并可再给
+#      RESOURCE_FILE＋docker inspect 挂载映射做独立旁证。仅声
+#      明一个宿主文件（RESOURCE_FILE）而无命名空间核验/挂载映
+#      射者一律拒绝——调用者自声明两条无关路径不构成绑定。
 #   2. 装配：x:Application/set 的应答必须不是方法 error、
 #      notUpdated 为空、且目标对象出现在 updated 中；随后按 id
 #      权威读回，resourceUrl/description 与目标值逐字一致才算数。
-#   3. 激活：轮询 /admin/ 直到实际对外服务的 index 引用了被验
-#      ZIP 内的主资产文件名为止（VERIFY_TIMEOUT 秒，默认 60）；
-#      未生效即非零退出。服务器尚未刷新时先重启栈（或调用
-#      UpdateApps），再以 VERIFY_ONLY=1 只跑读回＋激活核验。
+#   3. 激活：轮询 /admin/，对实际服务的 index 及其中引用的全部
+#      关键资产逐个做**字节哈希**核验（R2/A08：与被验 ZIP 内对
+#      应条目逐字比对，不再只 grep 资产文件名）；全部 curl 带连
+#      接/总超时；未生效即非零退出。VERIFY_ONLY=1 只读。
 #
 # Usage (on the host that runs the stack):
 #   ZIP=/path/webui.zip APP_BASE=http://127.0.0.1:19080 \
@@ -38,12 +42,15 @@ if [ -z "$EXPECTED_SHA" ] && [ -f "$ZIP.sha256" ]; then
   EXPECTED_SHA="$(awk '{print $1}' "$ZIP.sha256")"
 fi
 ACTUAL_SHA="$(sha256sum "$ZIP" | awk '{print $1}')"
-if [ -n "$EXPECTED_SHA" ] && [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
-  echo "zip sha256 mismatch: $ACTUAL_SHA != $EXPECTED_SHA" >&2; exit 1
-fi
+# A07：没有可信预期摘要（EXPECTED_SHA 与旁车文件皆无）＝硬失败，
+# 不再「警告后继续」安装一个无第二来源确认的包。
 if [ -z "$EXPECTED_SHA" ]; then
-  echo "WARNING: no EXPECTED_SHA and no $ZIP.sha256 sidecar —" >&2
-  echo "installing an archive whose digest no second source confirms" >&2
+  echo "no trusted expected digest: set EXPECTED_SHA or provide" >&2
+  echo "$ZIP.sha256 sidecar. Refusing to install an unverifiable archive." >&2
+  exit 1
+fi
+if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+  echo "zip sha256 mismatch: $ACTUAL_SHA != $EXPECTED_SHA" >&2; exit 1
 fi
 echo "installing zip sha256=$ACTUAL_SHA"
 
@@ -53,45 +60,99 @@ case "$RESOURCE_URL" in
   *) echo "RESOURCE_URL must be a file:// URL bound to the verified zip" >&2; exit 1 ;;
 esac
 RESOURCE_PATH="${RESOURCE_URL#file://}"
-RESOURCE_HOST_FILE="${RESOURCE_FILE:-}"
 if [ -f "$RESOURCE_PATH" ]; then
-  RESOURCE_HOST_FILE="$RESOURCE_PATH"
-fi
-if [ -n "$RESOURCE_HOST_FILE" ]; then
-  SERVED_SHA="$(sha256sum "$RESOURCE_HOST_FILE" | awk '{print $1}')"
+  # URL 路径在宿主文件系统直接可见：就地核哈希。
+  SERVED_SHA="$(sha256sum "$RESOURCE_PATH" | awk '{print $1}')"
   if [ "$SERVED_SHA" != "$ACTUAL_SHA" ]; then
     echo "resource bytes differ from verified zip: $SERVED_SHA != $ACTUAL_SHA" >&2
     exit 1
   fi
-  echo "resource URL bytes verified identical to the checked zip"
+  echo "resource URL bytes verified in host filesystem namespace"
+elif [ -n "${STALWART_CONTAINER:-}" ]; then
+  # A07：在 Stalwart 容器自身的挂载命名空间内核验 RESOURCE_URL
+  # 对应路径的字节——服务器实际会读到的就是这批字节。
+  SERVED_SHA="$(docker exec "$STALWART_CONTAINER" sha256sum "$RESOURCE_PATH" \
+    | awk '{print $1}')" || {
+    echo "cannot read $RESOURCE_PATH inside container $STALWART_CONTAINER" >&2
+    exit 1
+  }
+  if [ "$SERVED_SHA" != "$ACTUAL_SHA" ]; then
+    echo "container resource bytes differ from verified zip: $SERVED_SHA != $ACTUAL_SHA" >&2
+    exit 1
+  fi
+  echo "resource URL bytes verified inside container $STALWART_CONTAINER namespace"
+  # 可选独立旁证：RESOURCE_FILE 给定时，必须能经 docker inspect
+  # 的挂载表独立证明「宿主该文件＝容器该路径」（同一 bind mount
+  # 的源/目标前缀映射），且宿主字节哈希一致；映射对不上即拒。
+  # 仅自声明一个宿主文件、没有命名空间核验与挂载映射者不通过。
+  if [ -n "${RESOURCE_FILE:-}" ]; then
+    HOST_SHA="$(sha256sum "$RESOURCE_FILE" | awk '{print $1}')"
+    if [ "$HOST_SHA" != "$ACTUAL_SHA" ]; then
+      echo "RESOURCE_FILE bytes differ from verified zip: $HOST_SHA != $ACTUAL_SHA" >&2
+      exit 1
+    fi
+    python3 - "$STALWART_CONTAINER" "$RESOURCE_FILE" "$RESOURCE_PATH" <<'PY'
+import json, subprocess, sys
+container, host_file, res_path = sys.argv[1:4]
+info = json.loads(subprocess.run(
+    ["docker", "inspect", container], capture_output=True, text=True,
+    check=True).stdout)[0]
+for m in info.get("Mounts", []):
+    src, dst = m.get("Source", ""), m.get("Destination", "")
+    if host_file == src or host_file.startswith(src.rstrip("/") + "/"):
+        suffix = host_file[len(src):]
+        if dst.rstrip("/") + suffix == res_path:
+            print(f"mount mapping independently verified: {src} -> {dst}")
+            break
+else:
+    raise SystemExit(
+        f"no docker mount maps {host_file} to {res_path}; "
+        "caller-declared paths are not a binding (M6-10/A07)")
+PY
+  fi
 else
-  echo "cannot see the resource URL target on this host; set RESOURCE_FILE" >&2
-  echo "to the host path that $RESOURCE_URL serves, so its bytes can be" >&2
-  echo "verified against the checked zip (M6-10). Refusing to install." >&2
+  echo "cannot verify the resource URL target in the server's filesystem" >&2
+  echo "namespace: $RESOURCE_PATH is not visible on this host and" >&2
+  echo "STALWART_CONTAINER is unset. A caller-declared RESOURCE_FILE alone" >&2
+  echo "does not bind the URL to the verified bytes (M6-10/A07). Refusing." >&2
   exit 1
 fi
 
-# Main asset referenced by the zip's index.html — the fingerprint the
-# activation stage looks for in the actually-served admin page.
-MAIN_ASSET="$(python3 - "$ZIP" <<'PY'
-import re, sys, zipfile
+# A08：被验 ZIP 的字节清单——index 本体哈希＋index 引用的全部
+# 资产（相对路径 → sha256）。激活段据此对实际服务的字节逐个核
+# 验，不再只 grep 资产文件名（同名旧字节也能蒙混过关的旧口径
+# 已废止）。
+MANIFEST="$(python3 - "$ZIP" <<'PY'
+import hashlib, posixpath, re, sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
 idx = [n for n in z.namelist() if n.endswith("index.html")][0]
-html = z.read(idx).decode("utf-8", "replace")
-assets = [a for a in re.findall(r'(?:src|href)="([^"]+)"', html)
-          if a.startswith("./assets/") and a.endswith(".js")]
-print(assets[0] if assets else "")
+raw = z.read(idx)
+print("INDEX_SHA " + hashlib.sha256(raw).hexdigest())
+base = posixpath.dirname(idx)
+html = raw.decode("utf-8", "replace")
+seen = []
+for a in re.findall(r'(?:src|href)="([^"]+)"', html):
+    if a.startswith("./assets/") and a not in seen:
+        seen.append(a)
+for a in seen:
+    entry = posixpath.join(base, a[2:]) if base else a[2:]
+    print("ASSET " + a + " " + hashlib.sha256(z.read(entry)).hexdigest())
 PY
 )"
-if [ -z "$MAIN_ASSET" ]; then
-  echo "could not extract main asset reference from zip index.html" >&2; exit 1
+INDEX_SHA="$(echo "$MANIFEST" | awk '$1=="INDEX_SHA"{print $2}')"
+MAIN_ASSET="$(echo "$MANIFEST" | awk '$1=="ASSET"{print $2; exit}')"
+if [ -z "$INDEX_SHA" ] || [ -z "$MAIN_ASSET" ]; then
+  echo "could not extract index/asset hashes from zip" >&2; exit 1
 fi
+
+# A08：全部 curl 必须有界——连接超时＋总超时，避免验证无限挂起。
+CURL_OPTS=(--connect-timeout 5 --max-time 20)
 
 JMAP_TMP="$(mktemp -d)"
 trap 'rm -rf "$JMAP_TMP"' EXIT
 
 # 1. Read the current Application object (id + resourceUrl) for the record.
-curl -sf -u "$RECOVERY_ADMIN" -X POST "$APP_BASE/jmap" -H 'Content-Type: application/json' \
+curl "${CURL_OPTS[@]}" -sf -u "$RECOVERY_ADMIN" -X POST "$APP_BASE/jmap" -H 'Content-Type: application/json' \
   -d '{"using":["urn:stalwart:jmap"],"methodCalls":[["x:Application/get",{"ids":null},"0"]]}' \
   > "$JMAP_TMP/before.json"
 APP_ID="$(python3 -c "import json;d=json.load(open('$JMAP_TMP/before.json'));print(d['methodResponses'][0][1]['list'][0]['id'])")"
@@ -108,7 +169,7 @@ body = {"using": ["urn:stalwart:jmap"], "methodCalls": [[
   "0"]]}
 print(json.dumps(body))
 PY
-  curl -sf -u "$RECOVERY_ADMIN" -X POST "$APP_BASE/jmap" -H 'Content-Type: application/json' \
+  curl "${CURL_OPTS[@]}" -sf -u "$RECOVERY_ADMIN" -X POST "$APP_BASE/jmap" -H 'Content-Type: application/json' \
     -d @"$JMAP_TMP/set.json" > "$JMAP_TMP/after.json"
   python3 - "$JMAP_TMP/after.json" "$APP_ID" <<'PY'
 import json, sys
@@ -132,7 +193,7 @@ body = {"using": ["urn:stalwart:jmap"], "methodCalls": [[
   "x:Application/get", {"ids": [sys.argv[1]]}, "0"]]}
 print(json.dumps(body))
 PY
-curl -sf -u "$RECOVERY_ADMIN" -X POST "$APP_BASE/jmap" -H 'Content-Type: application/json' \
+curl "${CURL_OPTS[@]}" -sf -u "$RECOVERY_ADMIN" -X POST "$APP_BASE/jmap" -H 'Content-Type: application/json' \
   -d @"$JMAP_TMP/get.json" > "$JMAP_TMP/readback.json"
 python3 - "$JMAP_TMP/readback.json" "$APP_ID" "$RESOURCE_URL" <<'PY'
 import json, sys
@@ -151,19 +212,38 @@ if obj.get("description") != "SuzuMail Admin":
 print("readback verified: resourceUrl and description as intended")
 PY
 
-# ---- stage 3: activation — the expected bundle must be served -------
-echo "waiting for the served /admin/ bundle to reference $MAIN_ASSET ..."
+# ---- stage 3: activation — the verified bytes must be served -------
+# A08：对实际服务的 index 本体及其引用的全部资产逐个比对字节哈
+# 希与被验 ZIP 清单；任一不一致即未激活（同名旧资产不得通过）。
+verify_served_bytes() {
+  curl "${CURL_OPTS[@]}" -sf "$APP_BASE/admin/" -o "$JMAP_TMP/admin.html" \
+    2>/dev/null || return 1
+  local served_index_sha
+  served_index_sha="$(sha256sum "$JMAP_TMP/admin.html" | awk '{print $1}')"
+  [ "$served_index_sha" = "$INDEX_SHA" ] || return 1
+  local asset want_sha served_sha
+  while read -r _ asset want_sha; do
+    [ -n "$asset" ] || continue
+    curl "${CURL_OPTS[@]}" -sf "$APP_BASE/admin/${asset#./}" \
+      -o "$JMAP_TMP/asset.bin" 2>/dev/null || return 1
+    served_sha="$(sha256sum "$JMAP_TMP/asset.bin" | awk '{print $1}')"
+    [ "$served_sha" = "$want_sha" ] || return 1
+  done <<EOF
+$(echo "$MANIFEST" | awk '$1=="ASSET"')
+EOF
+  return 0
+}
+echo "waiting for /admin/ to serve the verified bytes (index sha256=$INDEX_SHA) ..."
 deadline=$(( $(date +%s) + VERIFY_TIMEOUT ))
 while :; do
-  if curl -sf "$APP_BASE/admin/" -o "$JMAP_TMP/admin.html" 2>/dev/null \
-     && grep -qF "$MAIN_ASSET" "$JMAP_TMP/admin.html"; then
-    echo "activation verified: /admin/ serves the verified bundle ($MAIN_ASSET)"
+  if verify_served_bytes; then
+    echo "activation verified: /admin/ serves byte-identical index and assets"
     break
   fi
   if [ "$(date +%s)" -ge "$deadline" ]; then
     echo "activation NOT verified within ${VERIFY_TIMEOUT}s: the running" >&2
-    echo "server is not yet serving the verified bundle. Restart the stack" >&2
-    echo "(or call the UpdateApps action), then re-run with VERIFY_ONLY=1." >&2
+    echo "server is not yet serving the verified bundle bytes. Restart the" >&2
+    echo "stack (or call the UpdateApps action), then re-run VERIFY_ONLY=1." >&2
     exit 5
   fi
   sleep 3

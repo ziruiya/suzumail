@@ -134,28 +134,42 @@ def start_verification(
         identity = get_identity(conn, identity_id)
         if identity is None:
             raise ValueError("恢复身份不存在")
-        # GPT 全审 M1-38：冷却按**规范化邮箱全局**判定，不按
-        # identity 行——同一邮箱在不同 customer/session 下是多个
-        # identity，只按 identity 冷却时换会话即可绕过 60 秒冷却
-        # 反复触发验证信。签发入口（旧端点/登记/预验证/横幅重发/
-        # 开通触发）全部汇流本函数，在此一处收口即全覆盖。
-        # 作用域限定：只对**未消费**的最近令牌生效。滥用形态是
-        # 令牌无人消费时反复签发骚扰邮箱；最近令牌已被消费＝邮
-        # 箱持有者刚刚证明了控制权，新签发是新的正当流程（如同
-        # 一邮箱连续购买第二单），不冷却——否则同邮箱多单在
-        # 60 秒内第二单的开通触发会被误伤（SALES-02 既有夹具
-        # make_paid_order 同邮箱双单同刻签发即此形态）。
-        last = conn.execute(
-            "SELECT t.created_at, t.consumed_at FROM verification_tokens t "
-            "JOIN recovery_identities r ON r.id = t.recovery_identity_id "
-            "WHERE r.email=? AND t.purpose=? "
-            "ORDER BY t.created_at DESC LIMIT 1",
-            (identity["email"], PURPOSE_RECOVERY_VERIFY),
-        ).fetchone()
-        if last is not None and last["consumed_at"] is None:
-            age = (now - parse_iso(last["created_at"])).total_seconds()
-            if age < RESEND_COOLDOWN_SECONDS:
-                raise CooldownError("验证邮件发送过于频繁，请稍后再试")
+        # GPT 全审 M1-38（R2 返工 A01）：冷却**双层并存**，任一
+        # 层命中即拒绝——
+        #   ① identity 级：本 identity 最近一枚**未消费**令牌在冷
+        #      却内 → 拒绝（原有独立保护，R1 曾被邮箱级单条查询
+        #      替换：全局最新令牌若属另一 identity 且已消费，会
+        #      掩盖本 identity 尚在冷却内的未消费令牌，使其被新
+        #      签发提前作废——GPT 终审实证此独立性破坏）；
+        #   ② 邮箱级：同一规范化邮箱（跨 identity）最近一枚未消
+        #      费令牌在冷却内 → 拒绝（防换会话/换 identity 绕过）。
+        # 两层排序均为 created_at DESC, id DESC——id 是 uuid hex，
+        # 构成稳定次级键，相同 created_at 下结果确定。
+        # 已消费豁免口径（GPT 已 APPROVED）：只看未消费令牌——
+        # 令牌已被消费＝邮箱持有者刚证明控制权，新签发是正当新
+        # 流程（同邮箱连续购买第二单），不冷却；两层同此口径。
+        for scope_sql, scope_params in (
+            (
+                "t.recovery_identity_id=?",
+                (identity_id,),
+            ),
+            (
+                "r.email=?",
+                (identity["email"],),
+            ),
+        ):
+            last = conn.execute(
+                "SELECT t.created_at FROM verification_tokens t "
+                "JOIN recovery_identities r ON r.id = t.recovery_identity_id "
+                f"WHERE {scope_sql} AND t.purpose=? "
+                "AND t.consumed_at IS NULL "
+                "ORDER BY t.created_at DESC, t.id DESC LIMIT 1",
+                (*scope_params, PURPOSE_RECOVERY_VERIFY),
+            ).fetchone()
+            if last is not None:
+                age = (now - parse_iso(last["created_at"])).total_seconds()
+                if age < RESEND_COOLDOWN_SECONDS:
+                    raise CooldownError("验证邮件发送过于频繁，请稍后再试")
         old = conn.execute(
             "SELECT id FROM verification_tokens WHERE recovery_identity_id=? "
             "AND purpose=? AND consumed_at IS NULL",
@@ -273,6 +287,55 @@ def marker_status(
     if parse_iso(row["expires_at"]) <= now:
         return {"state": "expired", "email": email}
     return {"state": "pending", "email": email}
+
+
+def marker_delivery_recipient(
+    conn: sqlite3.Connection, marker_id: str
+) -> str | None:
+    """标记句柄的可信投递记录：该令牌的 RECOVERY_VERIFY_INBOX
+    标记信实际投递到的邮箱地址（服务端在签发时写入 outbox 的
+    recipient，是投递路径留痕，不是邮件内容自述）。
+
+    GPT 全审 M6-4（R2 返工 A03）：横幅发现的标记信，其 From 与
+    主题都是邮件内容属性、可被任意来信伪造，不能证明标记真
+    实性与目标账户归属。归属判断改由服务端以本投递记录为准：
+    句柄确实由系统签发、且确实投递进了声称的那个账户邮箱，
+    才承认绑定。无投递记录（令牌从未生成标记信）返回 None。
+    """
+    row = conn.execute(
+        "SELECT recipient FROM notification_outbox WHERE "
+        "token_id=? AND kind='RECOVERY_VERIFY_INBOX' "
+        "ORDER BY created_at DESC, id DESC LIMIT 1",
+        (marker_id,),
+    ).fetchone()
+    return row["recipient"] if row is not None else None
+
+
+def marker_belongs_to_account(
+    conn: sqlite3.Connection, marker_id: str, account_email: str
+) -> bool:
+    """句柄与账户邮箱的服务端归属核验（A03）：投递记录存在且
+    recipient 与声称账户一致（规范化比较）才为真。"""
+    recipient = marker_delivery_recipient(conn, marker_id)
+    if recipient is None or not account_email:
+        return False
+    return recipient.strip().lower() == account_email.strip().lower()
+
+
+def marker_status_for_account(
+    conn: sqlite3.Connection,
+    marker_id: str,
+    account_email: str | None,
+    now: datetime,
+) -> dict:
+    """横幅状态查询（A03 归属核验版）：调用方声称「在该账户邮
+    箱里发现此句柄」时，先核验可信投递记录；归属不符一律回
+    invalid（不泄露真实状态）。未声称账户（内部/旧调用）时退
+    回普通 marker_status 语义。"""
+    if account_email:
+        if not marker_belongs_to_account(conn, marker_id, account_email):
+            return {"state": "invalid"}
+    return marker_status(conn, marker_id, now)
 
 
 def confirm_verification(

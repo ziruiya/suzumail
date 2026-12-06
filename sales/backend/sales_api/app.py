@@ -626,8 +626,13 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
-            return verification_mod.marker_status(
-                conn, _s(body, "marker_id", max_len=64), _now()
+            # A03：横幅附带发现账户邮箱时，服务端以可信投递记录
+            # 核验句柄归属后再回状态（不符即 invalid）。
+            return verification_mod.marker_status_for_account(
+                conn,
+                _s(body, "marker_id", max_len=64),
+                _s(body, "account_email", max_len=320) or None,
+                _now(),
             )
 
         return _run(request, fn)
@@ -641,7 +646,10 @@ def create_app(
 
         def fn(conn, session):
             return sf.resend_recovery_confirmation(
-                conn, _s(body, "marker_id", max_len=64), _now()
+                conn,
+                _s(body, "marker_id", max_len=64),
+                _now(),
+                account_email=_s(body, "account_email", max_len=320) or None,
             )
 
         return _run(request, fn)

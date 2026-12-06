@@ -309,11 +309,25 @@ def register_recovery_email(
 
 
 def resend_recovery_confirmation(
-    conn: sqlite3.Connection, marker_id: str, now: datetime
+    conn: sqlite3.Connection,
+    marker_id: str,
+    now: datetime,
+    *,
+    account_email: str | None = None,
 ) -> dict:
     """横幅「重新发送」：按标记句柄（非凭据）定位身份，重签令牌——
     新令牌只发恢复邮箱，新标记信（新句柄）发新邮箱。已确认则直接
-    回 confirmed。冷却中抛 ERR_STATE（横幅按「稍后再试」提示）。"""
+    回 confirmed。冷却中抛 ERR_STATE（横幅按「稍后再试」提示）。
+
+    A03（GPT 全审 M6-4）：横幅声称的发现账户 account_email 给定
+    时，先以服务端可信投递记录核验句柄归属（verification.
+    marker_belongs_to_account），不符按句柄无效同口径拒绝——
+    伪造标记信（同 From/同主题/抄来的句柄）在错误账户里触发
+    不了重发。"""
+    if account_email and not verification_mod.marker_belongs_to_account(
+        conn, marker_id, account_email
+    ):
+        raise StorefrontError(ERR_STATE)
     identity = verification_mod.identity_for_marker(conn, marker_id)
     if identity is None:
         raise StorefrontError(ERR_STATE)
