@@ -584,13 +584,37 @@ def create_app(
     @app.post("/api/v1/sales/recovery-identities")
     async def register_recovery(request: Request) -> JSONResponse:
         """恢复邮箱登记（2026-12-06 改令）：购买时只登记不验证，
-        结账以此取得 recovery_identity_id；验证在开通后完成。"""
+        结账以此取得 recovery_identity_id；验证在开通后完成。
+
+        R6/M-03 例外：gate=test 时为授权名单主体开预验证入口——
+        登记即签发验证令牌（仅名单内邮箱、仅 test 模式），使测试
+        主体能先经邮件链接完成验证再走通 gate 建单。open 模式与
+        名单外一律不签发，普通消费者的购买前验证不恢复。"""
         body = await _json_body(request)
 
         def fn(conn, session):
-            return sf.register_recovery_email(
+            result = sf.register_recovery_email(
                 conn, session, _s(body, "email", max_len=320), _now()
             )
+            result["verification_issued"] = False
+            if gate_mode == "test" and not result["verified"]:
+                identity = verification_mod.get_identity(
+                    conn, result["identity_id"]
+                )
+                if (
+                    identity is not None
+                    and identity["email"].strip().lower() in _test_subjects
+                ):
+                    try:
+                        verification_mod.start_verification(
+                            conn, result["identity_id"], _now()
+                        )
+                    except verification_mod.CooldownError:
+                        # 冷却内已有在途令牌，其邮件已发出，按已
+                        # 签发口径返回（主体点那封信即可）。
+                        pass
+                    result["verification_issued"] = True
+            return result
 
         return _run(request, fn)
 

@@ -54,6 +54,7 @@ export default {
   "checkout.verifySent": "認証メールを送信しました。復旧用メールアドレスのリンクを開いて認証してください。",
   "checkout.verified": "認証済み",
   "checkout.recoveryRequired": "復旧用メールアドレスを入力し、認証を完了してください",
+  "checkout.preverifySent": "確認メールを復旧用メールアドレスへ送信しました。そのメールを開いてリンクから確認を完了してから、このページに戻ってもう一度購入手続きを送信してください。",
   "checkout.terms": "契約の確認",
   "checkout.termsAgree": "利用規約・プライバシーポリシー・返金ポリシーを読み、同意します。",
   "checkout.smallPrint": "更新しない場合、30日後にデータが削除され、アドレスが再販売されます。",

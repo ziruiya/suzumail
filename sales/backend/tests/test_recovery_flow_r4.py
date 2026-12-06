@@ -491,3 +491,77 @@ def test_gate_test_mode_requires_verified_allowlisted_identity(stack):
     resp = try_order("gatethree", other_id)
     assert resp.status_code == 503, resp.text
     assert resp.json()["error"] == sf.ERR_SALES_CLOSED
+
+
+def test_gate_test_mode_preverify_entry_for_allowlisted_subject(stack):
+    # R6/M-03：gate=test 时名单主体登记即签发验证令牌，可经邮件
+    # 链接（确认端点）真实完成验证后建单，全程不碰 DB 直改；
+    # 名单外不签发；open 模式登记永不签发（消费者口径不变）。
+    gated_app = create_app(
+        stack["db_path"],
+        PaymentConfig(pid=PID, key=KEY, api_base="https://pay.invalid/"),
+        mock_gateway=True,
+        admission_provider=_admission_provider,
+        password_changer=stack["stalwart"].set_password_hash,
+        cookie_secure=False,
+        commerce_gate="test",
+        test_subject_emails=["buyer@example.com"],
+    )
+    client = TestClient(gated_app)
+
+    def try_order(name, identity_id):
+        return client.post(
+            "/api/v1/sales/orders",
+            json={
+                "name": name, "term_code": "month", "password": PASSWORD,
+                "password_confirm": PASSWORD,
+                "recovery_identity_id": identity_id,
+                "idempotency_key": f"idem-pre-{name}",
+                "terms_accepted": True,
+            },
+        )
+
+    # 名单内登记 → 签发验证令牌（预验证入口）
+    resp = client.post(
+        "/api/v1/sales/recovery-identities",
+        json={"email": "buyer@example.com"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verified"] is False
+    assert resp.json()["verification_issued"] is True
+    identity_id = resp.json()["identity_id"]
+    rows = _outbox_rows(stack, "RECOVERY_VERIFY")
+    assert len(rows) == 1 and rows[0]["recipient"] == "buyer@example.com"
+    token = json.loads(rows[0]["payload_json"])["token"]
+
+    # 未验证仍被 gate 拦下
+    resp = try_order("prefirst", identity_id)
+    assert resp.status_code == 503, resp.text
+
+    # 经邮件链接完成验证（确认端点＝落点页背后的动作）
+    resp = client.post(
+        "/api/v1/sales/recovery-verifications/confirm", json={"token": token}
+    )
+    assert resp.status_code == 200, resp.text
+
+    # 验证后建单放行——死锁解除
+    resp = try_order("presecond", identity_id)
+    assert resp.status_code == 200, resp.text
+
+    # 名单外登记 → 不签发
+    resp = client.post(
+        "/api/v1/sales/recovery-identities",
+        json={"email": "other@example.com"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verification_issued"] is False
+    assert len(_outbox_rows(stack, "RECOVERY_VERIFY")) == 1
+
+    # open 模式登记 → 永不签发（普通消费者购买前验证不恢复）
+    resp = stack["client"].post(
+        "/api/v1/sales/recovery-identities",
+        json={"email": "openbuyer@example.com"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verification_issued"] is False
+    assert len(_outbox_rows(stack, "RECOVERY_VERIFY")) == 1

@@ -54,6 +54,7 @@ export default {
   "checkout.verifySent": "Verification email sent. Open the link in your recovery inbox to confirm.",
   "checkout.verified": "Verified",
   "checkout.recoveryRequired": "Enter a recovery email and complete verification first",
+  "checkout.preverifySent": "A verification e-mail was sent to your recovery address. Open it and follow the link to complete verification, then return to this page and submit your purchase again.",
   "checkout.terms": "Agreement",
   "checkout.termsAgree": "I have read and agree to the Terms of Service, Privacy Policy and Refund Policy.",
   "checkout.smallPrint": "If you do not renew, your data will be deleted and the address resold 30 days after expiry.",

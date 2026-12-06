@@ -54,6 +54,7 @@ export default {
   "checkout.verifySent": "验证邮件已发送，请到恢复邮箱点击链接完成验证。",
   "checkout.verified": "已验证",
   "checkout.recoveryRequired": "请先填写恢复邮箱并完成验证",
+  "checkout.preverifySent": "验证邮件已发送到您的恢复邮箱。请先打开那封邮件、点击链接完成验证，然后回到本页再次提交购买。",
   "checkout.terms": "合同确认",
   "checkout.termsAgree": "我已阅读并同意《服务条款》《隐私政策》与《退款政策》。",
   "checkout.smallPrint": "如果不续费，30天后会被清空数据，并且被重新售卖。",

@@ -31,6 +31,7 @@ export default function Checkout() {
   const [agreed, setAgreed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState("");
+  const [preverifySent, setPreverifySent] = useState(false);
   const [preclaim, setPreclaim] = useState(null);
   const remain = useCountdown(preclaim?.expires_at || null);
 
@@ -120,6 +121,13 @@ export default function Checkout() {
       // 先登记恢复邮箱（只登记不验证），再以其 identity 建单。
       const reg = await api.registerRecovery(recoveryEmail.trim());
       setIdentityId(reg.identity_id);
+      if (reg.verification_issued) {
+        // gate=test 授权测试主体预验证（R6/M-03）：验证信已发到
+        // 名单邮箱，先经邮件链接完成验证再回来提交建单。
+        setPreverifySent(true);
+        setSubmitting(false);
+        return;
+      }
       const order = await api.createOrder({
         name,
         term_code: termCode,
@@ -285,6 +293,9 @@ export default function Checkout() {
               <p className="small-print">{t("checkout.smallPrint")}</p>
             </section>
 
+            {preverifySent ? (
+              <div className="notice success">{t("checkout.preverifySent")}</div>
+            ) : null}
             {formError ? <div className="notice danger">{formError}</div> : null}
           </div>
 
