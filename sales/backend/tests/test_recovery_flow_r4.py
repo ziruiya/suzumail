@@ -188,7 +188,7 @@ def test_full_chain_unverified_until_banner_confirm(stack):
     marker_id = inbox_rows[0]["token_id"]
     # 横幅状态（按句柄）：pending
     resp = client.post(
-        "/api/v1/sales/recovery-banner/status", json={"marker_id": marker_id}
+        "/api/v1/sales/recovery-banner/status", json={"marker_id": marker_id, "account_email": "sakura@nopei.com"}
     )
     assert resp.status_code == 200, resp.text
     assert resp.json() == {"state": "pending", "email": "buyer@example.com"}
@@ -210,7 +210,7 @@ def test_full_chain_unverified_until_banner_confirm(stack):
     )
     assert resp.status_code == 409, resp.text
     resp = client.post(
-        "/api/v1/sales/recovery-banner/status", json={"marker_id": marker_id}
+        "/api/v1/sales/recovery-banner/status", json={"marker_id": marker_id, "account_email": "sakura@nopei.com"}
     )
     assert resp.json()["state"] == "pending"
 
@@ -226,7 +226,7 @@ def test_full_chain_unverified_until_banner_confirm(stack):
     # 状态转 confirmed；找回恢复可用（把未确认那次请求记的限流
     # 事件拨过 60 秒重发冷却，模拟用户稍后再来找回）
     resp = client.post(
-        "/api/v1/sales/recovery-banner/status", json={"marker_id": marker_id}
+        "/api/v1/sales/recovery-banner/status", json={"marker_id": marker_id, "account_email": "sakura@nopei.com"}
     )
     assert resp.json()["state"] == "confirmed"
     conn = _conn(stack)
@@ -291,11 +291,11 @@ def test_banner_resend_after_expiry(stack):
         conn.close()
     client = stack["client"]
     resp = client.post(
-        "/api/v1/sales/recovery-banner/status", json={"marker_id": old_marker}
+        "/api/v1/sales/recovery-banner/status", json={"marker_id": old_marker, "account_email": "sakura@nopei.com"}
     )
     assert resp.json()["state"] == "expired"
     resp = client.post(
-        "/api/v1/sales/recovery-banner/resend", json={"marker_id": old_marker}
+        "/api/v1/sales/recovery-banner/resend", json={"marker_id": old_marker, "account_email": "sakura@nopei.com"}
     )
     assert resp.status_code == 200, resp.text
     assert resp.json()["state"] == "pending"
@@ -309,17 +309,17 @@ def test_banner_resend_after_expiry(stack):
     assert new_marker != old_marker
     assert "token" not in json.loads(new_inbox[-1]["payload_json"])
     resp = client.post(
-        "/api/v1/sales/recovery-banner/status", json={"marker_id": new_marker}
+        "/api/v1/sales/recovery-banner/status", json={"marker_id": new_marker, "account_email": "sakura@nopei.com"}
     )
     assert resp.json()["state"] == "pending"
     # 旧句柄已作废 → invalid
     resp = client.post(
-        "/api/v1/sales/recovery-banner/status", json={"marker_id": old_marker}
+        "/api/v1/sales/recovery-banner/status", json={"marker_id": old_marker, "account_email": "sakura@nopei.com"}
     )
     assert resp.json()["state"] == "invalid"
     # 无效句柄重发 → 409 STATE
     resp = client.post(
-        "/api/v1/sales/recovery-banner/resend", json={"marker_id": "garbage"}
+        "/api/v1/sales/recovery-banner/resend", json={"marker_id": "garbage", "account_email": "sakura@nopei.com"}
     )
     assert resp.status_code == 409
 

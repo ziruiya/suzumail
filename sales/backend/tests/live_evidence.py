@@ -13,7 +13,9 @@ L7 他人账户不覆盖；L8 配额写读回。收尾删除全部 s2* 探针并
 
 from __future__ import annotations
 
+import hashlib
 import imaplib
+import json
 import os
 import ssl
 import sys
@@ -168,6 +170,18 @@ CLIENT = StalwartClient()
 #      件跨运行保留，起点清理据此回收上轮残留）；删除前再核
 #      对象现名与登记名、domainId 与登记域一致——固定名称只作
 #      这道附加校验，绝不单独构成删除授权。
+#
+# R3 返工（A09-R2）三处 fail-closed 收紧：
+#   4. 生产域查询只认**权威不存在**（域名全量清单成功取回且其
+#      中确无生产域）才放行；连接失败、权限不足、方法错误、解
+#      析失败等一切不确定结果一律拒绝——不再「异常即不存在」。
+#   5. 登记绑定**经核验的实例身份**（授权通过后由目标服务器的
+#      域名映射＋连接端点＋测试域指纹构成）：登记文件与每条登
+#      记都带 instanceId，清理时与当前实例不符即整体拒绝，跨
+#      实例同 ID/同名/同 domainId 不得误授权删除。
+#   6. 邮件列表删除必须核验成功（set 应答 destroyed 成员，或
+#      权威读回确认已不存在）才销记；notDestroyed/方法错误时
+#      登记保留待查，绝不先销记后丢授权。
 PRODUCTION_DOMAIN = "nopei.com"
 REGISTRY_PATH = Path(
     os.environ.get(
@@ -179,36 +193,88 @@ REGISTRY_PATH = Path(
 
 def _load_registry() -> dict:
     try:
-        import json
-
         data = json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
         if isinstance(data, dict):
             data.setdefault("accounts", {})
             data.setdefault("lists", {})
+            data.setdefault("instanceId", None)
             return data
     except Exception:  # noqa: BLE001 — 登记缺失/损坏＝无授权对象
         pass
-    return {"accounts": {}, "lists": {}}
+    return {"accounts": {}, "lists": {}, "instanceId": None}
 
 
 def _save_registry(reg: dict) -> None:
-    import json
-
     REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = REGISTRY_PATH.with_suffix(".tmp")
     tmp.write_text(json.dumps(reg, indent=1, sort_keys=True), encoding="utf-8")
     tmp.replace(REGISTRY_PATH)
 
 
+_INSTANCE_ID: str | None = None
+
+
+def _instance_identity() -> str:
+    """经核验的目标测试实例身份指纹（A09-R2）。
+
+    在正向授权与生产域权威不存在都通过后，由目标服务器**实际
+    域名映射**（权威全量读回）、连接端点与测试域构成。声明的
+    测试域名本身不是实例身份：两个实例可以同名同域，映射/端点
+    不同即不同实例。结果进程内缓存（实例在单次运行内不变）。
+    """
+    global _INSTANCE_ID
+    if _INSTANCE_ID is not None:
+        return _INSTANCE_ID
+    domain_names = getattr(CLIENT, "domain_names", None)
+    if callable(domain_names):
+        domains = domain_names(refresh=True)
+        mapping = sorted(
+            (str(k), str(v).lower()) for k, v in domains.items()
+        )
+    else:
+        # 客户端无全量映射接口时退到测试域的权威 ID（仍是服务
+        # 器侧状态，非调用方自述）。
+        mapping = [(CLIENT.domain_id_for(DOMAIN), DOMAIN.lower())]
+    payload = json.dumps(
+        {
+            "api_url": os.environ.get("SALES_STALWART_API_URL", ""),
+            "domain": DOMAIN,
+            "domains": mapping,
+        },
+        sort_keys=True,
+    )
+    _INSTANCE_ID = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return _INSTANCE_ID
+
+
 def _register(kind: str, obj_id: str, name: str, domain_id: str) -> None:
-    """对象创建成功后立即持久登记其 ID——清理的唯一授权来源。"""
+    """对象创建成功后立即持久登记其 ID——清理的唯一授权来源。
+
+    登记同时绑定当前经核验的实例身份（A09-R2）：登记文件已有
+    其他实例的绑定时拒绝写入，绝不让本实例的登记混入他实例
+    的授权集（反之亦然，见 cleanup 的实例核验）。
+    """
+    identity = _authorize_test_instance()
     reg = _load_registry()
-    reg[kind][obj_id] = {"name": name, "domainId": domain_id}
+    bound = reg.get("instanceId")
+    if bound is None:
+        reg["instanceId"] = identity
+    elif bound != identity:
+        raise SystemExit(
+            "live_evidence registry is bound to a different instance; "
+            "refusing to register objects into it"
+        )
+    reg[kind][obj_id] = {
+        "name": name, "domainId": domain_id, "instanceId": identity,
+    }
     _save_registry(reg)
 
 
-def _authorize_test_instance() -> None:
-    """正向授权＋生产硬拒（A09）。任一层不过即 SystemExit。"""
+def _authorize_test_instance() -> str:
+    """正向授权＋生产硬拒（A09/A09-R2）。任一层不过即 SystemExit。
+
+    返回经核验的实例身份指纹（供登记绑定与清理核验）。
+    """
     declared = os.environ.get("SALES_LIVE_TEST_INSTANCE", "")
     if declared != DOMAIN:
         raise SystemExit(
@@ -224,26 +290,75 @@ def _authorize_test_instance() -> None:
         )
     # 服务器状态层：目标服务器实际托管生产域 → 无论连接字符串
     # 如何伪装（IP/localhost/代理）都拒绝。
+    # A09-R2 fail-closed：只有**权威不存在**（全量域名清单成功
+    # 取回、其中确无生产域——客户端以「域名不存在」这一唯一结
+    # 论性错误表达）才放行；连接/权限/方法/解析等一切不确定异
+    # 常一律拒绝，绝不把查询失败解释成生产域不存在。
     try:
         CLIENT.domain_id_for(PRODUCTION_DOMAIN)
-    except Exception:  # noqa: BLE001 — 域不存在＝非生产服务器
-        return
+    except Exception as exc:  # noqa: BLE001 — 须逐字核对结论性错误
+        if str(exc) == f"域名不存在：{PRODUCTION_DOMAIN}":
+            return _instance_identity()
+        raise SystemExit(
+            "live_evidence refuses: production-domain query did not "
+            f"authoritatively establish absence ({type(exc).__name__}: "
+            f"{exc}); failing closed"
+        ) from exc
     raise SystemExit(
         "live_evidence refuses: target server actually hosts the "
         f"production domain {PRODUCTION_DOMAIN}"
     )
 
 
+def _list_destroy_confirmed(res, obj_id: str) -> bool:
+    """列表删除成功核验（A09-R2）：set 应答 destroyed 成员命中才
+    算成功；notDestroyed 命中即失败；应答未明示时以权威读回
+    （对象已不存在）为准。读回异常向上抛，由 cleanup  fail-
+    closed 处理（不销记）。"""
+    args = None
+    if isinstance(res, list):
+        for entry in res:
+            if entry and entry[0] == "x:MailingList/set":
+                args = entry[1]
+    elif isinstance(res, dict):
+        args = res
+    if isinstance(args, dict):
+        if obj_id in (args.get("destroyed") or []):
+            return True
+        if obj_id in (args.get("notDestroyed") or {}):
+            return False
+    return obj_id not in {
+        str(lst.get("id")) for lst in CLIENT.list_mailing_lists()
+    }
+
+
 def cleanup() -> None:
     """只删创建登记中的对象 ID（名称/域仅作附加校验）并验基线。"""
-    _authorize_test_instance()
+    identity = _authorize_test_instance()
+    reg = _load_registry()
+    # A09-R2：登记必须属于**当前**经核验实例——登记文件绑定了
+    # 另一实例，或存有未绑定实例的旧登记（无 instanceId）时，
+    # 同 ID/同名/同 domainId 也可能是另一实例的对象，整体拒绝
+    # 清理、登记原样保留，绝不跨实例误授权。
+    bound = reg.get("instanceId")
+    has_entries = bool(reg["accounts"] or reg["lists"])
+    if has_entries and bound != identity:
+        report(
+            "CLEANUP registry instance mismatch (kept)", False,
+            "registry is not bound to the current verified instance; "
+            "refusing cross-instance cleanup",
+        )
+        return
     try:
-        reg = _load_registry()
         accounts = {str(a["id"]): a for a in CLIENT.list_accounts()}
         for obj_id, meta in list(reg["accounts"].items()):
             acct = accounts.get(obj_id)
             if acct is None:
                 reg["accounts"].pop(obj_id, None)
+                continue
+            if meta.get("instanceId") not in (None, identity):
+                report("CLEANUP registry mismatch (kept)", False,
+                       f"account {obj_id} bound to another instance")
                 continue
             if str(acct.get("name", "")) != meta["name"] or str(
                 acct.get("domainId", "")
@@ -260,15 +375,26 @@ def cleanup() -> None:
             if lst is None:
                 reg["lists"].pop(obj_id, None)
                 continue
+            if meta.get("instanceId") not in (None, identity):
+                report("CLEANUP registry mismatch (kept)", False,
+                       f"list {obj_id} bound to another instance")
+                continue
             if str(lst.get("name", "")) != meta["name"] or str(
                 lst.get("domainId", "")
             ) != meta["domainId"]:
                 report("CLEANUP registry mismatch (kept)", False,
                        f"list {obj_id} name/domain changed")
                 continue
-            CLIENT.call(
+            res = CLIENT.call(
                 [["x:MailingList/set", {"destroy": [obj_id]}, "d"]]
             )
+            # A09-R2：删除必须核验成功才销记——notDestroyed/方法
+            # 错误/读回仍在时登记保留待查（方法错误由 CLIENT.call
+            # 抛错走下方 fail-closed 分支，同样不销记不落盘）。
+            if not _list_destroy_confirmed(res, obj_id):
+                report("CLEANUP list destroy not verified (kept)", False,
+                       f"list {obj_id} destroy not confirmed by server")
+                continue
             reg["lists"].pop(obj_id, None)
         _save_registry(reg)
     except Exception as exc:  # noqa: BLE001

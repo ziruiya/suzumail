@@ -112,6 +112,7 @@ function makeWorld() {
     storage,
     timers,
     salesCalls: [], // {path, body}
+    jmapCalls: [], // method names, incl. deferred-leg calls (R3 计数用)
     statusByMarker: new Map(), // markerId -> state obj | "hang-body"
     resendImpl: null, // (body) -> Promise<{status, data}>
     jmapImpl: null, // (method, args) -> response args obj (throw = transport fail)
@@ -202,6 +203,7 @@ function makeWorld() {
     if (String(url).includes("/api/account/stalwart/jmap")) {
       const payload = JSON.parse(opts.body);
       const [method, args, tag] = payload.methodCalls[0];
+      world.jmapCalls.push(method);
       if (method === "Email/query" && world.deferredJmap) {
         return world.deferredJmap.then((resp) => ({
           ok: true,
@@ -520,4 +522,184 @@ const M2 = "b".repeat(32);
   ok("A03 状态请求附带账户邮箱，服务端 invalid 不绑定");
 }
 
-console.log(`\n${passed}/8 banner R2 negative tests passed`);
+/* ---------------- T9: A02-R2 首次发现期（未绑定）登出 ---------- */
+{
+  const w = makeWorld();
+  w.setAccounts([{ email: "acc-a@p0.local", jmap: "A" }]);
+  let resolveQuery;
+  w.deferredJmap = new Promise((r) => (resolveQuery = r));
+  w.statusByMarker.set(M1, { state: "pending", email: "a-rec@example.com" });
+  w.statusByMarker.set(M2, { state: "pending", email: "b-rec@example.com" });
+  w.run();
+  await flush(); // 首次发现已发出、尚未绑定（accountId 为 null）
+  // 登出：候选清空——R2 旧实现因 accountId 为 null 不递增 gen。
+  w.setAccounts([]);
+  w.fireStorage("account-registry");
+  await flush();
+  assert.equal(w.bannerEl(), null);
+  // 另一账户 B 登录并开始发现（新代际）
+  w.setAccounts([{ email: "acc-b@p0.local", jmap: "B" }]);
+  w.deferredJmap = null;
+  w.jmapImpl = jmapFromMails({
+    A: [{ id: "m1", marker: M1 }],
+    B: [{ id: "m2", marker: M2 }],
+  });
+  w.fireStorage("account-registry");
+  await flush();
+  // A 的迟到结果此时才到达
+  resolveQuery({ methodResponses: [["Email/query", { ids: ["m1"] }, "q"]] });
+  await flush();
+  const banner = w.bannerEl();
+  assert.ok(banner, "B 的横幅应正常显示");
+  assert.ok(
+    banner.textContent.includes("b-rec@example.com"),
+    "横幅必须是 B 的，实际：" + banner.textContent
+  );
+  assert.ok(
+    !banner.textContent.includes("a-rec@example.com"),
+    "首次发现期登出的迟到结果不得复活/污染新代际"
+  );
+  ok("A02-R2 未绑定首次发现期登出，迟到结果被失效、新账户正常");
+}
+
+/* ---------------- T10: A02-R2 旧请求不得释放新代际单飞 ---------- */
+{
+  const w = makeWorld();
+  w.setAccounts([{ email: "acc-a@p0.local", jmap: "A" }]);
+  let resolveOld;
+  w.deferredJmap = new Promise((r) => (resolveOld = r));
+  w.statusByMarker.set(M1, { state: "pending", email: "a-rec@example.com" });
+  w.statusByMarker.set(M2, { state: "pending", email: "b-rec@example.com" });
+  w.run();
+  await flush(); // op1（A）飞行中
+  w.setAccounts([]);
+  w.fireStorage("account-registry"); // 登出失效 op1
+  // B 登录：op2 开始，同样挂起
+  let resolveNew;
+  const newDeferred = new Promise((r) => (resolveNew = r));
+  w.setAccounts([{ email: "acc-b@p0.local", jmap: "B" }]);
+  w.deferredJmap = newDeferred;
+  w.jmapImpl = jmapFromMails({
+    A: [{ id: "m1", marker: M1 }],
+    B: [{ id: "m2", marker: M2 }],
+  });
+  w.fireStorage("account-registry");
+  await flush(); // op2（B）飞行中
+  const queriesBefore = w.jmapCalls.filter((m) => m === "Email/query").length;
+  // 旧请求 op1 迟到落地：不得清掉 op2 的 discovering 单飞
+  resolveOld({ methodResponses: [["Email/query", { ids: ["m1"] }, "q"]] });
+  await flush();
+  w.fireTimers(15000); // 周期轮询到达：op2 仍在飞，不得再发新发现
+  await flush();
+  const queriesAfter = w.jmapCalls.filter((m) => m === "Email/query").length;
+  assert.equal(
+    queriesAfter,
+    queriesBefore,
+    "旧请求释放单飞后轮询不得重复发起发现（query 数不变）"
+  );
+  resolveNew({ methodResponses: [["Email/query", { ids: ["m2"] }, "q"]] });
+  w.deferredJmap = null;
+  await flush();
+  assert.ok(
+    w.bannerEl() && w.bannerEl().textContent.includes("b-rec@example.com"),
+    "op2 落地后应显示 B 横幅"
+  );
+  ok("A02-R2 旧请求落地不清新代际单飞（令牌所有权）");
+}
+
+/* ---------------- T11: A04-R2 重发完成后旧发现不得覆盖后继 ------ */
+{
+  const w = makeWorld();
+  w.setAccounts([{ email: "acc-a@p0.local", jmap: "A" }]);
+  w.jmapImpl = jmapFromMails({ A: [{ id: "m1", marker: M1 }] });
+  w.statusByMarker.set(M1, { state: "pending", email: "rec@example.com" });
+  w.statusByMarker.set(M2, { state: "pending", email: "rec@example.com" });
+  w.resendImpl = async () => ({
+    status: 200,
+    data: { state: "pending", marker_id: M2, email: "rec@example.com" },
+  });
+  w.run();
+  await flush();
+  assert.ok(w.bannerEl(), "pending 横幅应出现");
+  // 先发起一轮发现并让它挂起（捕获重发前的 epoch）
+  let resolveQuery;
+  w.deferredJmap = new Promise((r) => (resolveQuery = r));
+  w.fireTimers(15000);
+  await flush();
+  // 重发完成：后继 M2 被采用并结算（phase 回到 pending）
+  w.bannerEl().findButton().click();
+  await flush();
+  // 旧发现此时才迟到落地（邮箱里仍只有旧标记 M1）
+  w.deferredJmap = null;
+  resolveQuery({ methodResponses: [["Email/query", { ids: ["m1"] }, "q"]] });
+  await flush();
+  // 再次点重发：请求体必须是后继 M2，不得被迟到旧发现覆盖回 M1
+  w.salesCalls.length = 0;
+  w.resendImpl = async () => ({ status: 200, data: { state: "confirmed" } });
+  w.bannerEl().findButton().click();
+  await flush();
+  const resendCall = w.salesCalls.find((c) => c.url.endsWith("/resend"));
+  assert.ok(resendCall, "应发出第二次重发");
+  assert.equal(
+    resendCall.body.marker_id,
+    M2,
+    "重发结算后迟到的旧发现不得覆盖 markerId（写入前 epoch 拒绝）"
+  );
+  ok("A04-R2 epoch 拒绝在写入前：结算后旧发现不覆盖后继");
+}
+
+/* ---------------- T12: A04-R2 兜底轮询超时后在途结果失效 -------- */
+{
+  const w = makeWorld();
+  w.setAccounts([{ email: "acc-a@p0.local", jmap: "A" }]);
+  w.jmapImpl = jmapFromMails({ A: [{ id: "m1", marker: M1 }] });
+  w.statusByMarker.set(M1, { state: "pending", email: "rec@example.com" });
+  w.statusByMarker.set(M2, { state: "pending", email: "rec@example.com" });
+  // 重发应答无后继 → 走兜底邮箱轮询
+  w.resendImpl = async () => ({ status: 200, data: { state: "pending" } });
+  w.run();
+  await flush();
+  w.bannerEl().findButton().click();
+  await flush();
+  // 第 1 轮轮询的 findMarkers 挂起（在途结果稍后才回来）
+  let resolvePoll;
+  w.deferredJmap = new Promise((r) => (resolvePoll = r));
+  w.fireTimers(5000);
+  await flush();
+  w.deferredJmap = null; // 后续轮次正常返回（邮箱里仍只有旧标记）
+  for (let i = 0; i < 12; i++) {
+    w.fireTimers(5000);
+    await flush();
+  }
+  // 已超时落终态（retry 文案＋可操作）
+  const timedOut = w.bannerEl();
+  assert.ok(timedOut, "超时后应有可操作横幅");
+  assert.ok(
+    timedOut.textContent.includes("请稍后再试"),
+    "超时应落 retry 终态，实际：" + timedOut.textContent
+  );
+  // 第 1 轮的在途结果现在才回来，带着「新标记」M2：必须被
+  // 超时递增的 epoch 拒绝，不得被采用为当前句柄。
+  w.jmapImpl = jmapFromMails({
+    A: [
+      { id: "m1", marker: M1 },
+      { id: "m2", marker: M2 },
+    ],
+  });
+  resolvePoll({ methodResponses: [["Email/query", { ids: ["m2"] }, "q"]] });
+  await flush();
+  w.salesCalls.length = 0;
+  w.resendImpl = async () => ({ status: 200, data: { state: "confirmed" } });
+  w.bannerEl().findButton().click();
+  await flush();
+  const resendCall = w.salesCalls.find((c) => c.url.endsWith("/resend"));
+  assert.ok(resendCall, "应发出重发");
+  assert.equal(
+    resendCall.body.marker_id,
+    M1,
+    "超时后在途轮询结果不得改写当前句柄（仍为 M1）"
+  );
+  ok("A04-R2 兜底轮询超时递增 epoch，在途旧结果失效");
+}
+
+console.log(`\n${passed} banner negative tests passed (R2 8 + R3 4)`);

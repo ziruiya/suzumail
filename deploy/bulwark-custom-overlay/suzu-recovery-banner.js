@@ -39,13 +39,26 @@
  *        踪（state.tracked），确认后接续下一账户；全部确认只进
  *        待机标记、候选集合签名变化即恢复发现，不再永久停轮询。
  *   A03 From/主题降为扫描预筛；真实性与账户归属由服务端按可
- *        信投递记录核验（状态/重发请求附带发现账户邮箱）。
+ *        信 outbox 登记（预定投递对象）核验（状态/重发请求附带发现账户邮箱）。
  *   A04 重发独立 epoch＋完整转移表（pending/expired/confirmed/
  *        invalid/unknown 均落终态或可操作态）；发现结果在重发
  *        期间不得覆盖服务端回传的权威后继。
  *   A05 fetchWithTimeout 的超时覆盖响应体读取与解析全程。
  *   A06 JMAP 应答校验方法名/调用标签/必要字段；主腿空且兜底
  *        失败＝UNKNOWN，不冒充权威空结果。
+ *
+ * 2026-12-07 GPT R2 复核 R3 返工（A02-R2/A04-R2）：
+ *   A02-R2 候选集合生命周期变化（包括 accountId 尚为 null 的首
+ *        次发现期）一律使旧发现失效：清空候选时无条件走失效路
+ *        径（不以已绑定为前提）；集合签名变化且有在途发现时先
+ *        递增 gen 使其失效。每轮发现持有独立操作令牌 discoverOp，
+ *        只有令牌持有者能清 discovering——旧请求不得释放新代际
+ *        的单飞；落地前除 gen 外还要按**当前**候选集合复核每条
+ *        结果的账户仍在场。
+ *   A04-R2 epoch 拒绝前移到一切状态写入之前：gen 或 resendEpoch
+ *        任一变化，迟到发现结果不得写 tracked/confirmedAccounts/
+ *        markerId。重发结算（settleResend）与兜底轮询超时在落终
+ *        态时递增 resendEpoch，使该操作剩余的在途结果全部失效。
  */
 (function () {
   "use strict";
@@ -77,7 +90,8 @@
     confirmedAccounts: {}, // 已确认账户集合（本会话内）：不再对其发现
     resendEpoch: 0, // R2/A04：重发操作代际，独立于 gen
     tracked: {}, // R2/A02：accountId → {markerId, email, state} 多账户独立跟踪
-    lastSignature: null, // 候选账户集合签名（发现新账户用）
+    discoverOp: null, // R3/A02：当前在途发现的操作令牌（对象身份即所有权）
+    lastSignature: "", // 候选账户集合签名（发现新账户用）
     allConfirmed: false, // 全部候选已确认时的低成本待机标记
   };
 
@@ -290,8 +304,8 @@
     // M6-4＋R2/A03：主题＋发件人匹配在这里**只是扫描预筛**（减
     // 少无谓的状态查询），不再构成真实性证明——From 与主题都是
     // 邮件内容属性、可伪造。标记真实性与目标账户归属由服务端
-    // 按可信投递记录核验（checkStatus 附带发现账户邮箱，服务
-    // 端以 outbox 的 RECOVERY_VERIFY_INBOX 投递记录为准回
+    // 按 outbox 登记核验（checkStatus 附带发现账户邮箱，服务
+    // 端以 outbox 的 RECOVERY_VERIFY_INBOX 登记的预定投递对象为准回
     // invalid/真实状态），横幅只认服务端裁决。
     var markers = [];
     (list || []).forEach(function (mail) {
@@ -370,7 +384,7 @@
 
   // M6-8：只有服务端 200 应答里的 state 才是权威（含 invalid）；
   // 非 200 与传输失败一律记 unknown，绝不冒充 invalid。
-  // A03：附带发现该句柄的账户邮箱，服务端据可信投递记录核验
+  // A03：附带发现该句柄的账户邮箱，服务端据 outbox 登记核验
   // 归属——伪造标记信（同 From/同主题/抄来的句柄）在错误账户
   // 里只会得到 invalid。
   function checkStatus(markerId, accountEmail) {
@@ -519,8 +533,18 @@
     state.accountId = null;
     state.phase = "idle";
     state.discovering = false;
+    state.discoverOp = null; // R3/A02：在途发现一并失效（令牌作废）
     clearResendTimer();
     hideBanner();
+  }
+
+  // R3/A02：仅使在途发现失效（gen 递增＋令牌作废＋释放其单飞），
+  // 不动当前绑定/跟踪——用于候选集合签名变化（账户增删/切换）时
+  // 正在飞行的旧集合发现：其结果不得落地，新集合的发现可立即接续。
+  function invalidateDiscovery() {
+    state.gen++;
+    state.discoverOp = null;
+    state.discovering = false;
   }
 
   function stop() {
@@ -607,6 +631,10 @@
   //   unknown   → showExpired(retry)（无权威答复，落可操作态）
   function settleResend(s, epoch, gen) {
     if (gen !== state.gen || epoch !== state.resendEpoch) return;
+    // R3/A04：结算即终结本操作——先递增 epoch，使本操作剩余的
+    // 在途结果（结算后才迟到的发现/状态应答）在落地前被 epoch
+    // 拒绝，不得覆盖刚结算出的状态与后继句柄。
+    state.resendEpoch++;
     if (s.email) state.email = s.email;
     if (s.state === "pending") {
       showPending();
@@ -647,6 +675,7 @@
           return;
         }
         if (r.status !== 200) {
+          state.resendEpoch++; // R3/A04：终态后在途旧结果失效
           showExpired(t.retry);
           return;
         }
@@ -677,6 +706,10 @@
           }
           if (tries > RESEND_MAX_TRIES) {
             clearResendTimer();
+            // R3/A04：超时落终态时递增 epoch——本轮询周期内仍在
+            // 飞行的 findMarkers/checkStatus 结果落地前将被拒绝，
+            // 不得在超时后改写 markerId。
+            state.resendEpoch++;
             showExpired(t.retry);
             return;
           }
@@ -706,6 +739,7 @@
       })
       .catch(function () {
         if (gen === state.gen && epoch === state.resendEpoch) {
+          state.resendEpoch++; // R3/A04：终态后在途旧结果失效
           showExpired(t.retry);
         }
       });
@@ -749,8 +783,21 @@
     // 迟到结果能通过 gen 校验让旧横幅复活。现顺序：先处置登出
     // /绑定消失/确认登记过期，再决定要不要单飞返回。
     if (!candidates.length) {
-      // 无任何候选账户（已登出）：绑定若在，整体重置（M6-3）。
-      if (state.accountId) resetBinding();
+      // 无任何候选账户（已登出）：R3/A02——失效**不以已绑定为
+      // 前提**。首次发现期 accountId 尚为 null 时登出，旧实现因
+      // `if (state.accountId)` 跳过 resetBinding、gen 不变，迟到
+      // 结果能通过 gen 校验复活。现口径：只要有在途发现、既有
+      // 绑定/跟踪/确认登记，或候选集合刚由非空变空（签名非空），
+      // 一律走 resetBinding 使旧发现失效并递增 gen/epoch。
+      if (
+        state.discovering ||
+        state.accountId ||
+        state.lastSignature ||
+        Object.keys(state.tracked).length ||
+        Object.keys(state.confirmedAccounts).length
+      ) {
+        resetBinding();
+      }
       state.confirmedAccounts = {};
       state.tracked = {};
       state.allConfirmed = false;
@@ -758,6 +805,12 @@
       return;
     }
     var signature = candidateSignature(candidates);
+    // R3/A02：候选集合在发现飞行途中发生变化（签名与上轮不同
+    // 且仍有在途发现）→ 先使旧集合的发现失效（gen 递增＋令牌
+    // 作废），本轮按新集合重新发现；旧结果落地时 gen 已不符。
+    if (signature !== state.lastSignature && state.discovering) {
+      invalidateDiscovery();
+    }
     // 已确认登记按「在场」修剪：账户登出后其确认登记失效，重
     // 新登录须重新发现/确认（确认状态按账户＋会话管理，A02）。
     Object.keys(state.confirmedAccounts).forEach(function (id) {
@@ -794,6 +847,11 @@
     state.lastSignature = signature;
     if (state.discovering) return;
     state.discovering = true;
+    // R3/A02：本轮发现的操作令牌——落地/异常时只有令牌仍归本轮
+    // 才能清 discovering；旧请求（代际已被重置/失效）不得抢先清
+    // 掉新代际的单飞标记。
+    var op = {};
+    state.discoverOp = op;
     var gen = state.gen;
     var epoch = state.resendEpoch;
     // A02：多账户独立跟踪——逐个候选各自发现、各自登记，不再
@@ -812,11 +870,29 @@
     });
     chain
       .then(function () {
-        state.discovering = false;
-        // 落地前重验：代际未变、且（若在重发中）操作代际未变——
-        // 迟到的旧账户/旧操作结果一律不得落地（A02/A04）。
+        // R3/A02：只有令牌持有者能释放单飞——若本轮已被新代际
+        // 取代（discoverOp 已换/已清），旧请求连标记都不许动。
+        if (state.discoverOp === op) {
+          state.discoverOp = null;
+          state.discovering = false;
+        }
+        // R3/A04：**写入前**的真正 epoch 拒绝——gen 或 resendEpoch
+        // 任一已变（登出/集合变化/重发已开始或已结算），迟到结果
+        // 一律不得写 tracked/confirmedAccounts/markerId。旧实现先
+        // 写 tracked 再查 phase，重发完成后迟到的旧发现能把当前
+        // markerId 覆盖回旧句柄。
         if (gen !== state.gen) return;
+        if (epoch !== state.resendEpoch) return;
+        // R3/A02：落地前按**当前**候选集合复核——结果所属账户
+        // 已不在场（飞行途中登出/被移除）的条目逐条丢弃，不以
+        // 发起时的旧集合为准。
+        var currentIds = {};
+        candidateAccounts().forEach(function (c) {
+          currentIds[c.accountId] = true;
+        });
+        if (!Object.keys(currentIds).length) return;
         candidates.forEach(function (cand) {
+          if (!currentIds[cand.accountId]) return;
           var found = results[cand.accountId];
           if (!found) return;
           if (found.s.state === "confirmed") {
@@ -833,9 +909,6 @@
         maybeStopAll();
         // 重发进行中：发现结果只更新跟踪表，不得覆盖重发已采用
         // 的权威后继与当前横幅（A04）。
-        if (state.phase === "resending" && epoch === state.resendEpoch) {
-          return;
-        }
         if (state.phase === "resending") return;
         // 当前绑定仍有效（其跟踪状态未确认）→ 按其最新状态呈现。
         if (
@@ -858,7 +931,11 @@
         bindNextTracked();
       })
       .catch(function () {
-        state.discovering = false;
+        // R3/A02：异常释放同样只许令牌持有者（同落地段）。
+        if (state.discoverOp === op) {
+          state.discoverOp = null;
+          state.discovering = false;
+        }
       });
   }
 

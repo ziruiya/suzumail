@@ -626,12 +626,16 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
-            # A03：横幅附带发现账户邮箱时，服务端以可信投递记录
-            # 核验句柄归属后再回状态（不符即 invalid）。
+            # A03-R2：公开 HTTP 入口**强制**非空 account_email 并
+            # 核验归属——缺失/空串一律 invalid，绝不退回内部兼容
+            # 分支（R2 复核反例：省略该字段即可绕过归属核验）。
+            account_email = _s(body, "account_email", max_len=320)
+            if not account_email.strip():
+                return {"state": "invalid"}
             return verification_mod.marker_status_for_account(
                 conn,
                 _s(body, "marker_id", max_len=64),
-                _s(body, "account_email", max_len=320) or None,
+                account_email,
                 _now(),
             )
 
@@ -645,11 +649,16 @@ def create_app(
         body = await _json_body(request)
 
         def fn(conn, session):
+            # A03-R2：公开 HTTP 入口强制非空 account_email——缺失/
+            # 空串直接 STATE(409) 拒绝，不得进入内部兼容分支。
+            account_email = _s(body, "account_email", max_len=320)
+            if not account_email.strip():
+                raise sf.StorefrontError(sf.ERR_STATE)
             return sf.resend_recovery_confirmation(
                 conn,
                 _s(body, "marker_id", max_len=64),
                 _now(),
-                account_email=_s(body, "account_email", max_len=320) or None,
+                account_email=account_email,
             )
 
         return _run(request, fn)

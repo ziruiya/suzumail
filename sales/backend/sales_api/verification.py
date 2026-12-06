@@ -292,15 +292,21 @@ def marker_status(
 def marker_delivery_recipient(
     conn: sqlite3.Connection, marker_id: str
 ) -> str | None:
-    """标记句柄的可信投递记录：该令牌的 RECOVERY_VERIFY_INBOX
-    标记信实际投递到的邮箱地址（服务端在签发时写入 outbox 的
-    recipient，是投递路径留痕，不是邮件内容自述）。
+    """标记句柄的 outbox 登记：该令牌的 RECOVERY_VERIFY_INBOX
+    标记信在 outbox 中登记的**预定投递对象**（recipient，服务端
+    签发时写入）。
+
+    表述纪律（R3/A03-R2）：outbox 记录只证明服务端把该邮箱登记
+    为预定投递对象，**不证明邮件已成功送达，也不证明调用者已
+    登录该账户**——它不是送达证明、更不是账户身份认证；它只是
+    服务端自有登记（非邮件内容自述），可用于句柄与预定对象的
+    归属一致性核验。
 
     GPT 全审 M6-4（R2 返工 A03）：横幅发现的标记信，其 From 与
     主题都是邮件内容属性、可被任意来信伪造，不能证明标记真
-    实性与目标账户归属。归属判断改由服务端以本投递记录为准：
-    句柄确实由系统签发、且确实投递进了声称的那个账户邮箱，
-    才承认绑定。无投递记录（令牌从未生成标记信）返回 None。
+    实性与目标账户归属。归属判断改由服务端以本登记为准：句柄
+    确实由系统签发、且登记的预定投递对象与声称账户一致，才承
+    认绑定。无 outbox 登记（令牌从未生成标记信）返回 None。
     """
     row = conn.execute(
         "SELECT recipient FROM notification_outbox WHERE "
@@ -314,7 +320,7 @@ def marker_delivery_recipient(
 def marker_belongs_to_account(
     conn: sqlite3.Connection, marker_id: str, account_email: str
 ) -> bool:
-    """句柄与账户邮箱的服务端归属核验（A03）：投递记录存在且
+    """句柄与账户邮箱的服务端归属核验（A03）：outbox 登记存在且
     recipient 与声称账户一致（规范化比较）才为真。"""
     recipient = marker_delivery_recipient(conn, marker_id)
     if recipient is None or not account_email:
@@ -329,9 +335,12 @@ def marker_status_for_account(
     now: datetime,
 ) -> dict:
     """横幅状态查询（A03 归属核验版）：调用方声称「在该账户邮
-    箱里发现此句柄」时，先核验可信投递记录；归属不符一律回
-    invalid（不泄露真实状态）。未声称账户（内部/旧调用）时退
-    回普通 marker_status 语义。"""
+    箱里发现此句柄」时，先核验 outbox 登记的预定投递对象；归
+    属不符一律回 invalid（不泄露真实状态）。
+
+    兼容分支纪律（R3/A03-R2）：account_email=None 的旧语义仅供
+    内部调用保留，**公开 HTTP 路由不得进入此分支**——路由层已
+    强制非空 account_email（缺失/空串在路由层即拒绝）。"""
     if account_email:
         if not marker_belongs_to_account(conn, marker_id, account_email):
             return {"state": "invalid"}

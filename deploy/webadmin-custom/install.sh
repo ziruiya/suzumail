@@ -11,12 +11,19 @@
 #      .sha256 旁车文件）一致——**两者皆无即非零退出**（R2/A07：
 #      无可信预期摘要时不存在「警告后继续」）。RESOURCE_URL 必
 #      须是指向**同一批字节**的 file:// URL，且该批字节必须在
-#      **Stalwart 实际文件系统命名空间内**核验：URL 路径在宿主
-#      可见时直接核哈希；不可见时须给 STALWART_CONTAINER，在容
-#      器命名空间内 sha256sum 该路径（docker exec），并可再给
-#      RESOURCE_FILE＋docker inspect 挂载映射做独立旁证。仅声
-#      明一个宿主文件（RESOURCE_FILE）而无命名空间核验/挂载映
-#      射者一律拒绝——调用者自声明两条无关路径不构成绑定。
+#      **Stalwart 实际文件系统命名空间内**核验（R3/A07-R2）：
+#      部署模式二选一且必须明确——
+#      · 容器模式：只要指定了 STALWART_CONTAINER 即**优先且无
+#        条件**在该容器命名空间内 sha256sum URL 路径（docker
+#        exec）；宿主同名文件存在与否、字节对错一律不参与判
+#        断，不得短路容器核验。可再给 RESOURCE_FILE＋docker
+#        inspect 挂载映射做独立旁证。
+#      · 原生模式：须显式 DEPLOY_MODE=native 且 APP_BASE 为本机
+#        回环地址（服务器与本脚本同宿主，其文件系统即宿主文件
+#        系统——这是原生模式的部署约束）；不满足任一条件时，
+#        宿主文件存在不构成服务器命名空间证明，一律拒绝。
+#      仅声明一个宿主文件（RESOURCE_FILE）而无命名空间核验/挂
+#      载映射者一律拒绝——调用者自声明两条无关路径不构成绑定。
 #   2. 装配：x:Application/set 的应答必须不是方法 error、
 #      notUpdated 为空、且目标对象出现在 updated 中；随后按 id
 #      权威读回，resourceUrl/description 与目标值逐字一致才算数。
@@ -29,6 +36,8 @@
 #   ZIP=/path/webui.zip APP_BASE=http://127.0.0.1:19080 \
 #   RECOVERY_ADMIN='admin:<password>' ./install.sh
 #   VERIFY_ONLY=1 ... ./install.sh   # 只核验、不写入
+# 部署模式（A07-R2）：容器部署给 STALWART_CONTAINER=<容器名>；
+# 原生部署给 DEPLOY_MODE=native（且 APP_BASE 须为回环地址）。
 set -euo pipefail
 : "${ZIP:?set ZIP to the built webui.zip}"
 : "${APP_BASE:?set APP_BASE e.g. http://127.0.0.1:19080}"
@@ -60,17 +69,11 @@ case "$RESOURCE_URL" in
   *) echo "RESOURCE_URL must be a file:// URL bound to the verified zip" >&2; exit 1 ;;
 esac
 RESOURCE_PATH="${RESOURCE_URL#file://}"
-if [ -f "$RESOURCE_PATH" ]; then
-  # URL 路径在宿主文件系统直接可见：就地核哈希。
-  SERVED_SHA="$(sha256sum "$RESOURCE_PATH" | awk '{print $1}')"
-  if [ "$SERVED_SHA" != "$ACTUAL_SHA" ]; then
-    echo "resource bytes differ from verified zip: $SERVED_SHA != $ACTUAL_SHA" >&2
-    exit 1
-  fi
-  echo "resource URL bytes verified in host filesystem namespace"
-elif [ -n "${STALWART_CONTAINER:-}" ]; then
-  # A07：在 Stalwart 容器自身的挂载命名空间内核验 RESOURCE_URL
-  # 对应路径的字节——服务器实际会读到的就是这批字节。
+if [ -n "${STALWART_CONTAINER:-}" ]; then
+  # A07-R2：容器模式**优先且无条件**——只要指定了容器，就只认
+  # 容器命名空间内的字节；宿主同名路径即使存在（哪怕字节正确）
+  # 也绝不短路本核验（R2 复核反例：宿主正确 ZIP＋容器不同 ZIP
+  # 时旧顺序先验宿主、阶段一误过）。
   SERVED_SHA="$(docker exec "$STALWART_CONTAINER" sha256sum "$RESOURCE_PATH" \
     | awk '{print $1}')" || {
     echo "cannot read $RESOURCE_PATH inside container $STALWART_CONTAINER" >&2
@@ -110,10 +113,36 @@ else:
         "caller-declared paths are not a binding (M6-10/A07)")
 PY
   fi
+elif [ "${DEPLOY_MODE:-}" = "native" ]; then
+  # A07-R2 原生模式：必须满足明确部署约束——服务器进程与本脚本
+  # 同宿主（APP_BASE 为本机回环地址）时，宿主文件系统才**就是**
+  # 服务器的文件系统命名空间。远程 APP_BASE 下宿主同名文件与
+  # 服务器无关，存在也不构成证明。
+  case "$APP_BASE" in
+    http://127.0.0.1|http://127.0.0.1:*|http://localhost|http://localhost:*|http://\[::1\]|http://\[::1\]:*)
+      ;;
+    *)
+      echo "native deployment requires a loopback APP_BASE (server on" >&2
+      echo "this host); got $APP_BASE. A host file cannot prove the" >&2
+      echo "namespace of a remote server (M6-10/A07-R2). Refusing." >&2
+      exit 1
+      ;;
+  esac
+  if [ ! -f "$RESOURCE_PATH" ]; then
+    echo "native deployment: $RESOURCE_PATH not found on this host" >&2
+    exit 1
+  fi
+  SERVED_SHA="$(sha256sum "$RESOURCE_PATH" | awk '{print $1}')"
+  if [ "$SERVED_SHA" != "$ACTUAL_SHA" ]; then
+    echo "resource bytes differ from verified zip: $SERVED_SHA != $ACTUAL_SHA" >&2
+    exit 1
+  fi
+  echo "resource URL bytes verified in host filesystem namespace (native deployment, loopback APP_BASE)"
 else
   echo "cannot verify the resource URL target in the server's filesystem" >&2
-  echo "namespace: $RESOURCE_PATH is not visible on this host and" >&2
-  echo "STALWART_CONTAINER is unset. A caller-declared RESOURCE_FILE alone" >&2
+  echo "namespace: no deployment mode established — set STALWART_CONTAINER" >&2
+  echo "for container deployment, or DEPLOY_MODE=native with a loopback" >&2
+  echo "APP_BASE for native deployment. A caller-declared RESOURCE_FILE alone" >&2
   echo "does not bind the URL to the verified bytes (M6-10/A07). Refusing." >&2
   exit 1
 fi

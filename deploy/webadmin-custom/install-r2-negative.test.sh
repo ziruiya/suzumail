@@ -10,6 +10,14 @@
 #  A08-1 服务器实际服务的资产字节与被验 ZIP 不一致（同名旧资
 #        产）→ 激活核验必须失败（旧口径只 grep 文件名会误过）
 #  A08-2 正路径对照：字节一致时全程通过（证明负向不是全拒）
+#  A07-4（R3）指定 STALWART_CONTAINER 时：宿主同名文件字节正确、
+#        容器内同名路径字节不同 → 必须拒绝（容器核验不得被宿
+#        主短路，GPT R2 复核原例）
+#  A07-5（R3）指定容器时反向对照：宿主同名文件字节错误、容器
+#        内字节正确 → 必须以容器为准全程通过
+#  A07-6（R3）无容器、未显式 DEPLOY_MODE=native：宿主文件存在
+#        也不得作为服务器命名空间证明 → 必须拒绝；A08 正路径
+#        改走显式原生模式（DEPLOY_MODE=native＋回环 APP_BASE）
 #
 # 用法：bash install-r2-negative.test.sh（需要 python3、curl）
 set -u
@@ -119,19 +127,70 @@ class H(BaseHTTPRequestHandler):
 HTTPServer(("127.0.0.1", 19876), H).serve_forever()
 PY
 
-# ---- A08-2：正路径对照（字节一致 → 全程通过） ---------------------
+# ---- A07-6：无部署模式时宿主文件存在不构成证明 → 拒绝 ------------
+code="$(run_install)"
+check "A07-6 no deployment mode refuses despite host file" nz "$code"
+grep -q "does not bind" "$WORK/last.log" || { echo "FAIL - A07-6 message"; exit 1; }
+
+# ---- 假 docker：exec 只认容器侧夹具文件的字节 ----------------------
+mkdir -p "$WORK/fakebin"
+cat > "$WORK/fakebin/docker" <<'EOF'
+#!/bin/bash
+# 只模拟 `docker exec <c> sha256sum <path>`：回容器侧夹具的哈希，
+# 与宿主同名文件无关（同名不同字节正是本组反例的核心）。
+if [ "$1" = "exec" ]; then
+  sha256sum "$FAKE_CONTAINER_FILE"
+  exit 0
+fi
+echo "fake docker: unsupported" >&2; exit 1
+EOF
+chmod +x "$WORK/fakebin/docker"
+# 容器侧「不同字节」夹具（内容不同但仍是合法 zip 形状不重要：
+# 阶段一在清单提取前就会因哈希不符拒绝）
+cp "$WORK/webui.zip" "$WORK/container-other.zip"
+printf 'tampered' >> "$WORK/container-other.zip"
+# 宿主侧「不同字节」夹具（A07-5 用：RESOURCE_URL 指向它）
+cp "$WORK/webui.zip" "$WORK/host-other.zip"
+printf 'tampered' >> "$WORK/host-other.zip"
+
+run_install_container() { # $1=container-side file
+  FAKE_CONTAINER_FILE="$1" PATH="$WORK/fakebin:$PATH" \
+  STALWART_CONTAINER=fake-stalwart \
+  ZIP="$WORK/webui.zip" APP_BASE="http://127.0.0.1:19876" \
+  RECOVERY_ADMIN='admin:pw' VERIFY_TIMEOUT=6 \
+  RESOURCE_URL="file://$WORK/webui.zip" \
+  "$HERE/install.sh" > "$WORK/last.log" 2>&1
+  echo $?
+}
+
+# ---- A07-4：宿主正确＋容器不同字节 → 拒绝（阶段一，免起服务器） --
+code="$(run_install_container "$WORK/container-other.zip")"
+check "A07-4 container bytes differ refuses despite correct host file" nz "$code"
+grep -q "container resource bytes differ" "$WORK/last.log" || { echo "FAIL - A07-4 message"; sed -n 1,10p "$WORK/last.log"; exit 1; }
+
+# ---- A08-2：正路径对照（原生模式，字节一致 → 全程通过） -----------
 MOCK_WORK="$WORK" MOCK_TAMPER=0 python3 "$WORK/mock.py" &
 MOCK_PID=$!
 sleep 1
-code="$(run_install)"
-check "A08-2 byte-identical bundle installs and verifies" z "$code"
+code="$(DEPLOY_MODE=native run_install)"
+check "A08-2 byte-identical bundle installs and verifies (native mode)" z "$code"
+
+# ---- A07-5：宿主错误＋容器正确 → 以容器为准全程通过 ---------------
+code="$(FAKE_CONTAINER_FILE="$WORK/webui.zip" PATH="$WORK/fakebin:$PATH" \
+  STALWART_CONTAINER=fake-stalwart \
+  ZIP="$WORK/webui.zip" APP_BASE="http://127.0.0.1:19876" \
+  RECOVERY_ADMIN='admin:pw' VERIFY_TIMEOUT=6 \
+  RESOURCE_URL="file://$WORK/host-other.zip" \
+  "$HERE/install.sh" > "$WORK/last.log" 2>&1; echo $?)"
+check "A07-5 container bytes govern despite wrong host file" z "$code"
+grep -q "verified inside container" "$WORK/last.log" || { echo "FAIL - A07-5 message"; sed -n 1,10p "$WORK/last.log"; exit 1; }
 kill $MOCK_PID 2>/dev/null; wait $MOCK_PID 2>/dev/null
 
 # ---- A08-1：同名旧资产（字节不同）→ 激活核验失败 ------------------
 MOCK_WORK="$WORK" MOCK_TAMPER=1 python3 "$WORK/mock.py" &
 MOCK_PID=$!
 sleep 1
-code="$(run_install)"
+code="$(DEPLOY_MODE=native run_install)"
 # 激活段专属退出码 5（装配/读回都已通过、仅字节核验不过）
 if [ "$code" -eq 5 ]; then
   echo "ok - A08-1 same-name different-bytes asset fails activation (exit 5)"
@@ -143,4 +202,4 @@ kill $MOCK_PID 2>/dev/null; wait $MOCK_PID 2>/dev/null
 MOCK_PID=""
 
 echo ""
-echo "$PASS/5 install.sh R2 negative tests passed"
+echo "$PASS/8 install.sh negative tests passed (R2 5 + R3 3)"
