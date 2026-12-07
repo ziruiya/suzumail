@@ -62,35 +62,38 @@
  *       state-anchored Email/changes — incremental and idempotent
  *       (a duplicate event after a successful fetch yields an empty
  *       change set), no reload, drafts and the outbox untouched.
- *   R15 Confirmed state consumption (2026-12-07, feature-gap batch
- *       R4; replaces the rejected R14 time-based deferral, which was
- *       never deployed): checkForStateChanges has the symmetric flaw
- *       on the poll path — it advances pollingStates the moment it
- *       fires a StateChange, with no confirmation that the app layer
- *       actually merged the change. If every app refresh leg then
- *       fails transiently (verified live on the R13-only build: state
- *       check succeeds, all refresh legs fail, no further server
- *       change — the original session never converges), the change
- *       is consumed exactly as in the R13 case. R15 ties consumption
- *       to confirmed success instead of elapsed time:
+ *   R16 Merge-confirmed state consumption (2026-12-07, feature-gap
+ *       batch R5; replaces R15, whose network-layer confirmation was
+ *       rejected at GPT R4 review — a successful response is not a
+ *       merge; R14's time-based deferral was rejected at R3 and never
+ *       deployed): checkForStateChanges has the symmetric flaw on the
+ *       poll path — it advances pollingStates the moment it fires a
+ *       StateChange, with no confirmation that the app layer actually
+ *       merged the change. If every app refresh leg then fails
+ *       transiently (verified live on the R13-only build), the change
+ *       is consumed exactly as in the R13 case. R16 ties consumption
+ *       to the mail store's own merge commit:
  *       (a) the diff loop fires on first sight of a state key too
  *       (no silent seeding anywhere — fetchCurrentStates' seeding
  *       write is removed as well), and for a changed key it only
- *       REGISTERS a pending entry {state, ledgerObject} instead of
- *       advancing pollingStates;
- *       (b) a confirmation hook in networkRequest (which only app
- *       traffic uses — the poll path calls authenticatedFetch
- *       directly) watches successful Email/Mailbox/Calendar/
- *       CalendarEvent/SieveScript changes|query|get responses and,
- *       for the matching account+type key whose pending entry is
- *       bound to the CURRENT ledger object, advances pollingStates
- *       and clears the pending entry;
- *       (c) unconfirmed pendings are re-driven by a single-timer
- *       backoff re-check (10 s doubling, 60 s cap, generation-bound
- *       to the ledger object, stops when no pendings remain or the
- *       session was reset). Nothing is ever consumed by time alone;
- *       during outages/429 the re-drive cadence is the only extra
- *       traffic. Drafts and the outbox are untouched.
+ *       REGISTERS a pending entry {state, ledgerObject, regSeq}
+ *       instead of advancing pollingStates;
+ *       (b) R16-W: the store worker's sync engine emits a
+ *       "suzuMerged" event when a sync_state row reaches
+ *       state === target — setSyncState runs inside the same DB
+ *       transaction as the data merge, so this is the store's own
+ *       commit receipt for that account+type target;
+ *       (c) R16-E: the main-thread store client records suzuMerged
+ *       signals in globalThis.__suzuMerged with a global sequence;
+ *       the push client confirms a pending only on a signal with
+ *       seq > its registration sequence, state === pending state,
+ *       same ledger generation (see the R16 block comment);
+ *       (d) unconfirmed pendings are re-driven by a per-generation
+ *       backoff re-check (10 s doubling, 60 s cap) whose step
+ *       re-arms before invoking the check, so rate-limit / in-flight
+ *       / exception exits cannot break the chain. Nothing is ever
+ *       consumed by time or by network success alone. Drafts and
+ *       the outbox are untouched.
  *
  * Usage:
  *   node patch-bulwark-custom.mjs [--check] [--app /app]
@@ -504,31 +507,44 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   );
 }
 
-/* ---------------- R15: confirmed state consumption ----------------- */
+/* ---------------- R16: merge-confirmed state consumption ------------ */
 {
-  // Four sub-patches on the JMAP push client (static + server copies):
-  //  A) checkForStateChanges diff loop: fire condition drops the
-  //     defined-baseline requirement (first sight fires too), and the
-  //     unconditional ledger advance becomes: unchanged -> write (a
-  //     value no-op), changed -> register a pending entry bound to
-  //     the current ledger object instead of advancing.
-  //     Original:
-  //       void 0!==l&&l!==o&&((r[n.accountId]??={})[n.stateKey]=o,
-  //         this.reportedStates[s]=o),this.pollingStates[s]=o
-  //  B) the same function's fire tail gains a re-drive kick:
-  //       ...,this.stateChangeCallback?.({...}),this._psKick?.())
-  //     _psKick is defined lazily inside sub-patch A's pending
-  //     registration (same function, always runs before the tail).
-  //  C) networkRequest's successful return is preceded by a
-  //     confirmation call (this._psCf ??= (q,w)=>{...})(calls, resp).
-  //     Only app traffic reaches networkRequest; the poll path uses
-  //     authenticatedFetch directly, so confirmations can only come
-  //     from real app refreshes.
+  // R16 replaces R15 (GPT R4 verdict: a successful network response is
+  // not proof that the app layer merged the target state; R15's
+  // networkRequest hook could be satisfied by unrelated reads, stale
+  // responses, or responses belonging to an older session generation).
+  //
+  // Confirmation now comes from the mail store itself (see R16-W /
+  // R16-E below): the store worker emits a "suzuMerged" event at the
+  // exact moment a sync_state row reaches state === target — i.e.
+  // after the changes walk for that account+type has been applied and
+  // committed in the store DB (setSyncState runs inside the same DB
+  // transaction as the data merge). The main-thread store client
+  // records these signals in globalThis.__suzuMerged with a global
+  // sequence number. The push client confirms a pending entry only
+  // when a signal with seq > the pending's registration sequence
+  // reports state === pending.v for the same account:type key and the
+  // pending belongs to the current ledger generation.
+  //
+  // Sub-patches on the JMAP push client (static + server copies):
+  //  A) diff loop: first sight fires too; changed keys register a
+  //     pending {v, g: ledger object, q: registration sequence}
+  //     instead of advancing the ledger; registration arms the
+  //     re-drive (per-generation timer state in a WeakMap; the step
+  //     re-arms BEFORE invoking the check, so rate-limit / in-flight /
+  //     exception / empty-response exits can never kill the chain).
+  //  B) fire tail gains the re-drive kick.
+  //  R) checkForStateChanges reconciles pendings against the merged
+  //     registry at entry and again after the poll fetch returns.
   //  D) fetchCurrentStates loses its silent seeding write.
+  const RC_BODY =
+    `()=>{const M=globalThis.__suzuMerged;if(!M||!this._psP)return;for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates)continue;const m=M[k];if(m&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
+  const KICK_BODY =
+    `()=>{const g=this.pollingStates;const W=(this._psW??=new WeakMap);let s=W.get(g);if(!s){s={t:null,n:0};W.set(g,s)}if(s.t)return;const step=()=>{s.t=null;if(this.pollingStates!==g)return;if(!this._psP||!Object.keys(this._psP).length){s.n=0;return}const d=Math.min(1e4*2**s.n,6e4);s.n++;s.t=setTimeout(step,d);this.checkForStateChanges()};const d=Math.min(1e4*2**s.n,6e4);s.n++;s.t=setTimeout(step,d)}`;
   const SRC_A =
     /void 0!==([\w$]+)&&\1!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),this\.pollingStates\[\5\]=\2\}Object\.keys/g;
   const DST_A =
-    /([\w$]+)!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),\(\1===\2\?this\.pollingStates\[\5\]=\2:\(\(this\._psP\?\?=\{\}\)\[\5\]=\{v:\2,g:this\.pollingStates\},\(this\._psKick\?\?=\(\)=>\{if\(this\._psT\)return;this\._psN=this\._psN\?\?0;const g=this\.pollingStates;const d=Math\.min\(1e4\*2\*\*this\._psN,6e4\);this\._psN\+\+;this\._psT=setTimeout\(\(\)=>\{this\._psT=null;if\(this\.pollingStates!==g\)return;if\(!this\._psP\|\|!Object\.keys\(this\._psP\)\.length\)\{this\._psN=0;return\}this\.checkForStateChanges\(\)\},d\)\}\)\(\)\)\)\}Object\.keys/;
+    /([\w$]+)!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),\(\1===\2\?this\.pollingStates\[\5\]=\2:\(\(this\._psP\?\?=\{\}\)\[\5\]=\(this\._psP\[\5\]\?\.v===\2&&this\._psP\[\5\]\.g===this\.pollingStates\)\?this\._psP\[\5\]:\{v:\2,g:this\.pollingStates,q:\(this\._psQ=\(this\._psQ\?\?0\)\+1\)\},\(this\._psKick\?\?=\(\)=>\{const g=this\.pollingStates;const W=\(this\._psW\?\?=new WeakMap\);let s=W\.get\(g\);if\(!s\)\{s=\{t:null,n:0\};W\.set\(g,s\)\}if\(s\.t\)return;const step=\(\)=>\{s\.t=null;if\(this\.pollingStates!==g\)return;if\(!this\._psP\|\|!Object\.keys\(this\._psP\)\.length\)\{s\.n=0;return\}const d=Math\.min\(1e4\*2\*\*s\.n,6e4\);s\.n\+\+;s\.t=setTimeout\(step,d\);this\.checkForStateChanges\(\)\};const d=Math\.min\(1e4\*2\*\*s\.n,6e4\);s\.n\+\+;s\.t=setTimeout\(step,d\)\}\)\(\)\)\)\}Object\.keys/;
   const SRC_B =
     /this\.stateChangeCallback\?\.\(\{"@type":"StateChange",changed:([\w$]+)\}\)\)\}catch\{\}/g;
   const DST_B =
@@ -537,33 +553,19 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     /if\(void 0!==this\.pollingStates\[([\w$]+)\]\)continue;this\.pollingStates\[\1\]=([\w$]+)\.state/g;
   const DST_D =
     /if\(void 0!==this\.pollingStates\[([\w$]+)\]\)continue;/;
-  const CF_BODY =
-    `(q,w)=>{if(!this._psP)return;const m={};for(const x of q||[])m[x[2]]=x;for(const x of w?.methodResponses??[]){if("error"===x[0])continue;const rq=m[x[2]];if(!rq)continue;const nm=rq[0];if(!/\\/(changes|query|get)$/.test(nm))continue;const ac=rq[1]?.accountId;if(!ac)continue;const k=ac+":"+nm.split("/")[0];const p=this._psP[k];if(p&&p.g===this.pollingStates){this.pollingStates[k]=p.v;delete this._psP[k]}}if(this._psP&&!Object.keys(this._psP).length){if(this._psT){clearTimeout(this._psT);this._psT=null}this._psN=0}}`;
-  const patchC = (text) => {
-    const i = text.indexOf("async networkRequest(");
-    if (i < 0) return { text, hits: 0 };
-    const head = text.slice(i, i + 400);
-    const cm = head.match(/methodCalls:([\w$]+)/);
-    if (!cm) return { text, hits: 0 };
-    const tailRe = /return ([\w$]+)(\}+)(?=async getQuota)/;
-    const tm = text.slice(i).match(tailRe);
-    if (!tm) return { text, hits: 0 };
-    const at = i + tm.index;
-    const replacement = `return (this._psCf??=${CF_BODY})(${cm[1]},${tm[1]}),${tm[1]}${tm[2]}`;
-    return {
-      text: text.slice(0, at) + replacement + text.slice(at + tm[0].length),
-      hits: 1,
-    };
-  };
-  const DST_C =
-    /return \(this\._psCf\?\?=\(q,w\)=>\{if\(!this\._psP\)return;/;
+  const SRC_R1 = /async checkForStateChanges\(\)\{if\(this\.isRateLimited\(\)\)return;/g;
+  const DST_R1 =
+    /async checkForStateChanges\(\)\{\(this\._psRc\?\?=\(\)=>\{const M=globalThis\.__suzuMerged;/;
+  const SRC_R2 = /let ([\w$]+)=\{\.\.\.([\w$]+)\};try\{let ([\w$]+)=\{\},([\w$]+)=await this\.fetchPolledStateResponses\(\);if\(this\.pollingStates!==\2\)return;for\(let/g;
+  const DST_R2 =
+    /let [\w$]+=\{\.\.\.[\w$]+\};try\{let [\w$]+=\{\},[\w$]+=await this\.fetchPolledStateResponses\(\);if\(this\.pollingStates!==[\w$]+\)return;this\._psRc\?\.\(\);for\(let/;
   const patcher = (text) => {
     let hits = 0;
     let out = text;
     const na = (out.match(SRC_A) || []).length;
     if (na > 0) {
       out = out.replace(SRC_A, (s, g1, g2, g3, g4, g5) =>
-        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:((this._psP??={})[${g5}]={v:${g2},g:this.pollingStates},(this._psKick??=()=>{if(this._psT)return;this._psN=this._psN??0;const g=this.pollingStates;const d=Math.min(1e4*2**this._psN,6e4);this._psN++;this._psT=setTimeout(()=>{this._psT=null;if(this.pollingStates!==g)return;if(!this._psP||!Object.keys(this._psP).length){this._psN=0;return}this.checkForStateChanges()},d)})()))}Object.keys`
+        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(this._psQ=(this._psQ??0)+1)},(this._psKick??=${KICK_BODY})()))}Object.keys`
       );
       hits += na;
     }
@@ -581,18 +583,94 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
       out = out.replace(SRC_D, (s, g1) => `if(void 0!==this.pollingStates[${g1}])continue;`);
       hits += nd;
     }
-    const pc = patchC(out);
-    if (pc.hits > 0) { out = pc.text; hits += pc.hits; }
-    if (hits > 0 && hits !== 4)
-      fail("R15-confirmed-consumption", `partial R15 in one file: ${hits}/4 sub-patches`);
+    const nr1 = (out.match(SRC_R1) || []).length;
+    if (nr1 > 0) {
+      out = out.replace(SRC_R1, () =>
+        `async checkForStateChanges(){(this._psRc??=${RC_BODY})();if(this.isRateLimited())return;`
+      );
+      hits += nr1;
+    }
+    const nr2 = (out.match(SRC_R2) || []).length;
+    if (nr2 > 0) {
+      out = out.replace(SRC_R2, (s, g1, g2, g3, g4) =>
+        `let ${g1}={...${g2}};try{let ${g3}={},${g4}=await this.fetchPolledStateResponses();if(this.pollingStates!==${g2})return;this._psRc?.();for(let`
+      );
+      hits += nr2;
+    }
+    if (hits > 0 && hits !== 5)
+      fail("R16-merge-confirmed-consumption", `partial R16 in one file: ${hits}/5 sub-patches`);
     return { text: out, hits };
   };
-  applyRule("R15-confirmed-consumption", allJs, patcher, {
-    minHits: 8,
+  applyRule("R16-merge-confirmed-consumption", allJs, patcher, {
+    minHits: 10,
     targetProbe: (t) =>
-      DST_A.test(t) && DST_B.test(t) && DST_C.test(t) && DST_D.test(t) &&
+      DST_A.test(t) && DST_B.test(t) && DST_D.test(t) && DST_R1.test(t) && DST_R2.test(t) &&
       !/if\(void 0!==this\.pollingStates\[[\w$]+\]\)continue;this\.pollingStates\[[\w$]+\]=[\w$]+\.state/.test(t),
   });
+}
+
+/* ---------------- R16-E: merged-signal registry -------------------- */
+{
+  // The main-thread store client receives store-worker events on two
+  // paths (direct worker message; BroadcastChannel relay). Both gain
+  // a registry write for "suzuMerged" events BEFORE the app's own
+  // onEvent forwarding, in every bundled copy of the client class.
+  const REG =
+    `(e.event?.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)},!0))`;
+  const SRC_E1 = /case"event":this\.options\.onEvent\?\.\(e\.event\)\}\}/g;
+  const SRC_E2 = /case"event":this\.isOwner\|\|this\.options\.onEvent\?\.\(e\.event\);break;/g;
+  const DST_E1 = /case"event":\(e\.event\?\.type==="suzuMerged"&&\(\(globalThis\.__suzuMerged\?\?=\{\}\)\[e\.event\.jmap\+":"\+e\.event\.stateType\]/;
+  const DST_E2 = /case"event":\(e\.event\?\.type==="suzuMerged"&&\(\(globalThis\.__suzuMerged\?\?=\{\}\)\[e\.event\.jmap\+":"\+e\.event\.stateType\]=\{state:e\.event\.state,seq:\(globalThis\.__suzuMergedSeq=\(globalThis\.__suzuMergedSeq\?\?0\)\+1\)\},!0\)\),this\.isOwner\|\|this\.options\.onEvent\?\.\(e\.event\);break;/;
+  const patcher = (text) => {
+    let hits = 0;
+    let out = text;
+    const n1 = (out.match(SRC_E1) || []).length;
+    if (n1 > 0) {
+      out = out.replace(SRC_E1, () => `case"event":${REG},this.options.onEvent?.(e.event)}}`);
+      hits += n1;
+    }
+    const n2 = (out.match(SRC_E2) || []).length;
+    if (n2 > 0) {
+      out = out.replace(SRC_E2, () => `case"event":${REG},this.isOwner||this.options.onEvent?.(e.event);break;`);
+      hits += n2;
+    }
+    if (hits > 0 && hits !== 2)
+      fail("R16-E-merged-registry", `partial R16-E in one file: ${hits}/2 sites`);
+    return { text: out, hits };
+  };
+  applyRule("R16-E-merged-registry", allJs, patcher, {
+    minHits: 8,
+    targetProbe: (t) => DST_E1.test(t) && DST_E2.test(t),
+  });
+}
+
+/* ---------------- R16-W: store-worker merged signal ---------------- */
+{
+  // public/store-worker.js: the sync engine's setSyncState gains a
+  // merged-signal emission. When a sync_state row reaches
+  // state === target (the target recorded by noteStateChange), the
+  // changes walk for that account+type has been fully applied and
+  // committed (setSyncState runs inside the merge transaction), so
+  // the engine emits {type:"suzuMerged", jmap, stateType, state} to
+  // the main thread. The emission sits outside the no-change guard,
+  // so re-noting an already-reached target re-emits the signal.
+  const swPath = join(app, "public", "store-worker.js");
+  const SRC_W =
+    "updated_at = excluded.updated_at`,[t,n,i.state,i.target,i.phase,a,this.now()])}noteStateChange(t){";
+  const DST_W =
+    "updated_at = excluded.updated_at`,[t,n,i.state,i.target,i.phase,a,this.now()]);if(i.state&&i.target&&i.state===i.target)this.emitter({type:\"suzuMerged\",jmap:t,stateType:n,state:i.state})}noteStateChange(t){";
+  const text = readFileSync(swPath, "utf8");
+  if (text.includes(DST_W)) {
+    note("R16-W-store-merged-signal", { hits: 0, alreadyPatched: true });
+  } else if (text.includes(SRC_W)) {
+    if (check) fail("R16-W-store-merged-signal", "store-worker.js merged signal unpatched");
+    else {
+      writeFileSync(swPath, text.replace(SRC_W, DST_W));
+      note("R16-W-store-merged-signal", { hits: 1 });
+    }
+  } else {
+    fail("R16-W-store-merged-signal", "store-worker.js setSyncState anchor not found");
+  }
 }
 
 /* ---------------- R9: service worker notification fallback ----------- */
