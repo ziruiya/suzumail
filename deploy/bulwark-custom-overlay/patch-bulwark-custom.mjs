@@ -547,7 +547,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   //     registry at entry and again after the poll fetch returns.
   //  D) fetchCurrentStates loses its silent seeding write.
   const RC_BODY =
-    `()=>{if(!this._psP)return;const M=globalThis.__suzuMerged??{};const C=globalThis.__suzuCurInst??{};const DD=globalThis.__suzuDirectDone??{};const mf=globalThis.__suzuModeFor;for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates){delete this._psP[k];continue}if(mf&&mf(p.a)==="direct"){const dd=DD[k];if(dd&&dd.state===p.v&&dd.seq>p.q&&dd.ld===this.pollingStates){this.pollingStates[k]=p.v;delete this._psP[k]}continue}const cur=C[p.a];if(cur&&p.i!==cur.i){p.i=cur.i;p.q=globalThis.__suzuMergedSeq??0}const m=M[k];if(m&&p.i&&m.inst===p.i&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
+    `()=>{if(!this._psP)return;const M=globalThis.__suzuMerged??{};const C=globalThis.__suzuCurInst??{};const DD=globalThis.__suzuDirectDone??{};const mf=globalThis.__suzuModeFor;for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates){delete this._psP[k];continue}if(mf&&mf(p.a)==="direct"){const dd=DD[k];if(dd&&dd.state===p.v&&dd.seq>p.q&&dd.ld===this.pollingStates&&dd.md==="direct"){this.pollingStates[k]=p.v;delete this._psP[k]}continue}const cur=C[p.a];if(cur&&p.i!==cur.i){p.i=cur.i;p.q=globalThis.__suzuMergedSeq??0}const m=M[k];if(m&&p.i&&m.inst===p.i&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
   const KICK_BODY =
     `()=>{const g=this.pollingStates;const W=(this._psW??=new WeakMap);let s=W.get(g);if(!s){s={t:null,n:0,att:{}};W.set(g,s)}if(s.t)return;const dir=()=>{try{const mf=globalThis.__suzuModeFor;return!!mf&&mf(this.accountId)==="direct"}catch{return!1}};const pend=()=>this._psP?Object.values(this._psP).filter(p=>p.g===g):[];const fresh=()=>pend().some(p=>(s.att[p.a+"|"+p.v]??0)<6);const arm=()=>{const d=Math.min(1e4*2**s.n,6e4);s.n++;if(dir())for(const p of pend()){const k=p.a+"|"+p.v;s.att[k]=(s.att[k]??0)+1}s.t=setTimeout(step,d)};const wd=()=>{s.t=setTimeout(()=>{s.t=null;if(this.pollingStates!==g)return;if(!pend().length){s.n=0;s.att={};return}this.checkForStateChanges();const k=this._psKick;k&&k()},6e4)};const step=()=>{s.t=null;if(this.pollingStates!==g)return;if(!pend().length){s.n=0;s.att={};return}if(dir()&&!fresh()){wd();return}arm();this.checkForStateChanges()};if(dir()&&!fresh()){if(pend().length)wd();return}arm()}`;
   const SRC_A =
@@ -595,7 +595,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // below. Store mode is untouched: no registration, and its
   // discharge remains the store engine's merged receipts.
   const REG_BODY =
-    `(t)=>{try{const mf=globalThis.__suzuModeFor;if(!mf)return;for(const[a,ts]of Object.entries(t)){if(mf(a)!=="direct")continue;for(const[ty,v]of Object.entries(ts)){if(!v)continue;if(ty!=="Email"&&ty!=="Mailbox"&&ty!=="EmailSubmission")continue;const k=a+":"+ty;(this._psP??={})[k]=(this._psP[k]?.v===v&&this._psP[k].g===this.pollingStates)?this._psP[k]:{v,g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[a]?.i,a};(this._psKick??=${KICK_BODY})()}}}catch{}}`;
+    `(t)=>{try{const mf=globalThis.__suzuModeFor;if(!mf)return;for(const[a,ts]of Object.entries(t)){if(mf(a)!=="direct")continue;for(const[ty,v]of Object.entries(ts)){if(!v)continue;if(ty!=="Email"&&ty!=="Mailbox")continue;const k=a+":"+ty;(this._psP??={})[k]=(this._psP[k]?.v===v&&this._psP[k].g===this.pollingStates)?this._psP[k]:{v,g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[a]?.i,a};(this._psKick??=${KICK_BODY})()}}}catch{}}`;
   const SRC_SSE =
     /if\(Object\.keys\(([\w$]+)\)\.length>0\)\{let ([\w$]+)=\{\.\.\.([\w$]+),changed:\1\};\(0,([\w$]+)\.mH\)\(\)\?\.stateChange\?\.\(this,\2\),this\.stateChangeCallback\?\.\(\2\)\}/g;
   const DST_SSE = /_psReg\?\?=\(t\)=>\{try\{const mf=globalThis\.__suzuModeFor/;
@@ -640,18 +640,33 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // upstream semantics — the handler still refreshes them on
   // every event — instead of an unconfirmable obligation or a
   // forged confirmation.
+  // R25 (GPT R11 verdict): (i) the generation/mode binding
+  // moves to the task's ENTRY: the H step also inserts a
+  // snapshot (ledger object + probed mode) as the first
+  // statement of the handler's try, and records carry
+  // {ld: snapshotLedger, md: snapshotMode}; _psRc additionally
+  // requires md === "direct". A task that started under ledger
+  // G1 keeps its G1 label even if the ledger is replaced
+  // mid-flight, and a task that started in store mode can
+  // never produce a direct completion record. (ii)
+  // EmailSubmission leaves the confirmable set: its two
+  // refresh functions (refreshScheduledMetadata,
+  // fetchScheduledEmails) both catch internally and never
+  // throw, so an error-free handler completion does not prove
+  // the submission refresh succeeded (GPT R11 offered this
+  // exclusion explicitly). The set is now {Email, Mailbox}.
   const SRC_H_HEAD =
     /handleStateChange:async\(([\w$]+),([\w$]+)\)=>\{1===\(([\w$]+)\+=1\)&&([\w$]+)\.nn\.onSyncStateChange\.emit\(\{state:"syncing"\}\);let ([\w$]+)=null;try\{/;
   const DST_H = /;const es=st\.emailListSync;/;
   const recorderBody = (ev, cl, err, get) =>
-    `(()=>{if(${err}!==null)return;try{const D=(globalThis.__suzuDirectDone??={});const A=${cl}.getAccountId();const ch=${ev}.changed??{};const put=(ac,ty,st)=>{if(st)D[ac+":"+ty]={state:st,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1),ld:${cl}.pollingStates}};const st=${get}();const es=st.emailListSync;if(es&&ch[es.accountId]&&ch[es.accountId].Email)put(es.accountId,"Email",es.state);const ms=st.mailboxSyncStates??{};for(const ac of Object.keys(ch))if(ch[ac]&&ch[ac].Mailbox&&ms[ac])put(ac,"Mailbox",ms[ac]);const own=ch[A]??{};if(own.EmailSubmission)put(A,"EmailSubmission",own.EmailSubmission);${cl}._psRc&&${cl}._psRc()}catch{}})()`;
+    `(()=>{if(${err}!==null)return;try{const D=(globalThis.__suzuDirectDone??={});const A=${cl}.getAccountId();const ch=${ev}.changed??{};const put=(ac,ty,st)=>{if(st)D[ac+":"+ty]={state:st,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1),ld:__suzuSnapLd,md:__suzuSnapMd}};const st=${get}();const es=st.emailListSync;if(es&&ch[es.accountId]&&ch[es.accountId].Email)put(es.accountId,"Email",es.state);const ms=st.mailboxSyncStates??{};for(const ac of Object.keys(ch))if(ch[ac]&&ch[ac].Mailbox&&ms[ac])put(ac,"Mailbox",ms[ac]);${cl}._psRc&&${cl}._psRc()}catch{}})()`;
   const patcher = (text) => {
     let hits = 0;
     let out = text;
     const na = (out.match(SRC_A) || []).length;
     if (na > 0) {
       out = out.replace(SRC_A, (s, g1, g2, g3, g4, g5) =>
-        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:(((()=>{try{const mf=globalThis.__suzuModeFor;if(mf&&mf(${g4}.accountId)==="direct"&&${g4}.stateKey!=="Email"&&${g4}.stateKey!=="Mailbox"&&${g4}.stateKey!=="EmailSubmission"){this.pollingStates[${g5}]=${g2};return 0}}catch{}return 1})())?((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[${g4}.accountId]?.i,a:${g4}.accountId},(this._psKick??=${KICK_BODY})()):0))}Object.keys`
+        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:(((()=>{try{const mf=globalThis.__suzuModeFor;if(mf&&mf(${g4}.accountId)==="direct"&&${g4}.stateKey!=="Email"&&${g4}.stateKey!=="Mailbox"){this.pollingStates[${g5}]=${g2};return 0}}catch{}return 1})())?((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[${g4}.accountId]?.i,a:${g4}.accountId},(this._psKick??=${KICK_BODY})()):0))}Object.keys`
       );
       hits += na;
     }
@@ -697,6 +712,20 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
       const gm = /([\w$]+)\(\)\.emailListSync/.exec(out.slice(hm.index, hm.index + 1500));
       if (!gm)
         fail("R16-merge-confirmed-consumption", "handleStateChange head found but its emailListSync read was not");
+      let did = 0;
+      // R25 (GPT R11 verdict, M-05-R1-a/b): capture the task's
+      // generation (ledger object) and mode AT ENTRY — the first
+      // statement inside the try, before any await. The finally
+      // recorder stamps records with this snapshot; a completion
+      // time read of the ledger would mislabel an in-flight task
+      // after a mid-flight ledger replacement.
+      const headEnd = hm.index + hm[0].length;
+      if (!out.slice(headEnd, headEnd + 30).startsWith("const __suzuSnapLd=")) {
+        const snap =
+          `const __suzuSnapLd=${hm[2]}.pollingStates,__suzuSnapMd=(()=>{try{const mf=globalThis.__suzuModeFor;return mf?mf(${hm[2]}.getAccountId()):"unknown"}catch{return "unknown"}})();`;
+        out = out.slice(0, headEnd) + snap + out.slice(headEnd);
+        did = 1;
+      }
       const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const finRe = new RegExp(
         `finally\\{${esc(hm[3])}-=1,null!==${esc(hm[5])}\\?${esc(hm[4])}\\.nn\\.onSyncStateChange\\.emit\\(\\{state:"error",error:${esc(hm[5])}\\}\\):0===${esc(hm[3])}&&${esc(hm[4])}\\.nn\\.onSyncStateChange\\.emit\\(\\{state:"idle"\\}\\)\\}`
@@ -704,7 +733,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
       if (!finRe.test(out)) {
         // Already patched (the --check pass re-runs the patcher on
         // patched files): the finally now opens with the recorder.
-        if (out.includes("__suzuDirectDone") && DST_H.test(out)) return 0;
+        if (out.includes("__suzuDirectDone") && DST_H.test(out)) return did;
         fail("R16-merge-confirmed-consumption", "handleStateChange head found but its finally was not");
       }
       const rec = recorderBody(hm[1], hm[2], hm[5], gm[1]);
@@ -720,6 +749,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     minHits: 14,
     targetProbe: (t) =>
       DST_A.test(t) && DST_B.test(t) && DST_D.test(t) && DST_R1.test(t) && DST_R2.test(t) && DST_SSE.test(t) && DST_H.test(t) &&
+      t.includes("const __suzuSnapLd=") &&
       !/if\(void 0!==this\.pollingStates\[[\w$]+\]\)continue;this\.pollingStates\[[\w$]+\]=[\w$]+\.state/.test(t),
   });
 }

@@ -688,3 +688,33 @@ GPT R10 裁决：M-01 全关闭、T10-1～T10-5 全 PASS、R23
 含步 20/21/22/22b 与 R20–R23 全套复跑）；活体
 （suzu.22，测试栈）：判别式 T10-2/T10-3 复跑、存储
 模式回归。候选镜像 suzumail/bulwark:1.22.1-suzu.22。
+
+### R25 入口快照与 EmailSubmission 收口（2026-12-08 功能差距补做 R12，GPT R11 裁决）
+
+GPT R11 裁决：客户端对象隔离、不回落存储、未等待类
+型收口均 CLOSED；剩三项——代际绑定仍是「完成时读
+账本」（同客户端在途换账本可误标新代际）、在途模式
+归属未捕获、EmailSubmission 依据待源码证明。R25：
+
+(1) 入口快照：H 子补丁在 handleStateChange 的 try 首
+    句（任何 await 之前）植入快照常量：账本对象
+    __suzuSnapLd 与入口时刻探针模式 __suzuSnapMd。记
+    录器的记录改带 {ld: 快照账本, md: 快照模式}；
+    _psRc 直连销账增要求 md==="direct"。任务在 G1 账
+    本下启动、途中账本换为 G2，其完成记录仍标 G1，
+    不能确认 G2 的同值 pending（T12-1）；任务在存储
+    模式下启动、切直连后完成，其记录 md="store"，不
+    能确认直连 pending（T12-2）。
+(2) EmailSubmission 排除：两函数全文源码核查——
+    refreshScheduledMetadata 与 fetchScheduledEmails
+    均以 try/catch 包裹并在 catch 内吞错（前者仅记
+    console.error，后者另置存储 error 字段），从不
+    向处理器抛错；处理器错误变量恒为 null 不能证明
+    其刷新成功。按 GPT R11 明示的备选处置，EmailSub-
+    mission 移出可确认集（现为 {Email, Mailbox}），
+    恢复上游行为。
+
+验证：故障注入 v11（出货代码原文，双 chunk 全过，
+含 T12-1/T12-2 与全套复跑）；活体（suzu.23，测试
+栈）判别式 T10-2/T10-3 复跑。候选镜像
+suzumail/bulwark:1.22.1-suzu.23。
