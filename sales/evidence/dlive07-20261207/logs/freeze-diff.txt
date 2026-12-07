@@ -1,0 +1,7 @@
+# D-LIVE-07 lock resolution — pip freeze diff (2026-12-07, UMIDORI)
+# Base image: python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+# Method: pip install -r requirements.lock (pre-change) && pip install python-multipart && pip freeze
+# diff <pre-change lock, comments/blank lines stripped, sorted> <pip freeze, sorted>:
+17a18
+> python-multipart==0.0.34
+# Exactly one added line; no other package version moved.

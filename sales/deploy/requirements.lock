@@ -5,6 +5,12 @@
 # argon2-cffi>=23.1, uvicorn>=0.29) via pip freeze. The Dockerfile
 # installs exactly this file; bumping any line requires a new lock
 # regeneration record in sales/evidence/.
+# D-LIVE-07 extension (2026-12-07): python-multipart==0.0.34 added by
+# resolving it inside the same pinned base image against this lock
+# (pip install lock + python-multipart, pip freeze diff = exactly
+# +1 line). Record: sales/evidence/dlive07-20261207/. NOTE: pyproject
+# does not declare python-multipart; a full regeneration from the
+# pyproject ranges must add it to the install set or it will be lost.
 annotated-doc==0.0.7
 annotated-types==0.8.0
 anyio==4.16.0
@@ -22,6 +28,7 @@ opentelemetry-api==1.46.1
 pycparser==3.12
 pydantic==2.14.4
 pydantic_core==2.50.5
+python-multipart==0.0.34
 starlette==1.10.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
