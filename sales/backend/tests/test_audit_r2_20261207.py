@@ -214,7 +214,16 @@ class _FakeClient:
         identity = {
             "id": "identity-1", "name": "suzu-live-instance",
             "domainId": "test-domain-id",
-            "description": "suzu-live-instance-token:tok-r2",
+            # R5/A09-R4-B：合法 32-hex 令牌＋隔离权限面在位
+            "description":
+                "suzu-live-instance-token:"
+                "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+            "permissions": {
+                "@type": "Merge",
+                "disabledPermissions": {
+                    "authenticate": True, "emailReceive": True,
+                },
+            },
         }
         return [identity, *self._accounts]
 

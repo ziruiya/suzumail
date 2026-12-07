@@ -190,7 +190,7 @@ class _FakeClientR3:
 
     def __init__(self, domains, accounts=(), lists=(),
                  prod_error=None, destroy_mode="ok",
-                 instance_token="tok-r3"):
+                 instance_token="a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3"):
         self._domains = dict(domains)  # domainId -> name
         self._accounts = list(accounts)
         self._lists = list(lists)
@@ -221,9 +221,21 @@ class _FakeClientR3:
             return list(self._accounts)
         identity = {
             "id": "identity-1", "name": "suzu-live-instance",
-            "domainId": "dX",
+            # R5/A09-R4-B：domainId 按本假实例的域名映射派生
+            # （映射中测试域的 id），令牌为合法 32-hex 格式，
+            # 隔离权限面在位——与真校验口径一致。
+            "domainId": next(
+                did for did, dname in self._domains.items()
+                if dname == "p0.local"
+            ),
             "description":
                 f"suzu-live-instance-token:{self.instance_token}",
+            "permissions": {
+                "@type": "Merge",
+                "disabledPermissions": {
+                    "authenticate": True, "emailReceive": True,
+                },
+            },
         }
         return [identity, *self._accounts]
 

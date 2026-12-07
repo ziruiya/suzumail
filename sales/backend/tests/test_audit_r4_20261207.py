@@ -42,7 +42,8 @@ class _FakeClientR4:
     """假 Stalwart 客户端（R4）：实例令牌/账户删除应答可编程。"""
 
     def __init__(self, domains=None, accounts=(), lists=(),
-                 instance_token="tok-r4", account_destroy_mode="ok",
+                 instance_token="a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4a4",
+                 account_destroy_mode="ok",
                  mapping_error=None):
         self._domains = dict(domains if domains is not None else DOMAINS)
         self._accounts = list(accounts)
@@ -75,6 +76,13 @@ class _FakeClientR4:
                 "domainId": "d1",
                 "description":
                     f"suzu-live-instance-token:{self.instance_token}",
+                # R5/A09-R4-B：隔离权限面在位（与真校验口径一致）
+                "permissions": {
+                    "@type": "Merge",
+                    "disabledPermissions": {
+                        "authenticate": True, "emailReceive": True,
+                    },
+                },
             })
         return out
 
@@ -154,7 +162,15 @@ def _real_client_with_mutable_domains():
             "identity-1": {
                 "id": "identity-1", "name": "suzu-live-instance",
                 "domainId": "d1",
-                "description": "suzu-live-instance-token:tok-real",
+                "description":
+                    "suzu-live-instance-token:"
+                    "f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0",
+                "permissions": {
+                    "@type": "Merge",
+                    "disabledPermissions": {
+                        "authenticate": True, "emailReceive": True,
+                    },
+                },
             },
         },
     }
@@ -223,11 +239,15 @@ def test_a09r4b_same_fingerprint_different_token_not_authorized(
     相同，仅服务器侧实例令牌不同——A 的登记不得授权删除 B 上
     同 ID/同名/同 domainId 的对象，也不得让 B 往 A 的登记集
     里写入新对象。"""
-    fake_a = _FakeClientR4(accounts=[dict(ACCT)], instance_token="tok-A")
+    fake_a = _FakeClientR4(
+        accounts=[dict(ACCT)],
+        instance_token="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     le, registry = _prep_le(tmp_path, monkeypatch, fake_a)
     le._register("accounts", "acct-1", "s2fix1", "d1")
     # 切到实例 B：除令牌外一切输入与 A 逐字相同（指纹相同）
-    fake_b = _FakeClientR4(accounts=[dict(ACCT)], instance_token="tok-B")
+    fake_b = _FakeClientR4(
+        accounts=[dict(ACCT)],
+        instance_token="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     le.CLIENT = fake_b
     le.cleanup()
     assert fake_b.destroyed_accounts == [], (
@@ -256,12 +276,20 @@ def test_a09r4b_provision_establishes_identity_once(tmp_path, monkeypatch):
     fake = _FakeClientR4(instance_token=None)
     created = {}
 
-    def create_account(name, domain_id, secret, quota, description):
-        created.update(name=name, description=description)
-        fake.instance_token = description.split(":", 1)[1]
-        return "identity-1"
+    def call(calls):
+        # R5/A09-R4-B：建户改走 x:Account/set 全载荷（带隔离
+        # permissions），夹具按新路径捕获载荷并回放创建确认。
+        method, args, tag = calls[0]
+        assert method == "x:Account/set" and "create" in args
+        payload = args["create"]["new"]
+        created.update(payload)
+        fake.instance_token = payload["description"].split(":", 1)[1]
+        return [[method, {
+            "created": {"new": {"id": "identity-1"}},
+            "notCreated": {},
+        }, tag]]
 
-    fake.create_account = create_account
+    fake.call = call
     le, _ = _prep_le(tmp_path, monkeypatch, fake)
     token = le.provision_instance_identity()
     assert token and created["name"] == "suzu-live-instance"

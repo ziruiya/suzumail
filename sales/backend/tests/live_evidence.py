@@ -17,6 +17,7 @@ import hashlib
 import imaplib
 import json
 import os
+import re
 import secrets
 import ssl
 import sys
@@ -57,6 +58,17 @@ BASELINE_NAMES = {"admin", "loadtest", "aux", "scanner", "suzu-live-instance"}
 # 或与登记绑定不一致，即不是当初登记的那个实例。
 IDENTITY_ACCOUNT_NAME = "suzu-live-instance"
 IDENTITY_DESCRIPTION_PREFIX = "suzu-live-instance-token:"
+
+# R5 返工（A09-R4-B）：实例令牌格式与身份账户隔离口径。
+# 令牌由 secrets.token_hex(16) 生成＝32 位小写十六进制；读回严
+# 格式校验——非此形态一律视为身份缺失（旧夹具 tok-r2 式占位
+# 令牌不得再被接受）。
+IDENTITY_TOKEN_PATTERN = re.compile(r"^[0-9a-f]{32}$")
+# 身份账户的服务器侧真隔离：permissions 以 Merge 显式停用
+# authenticate（登录路径断言，覆盖 SASL/JMAP/OAuth）与
+# emailReceive（投递路径断言）。随机口令不保存、quota=0 都不
+# 构成禁用证明；只有权限面的显式停用＋读回复核才算隔离成立。
+IDENTITY_DISABLED_PERMISSIONS = ("authenticate", "emailReceive")
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -213,6 +225,18 @@ CLIENT = StalwartClient()
 #      读回已不存在，才销记；此前账户删除只查 notDestroyed 即
 #      销记。逐条登记 instanceId 改严格相等——缺失（None）即
 #      不授权，与顶层绑定同口径（A09-R3-C）。
+#
+# R5 返工（A09-R4-B）：
+#   10. 身份账户隔离真正落地＋读回严校验＋注入入口自带门：
+#       ①建户载荷带 permissions（Merge 停用 authenticate 与
+#       emailReceive）——普通 User＋随机口令＋quota=0 不等于
+#       禁用，隔离以服务器权限面为准；②_server_instance_token
+#       严校验：同名账户恰一个、domainId 经权威映射解析回测
+#       试域、令牌符合 32 位 hex 格式、disabledPermissions 双
+#       项读回在位，任一不过＝身份缺失；③provision_instance_
+#       identity 函数自身先过正向授权＋生产硬拒（与 _authorize
+#       共用 _assert_authorized_target），不只依赖 main() 的调
+#       用顺序，防未来独立调用遗漏前置安全门。
 PRODUCTION_DOMAIN = "nopei.com"
 REGISTRY_PATH = Path(
     os.environ.get(
@@ -242,32 +266,80 @@ def _save_registry(reg: dict) -> None:
     tmp.replace(REGISTRY_PATH)
 
 
+def _identity_account() -> dict | None:
+    """读回并严格校验实例身份账户（A09-R3-B＋A09-R4-B）。
+
+    校验全过才返回账户对象，任一不过返回 None（身份缺失，由
+    调用方 fail-closed）：同名账户恰一个；账户 domainId 经权
+    威映射（refresh=True）解析回测试域 DOMAIN；description 令
+    牌符合 32 位 hex 格式；permissions 已显式停用 authenticate
+    与 emailReceive（隔离真正成立的读回证明，而非靠随机口令/
+    quota 推断）。
+    """
+    matches = [
+        acct for acct in CLIENT.list_accounts()
+        if str(acct.get("name", "")) == IDENTITY_ACCOUNT_NAME
+    ]
+    if len(matches) != 1:
+        return None
+    acct = matches[0]
+    domain_names = getattr(CLIENT, "domain_names", None)
+    if not callable(domain_names):
+        return None
+    try:
+        mapping = domain_names(refresh=True)
+    except Exception:  # noqa: BLE001 — 读回不确定即身份不成立
+        return None
+    hosted = str(mapping.get(str(acct.get("domainId", "")), ""))
+    if hosted.lower() != DOMAIN.lower():
+        return None
+    desc = str(acct.get("description") or "")
+    if not desc.startswith(IDENTITY_DESCRIPTION_PREFIX):
+        return None
+    token = desc[len(IDENTITY_DESCRIPTION_PREFIX):].strip()
+    if not IDENTITY_TOKEN_PATTERN.match(token):
+        return None
+    permissions = acct.get("permissions") or {}
+    disabled = permissions.get("disabledPermissions") or {}
+    if any(
+        disabled.get(name) is not True
+        for name in IDENTITY_DISABLED_PERMISSIONS
+    ):
+        return None
+    return acct
+
+
 def _server_instance_token() -> str | None:
     """从服务器侧读回部署时注入的随机实例令牌（A09-R3-B）。
 
     落点：专用系统账户 IDENTITY_ACCOUNT_NAME 的 description 字
     段（`suzu-live-instance-token:<hex>`），经 JMAP 账户列表读
-    回。账户不存在、description 形态不符或令牌为空都视为身份
-    缺失（返回 None），由调用方 fail-closed。
+    回。身份账户的严格校验（唯一性/域归属/令牌格式/隔离在
+    位）见 _identity_account——任一不过都视为身份缺失（返回
+    None），由调用方 fail-closed。
     """
-    for acct in CLIENT.list_accounts():
-        if str(acct.get("name", "")) != IDENTITY_ACCOUNT_NAME:
-            continue
-        desc = str(acct.get("description") or "")
-        if not desc.startswith(IDENTITY_DESCRIPTION_PREFIX):
-            return None
-        token = desc[len(IDENTITY_DESCRIPTION_PREFIX):].strip()
-        return token or None
-    return None
+    acct = _identity_account()
+    if acct is None:
+        return None
+    desc = str(acct.get("description") or "")
+    return desc[len(IDENTITY_DESCRIPTION_PREFIX):].strip()
 
 
 def provision_instance_identity() -> str:
     """部署入口：为尚无身份的测试栈注入随机实例令牌并读回核验。
 
-    只许在测试栈部署时调用（main 起始处）。已存在令牌时原样返
-    回，绝不覆盖——覆盖等于换身份，旧登记应随之整体失效而不
-    是被悄悄重新授权。新建账户后必须读回与写入值严格一致。
+    函数自身先过正向授权＋生产硬拒（_assert_authorized_target，
+    A09-R4-B）——不只依赖 main() 的调用顺序，未来任何独立调
+    用本入口的代码路径都自带这道门。身份账户以 permissions
+    显式停用 authenticate/emailReceive 建立（服务器权限面的
+    真隔离）；随机口令永不保存只是纵深，不是隔离依据。已存
+    在合法身份时原样返回，绝不覆盖——覆盖等于换身份，旧登记
+    应随之整体失效而不是被悄悄重新授权；存在同名账户但校验
+    不过（无令牌/格式不符/域不符/重名/隔离未成立）时拒绝，
+    不许悄悄修复或覆盖一个来历不明的身份对象。新建后必须经
+    严格读回校验与写入值一致。
     """
+    _assert_authorized_target()
     existing = _server_instance_token()
     if existing is not None:
         return existing
@@ -275,15 +347,53 @@ def provision_instance_identity() -> str:
         if str(acct.get("name", "")) == IDENTITY_ACCOUNT_NAME:
             raise SystemExit(
                 "live_evidence refuses: identity account exists but "
-                "carries no readable instance token; refusing to "
-                "overwrite an unverifiable deployment identity"
+                "fails validation (token missing or malformed, "
+                "wrong domain, duplicate, or isolation not in "
+                "force); refusing to overwrite an unverifiable "
+                "deployment identity"
             )
     token = secrets.token_hex(16)
     domain_id = CLIENT.domain_id_for(DOMAIN)
-    CLIENT.create_account(
-        IDENTITY_ACCOUNT_NAME, domain_id, secrets.token_urlsafe(32), 0,
-        f"{IDENTITY_DESCRIPTION_PREFIX}{token}",
+    created = CLIENT.call(
+        [[
+            "x:Account/set",
+            {"create": {"new": {
+                "@type": "User",
+                "name": IDENTITY_ACCOUNT_NAME,
+                "domainId": domain_id,
+                "credentials": {"0": {
+                    "@type": "Password",
+                    "secret": secrets.token_urlsafe(32),
+                }},
+                "quotas": {"maxDiskQuota": 0},
+                "roles": {"@type": "User"},
+                "permissions": {
+                    "@type": "Merge",
+                    "disabledPermissions": {
+                        name: True
+                        for name in IDENTITY_DISABLED_PERMISSIONS
+                    },
+                },
+                "description": f"{IDENTITY_DESCRIPTION_PREFIX}{token}",
+            }}},
+            "p",
+        ]]
     )
+    created_args = None
+    if isinstance(created, list):
+        for entry in created:
+            if entry and entry[0] == "x:Account/set":
+                created_args = entry[1]
+    elif isinstance(created, dict):
+        created_args = created
+    if not isinstance(created_args, dict) or "new" not in (
+        created_args.get("created") or {}
+    ):
+        raise SystemExit(
+            "live_evidence refuses: identity account creation was "
+            "not confirmed by the server: "
+            f"{(created_args or {}).get('notCreated')}"
+        )
     readback = _server_instance_token()
     if readback != token:
         raise SystemExit(
@@ -358,10 +468,13 @@ def _register(kind: str, obj_id: str, name: str, domain_id: str) -> None:
     _save_registry(reg)
 
 
-def _authorize_test_instance() -> str:
-    """正向授权＋生产硬拒（A09/A09-R2）。任一层不过即 SystemExit。
+def _assert_authorized_target() -> None:
+    """正向授权声明＋生产硬拒（字符串层＋服务器状态层）。
 
-    返回经核验的实例身份指纹（供登记绑定与清理核验）。
+    _authorize_test_instance 与 provision_instance_identity 共
+    用（A09-R4-B）：注入入口自身必须过门，不许只依赖 main()
+    的调用顺序——任一层不过即 SystemExit，绝不在未过门的目
+    标上建身份账户或做任何写操作。
     """
     declared = os.environ.get("SALES_LIVE_TEST_INSTANCE", "")
     if declared != DOMAIN:
@@ -377,6 +490,14 @@ def _authorize_test_instance() -> str:
             f"(domain={DOMAIN}, api={api_url})"
         )
     _assert_not_production()
+
+
+def _authorize_test_instance() -> str:
+    """正向授权＋生产硬拒（A09/A09-R2）。任一层不过即 SystemExit。
+
+    返回经核验的实例身份指纹（供登记绑定与清理核验）。
+    """
+    _assert_authorized_target()
     return _instance_identity()
 
 
