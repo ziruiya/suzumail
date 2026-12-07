@@ -47,6 +47,12 @@ COPY branding/favicon.ico /app/public/favicon.ico
 # shell chunk. The script itself is Suzu-owned code, not a patch.
 COPY suzu-recovery-banner.js /app/public/suzu-recovery-banner.js
 
+# One-click device setup script (ONECLICK-01, 2026-12-07): static
+# public file; patch rule R27 injects its loader into the app shell
+# chunk and R28 into the settings-tab chunks (settings pages do not
+# load the app shell). Suzu-owned code, not a patch.
+COPY suzu-oneclick.js /app/public/suzu-oneclick.js
+
 # The source tree is group-shared (files arrive as 0660); the app runs as
 # nextjs and must be able to READ every public asset (the PWA icon route
 # opens apple-touch-icon.png at runtime). Normalise modes explicitly so
@@ -56,7 +62,7 @@ RUN chmod 644 /app/public/icon-192x192.png /app/public/icon-512x512.png \
       /app/public/icon-maskable-dark-192x192.png /app/public/icon-maskable-dark-512x512.png \
       /app/public/apple-touch-icon.png /app/public/notification-badge-96x96.png \
       /app/public/favicon.svg /app/public/favicon-32.png /app/public/favicon.ico \
-      /app/public/suzu-recovery-banner.js \
+      /app/public/suzu-recovery-banner.js /app/public/suzu-oneclick.js \
       /app/public/branding/*.svg /app/public/branding/*.png
 
 # --- Levels 1+3: runtime config is compose env (NEXT_PUBLIC_APP_NAME & ---

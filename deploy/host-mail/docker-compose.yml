@@ -141,6 +141,40 @@ services:
     depends_on:
       - stalwart
 
+  oneclick-configsvc:
+    # One-click device setup profile service (ONECLICK-01, 2026-12-07).
+    # Generates + CMS-signs per-account .mobileconfig files (no
+    # password is ever embedded). Internal network only — NO host
+    # ports; public reach is exclusively via the proxy:
+    #   login.<domain>      /config/*           -> here
+    #   autoconfig.<domain> /email.mobileconfig -> here
+    # The signing certificate is the login host's Let's Encrypt
+    # lineage, mounted read-only (symlinks preserved); openssl reads
+    # it per request, so certbot renewals need no restart here.
+    build: ../oneclick-configsvc
+    image: suzumail/oneclick-configsvc:1.0.0
+    container_name: suzumail-oneclick-configsvc
+    restart: unless-stopped
+    # Root inside the container is required to read the root-only LE
+    # private key; compensated by full capability drop, no-new-
+    # privileges and a read-only rootfs (see oneclick-configsvc/).
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    environment:
+      CONFIGSVC_SIGN_CERT: "/etc/letsencrypt/live/login.nopei.com/fullchain.pem"
+      CONFIGSVC_SIGN_KEY: "/etc/letsencrypt/live/login.nopei.com/privkey.pem"
+    mem_limit: 128m
+    cpus: 0.5
+    networks:
+      - internal
+
   proxy:
     # The single public HTTPS entry (host port 443). Routes:
     #   mail.<domain>    -> stalwart:443  (JMAP / DAV)

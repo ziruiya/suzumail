@@ -51,5 +51,77 @@
 }
 
 {$WEBMAIL_DOMAIN} {
-	reverse_proxy bulwark:3000
+	# One-click device setup (ONECLICK-01, 2026-12-07): the profile
+	# generation service owns /config/* on the webmail hostname (the
+	# Bulwark modal links there same-origin). Everything else is the
+	# webmail as before.
+	handle /config/* {
+		reverse_proxy oneclick-configsvc:8080
+	}
+	handle {
+		reverse_proxy bulwark:3000
+	}
+}
+
+# ---------------------------------------------------------------------
+# ONECLICK-01 (2026-12-07): client autodiscovery hostnames.
+# Stalwart serves the discovery documents natively (Mozilla
+# Autoconfig, Microsoft POX Autodiscover, PACC); these hostnames are
+# DNS CNAMEs to the mail host and proxy to the same upstream, so the
+# upstream certificate verification name stays the mail hostname.
+# Certificates are pinned files exactly like the other hostnames
+# (certbot standalone lineage per hostname; see the deploy host's
+# live Caddyfile, which is authoritative and carries these blocks in
+# concrete form).
+# ---------------------------------------------------------------------
+
+autoconfig.nopei.com {
+	tls /data/certs/autoconfig.nopei.com.crt /data/certs/autoconfig.nopei.com.key
+	# Management-surface paths: refused at the edge, never proxied.
+	@mgmt path /admin /admin/* /management /management/* /api/admin /api/admin/*
+	handle @mgmt {
+		respond 404
+	}
+	# iOS one-click profile (mailcow-style URL): generated and
+	# CMS-signed by the config service.
+	handle /email.mobileconfig {
+		reverse_proxy oneclick-configsvc:8080
+	}
+	handle {
+		reverse_proxy stalwart:443 {
+			transport http {
+				tls_server_name inbound.nopei.com
+			}
+		}
+	}
+}
+
+autodiscover.nopei.com {
+	tls /data/certs/autodiscover.nopei.com.crt /data/certs/autodiscover.nopei.com.key
+	@mgmt path /admin /admin/* /management /management/* /api/admin /api/admin/*
+	handle @mgmt {
+		respond 404
+	}
+	handle {
+		reverse_proxy stalwart:443 {
+			transport http {
+				tls_server_name inbound.nopei.com
+			}
+		}
+	}
+}
+
+ua-auto-config.nopei.com {
+	tls /data/certs/ua-auto-config.nopei.com.crt /data/certs/ua-auto-config.nopei.com.key
+	@mgmt path /admin /admin/* /management /management/* /api/admin /api/admin/*
+	handle @mgmt {
+		respond 404
+	}
+	handle {
+		reverse_proxy stalwart:443 {
+			transport http {
+				tls_server_name inbound.nopei.com
+			}
+		}
+	}
 }

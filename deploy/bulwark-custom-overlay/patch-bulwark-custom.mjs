@@ -94,6 +94,21 @@
  *       / exception exits cannot break the chain. Nothing is ever
  *       consumed by time or by network success alone. Drafts and
  *       the outbox are untouched.
+ *   R27 One-click device setup loader (2026-12-07, ONECLICK-01):
+ *       appends a marker-tagged loader for /suzu-oneclick.js to the
+ *       app-shell chunk(s), same anchor as R12. The script is
+ *       Suzu-owned (public/, copied by the Dockerfile); it adds a
+ *       "Device setup" entry to the settings navigation whose modal
+ *       offers the per-account signed .mobileconfig download
+ *       (suzumail-configsvc, /config/mobileconfig) for Apple devices
+ *       and autodiscovery-based setup guidance for Outlook/Android.
+ *   R28 One-click loader for the settings shell (2026-12-07,
+ *       ONECLICK-01): live verification showed /settings/* pages do
+ *       NOT load the mail app-shell chunk R12/R27 anchor on, so the
+ *       entry never appeared where it belongs. R28 appends the same
+ *       loader (self-guarded against double injection) to the
+ *       settings-tab component chunks, anchored on the literal
+ *       "settings-tab-" testid prefix.
  *
  * Usage:
  *   node patch-bulwark-custom.mjs [--check] [--app /app]
@@ -1016,6 +1031,85 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     else writeFileSync(swPath, out);
   }
   note("R9-sw", { hits });
+}
+
+/* ---------------- R27: one-click device setup loader ---------------- */
+{
+  // ONECLICK-01 (2026-12-07): inject a tiny loader for the Suzu-owned
+  // /suzu-oneclick.js into the app-shell client chunk(s) — the same
+  // anchor as R12 ("Skip to message list"). The script adds a
+  // "Device setup" entry to the settings navigation which opens a
+  // modal: per-account signed .mobileconfig download for Apple
+  // devices (served by suzumail-configsvc at /config/mobileconfig)
+  // and autodiscovery-based guidance for Outlook / Android.
+  // Idempotent via the marker comment; fail-loud when neither the
+  // anchor nor the marker can be found (upstream layout changed).
+  const MARKER = "suzu-oneclick-loader";
+  const LOADER =
+    `/*${MARKER}*/(function(){try{var s=document.createElement("script");` +
+    `s.src="/suzu-oneclick.js";s.defer=true;` +
+    `document.head.appendChild(s);}catch(e){}})();`;
+  const ANCHOR = "Skip to message list";
+  let injected = 0, already = 0, candidates = 0;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    if (text.includes(MARKER)) { already++; continue; }
+    if (!text.includes(ANCHOR)) continue;
+    candidates++;
+    if (check) {
+      fail("R27-oneclick-loader", `${file}: oneclick loader not injected`);
+      continue;
+    }
+    writeFileSync(file, text + "\n" + LOADER + "\n");
+    injected++;
+  }
+  if (!check && injected === 0 && already === 0) {
+    fail("R27-oneclick-loader", "no app-shell chunk found (anchor missing) — upstream layout changed");
+  }
+  if (check && already === 0) {
+    fail("R27-oneclick-loader", "oneclick loader marker not found in any chunk");
+  }
+  note("R27-oneclick-loader", { injected, already, candidates });
+}
+
+/* ---------------- R28: one-click loader, settings shell ------------ */
+{
+  // ONECLICK-01 (2026-12-07): the /settings/* routes do not load the
+  // mail app-shell chunk ("Skip to message list") that R27 anchors
+  // on — verified live against the test stack: settings pages load
+  // neither custom loader, mail pages load both. The settings tab
+  // component chunks carry the literal "settings-tab-" testid
+  // prefix; append the same /suzu-oneclick.js loader there. The
+  // loader is self-guarded (no-op when the script tag is already
+  // present) and the script boots at most once per page, so chunks
+  // shared with other shells cannot double-inject. Fail-loud like
+  // every other rule.
+  const MARKER = "suzu-oneclick-settings-loader";
+  const LOADER =
+    `/*${MARKER}*/(function(){try{if(document.querySelector('script[src="/suzu-oneclick.js"]'))return;var s=document.createElement("script");` +
+    `s.src="/suzu-oneclick.js";s.defer=true;` +
+    `document.head.appendChild(s);}catch(e){}})();`;
+  const ANCHOR = "settings-tab-";
+  let injected = 0, already = 0, candidates = 0;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    if (text.includes(MARKER)) { already++; continue; }
+    if (!text.includes(ANCHOR)) continue;
+    candidates++;
+    if (check) {
+      fail("R28-oneclick-settings-loader", `${file}: oneclick settings loader not injected`);
+      continue;
+    }
+    writeFileSync(file, text + "\n" + LOADER + "\n");
+    injected++;
+  }
+  if (!check && injected === 0 && already === 0) {
+    fail("R28-oneclick-settings-loader", "no settings-tab chunk found (anchor missing) — upstream layout changed");
+  }
+  if (check && already === 0) {
+    fail("R28-oneclick-settings-loader", "oneclick settings loader marker not found in any chunk");
+  }
+  note("R28-oneclick-settings-loader", { injected, already, candidates });
 }
 
 console.log(JSON.stringify({ mode: check ? "check" : "patch", failures }));

@@ -66,6 +66,8 @@ Bulwark 1.22.1 的管理配置存储（`.next/server/chunks/8588.js` 的 schema�
 | R12 | 恢复确认横幅 loader 注入（详见文末 R12 节） |
 | R13 | 断网恢复自动增量同步（详见文末 R13 节）：SSE 状态事件处理器不再预先推进 pollingStates 记账，断网期间拉取失败的变更在恢复联网后由状态比对重新驱动 |
 | R16 | 合并确认式状态消费（详见文末 R16 节）：checkForStateChanges 检出差异只登记待确认项，确认只认邮件存储层自身的合并提交信号（R16-W/E）；未确认项由按代际隔离的退避再驱动持续重发；首次见到状态键也发出事件，全仓无静默播种 |
+| R27 | 一键配置 loader 注入（详见文末 R27 节）：与 R12 同锚点把 /suzu-oneclick.js 的 loader 注入 app-shell chunk；脚本在设置导航加「一键配置」入口，modal 内含按账户签名的 .mobileconfig 下载（configsvc）与依赖自动发现的分平台引导 |
+| R28 | 一键配置 loader 的设置页补注入（详见文末 R27 节）：实测 /settings/* 不加载 app-shell chunk，R27 在设置页不生效；R28 以 "settings-tab-" 为锚点把同一 loader（自带防重复守卫）注入设置页组件 chunk |
 
 每条规则都声明最小命中数：命中不足、或源与已补丁目标都找不到，
 构建以退出码 2 失败，不许静默跳过。`--check` 模式在构建内二次自检。
@@ -742,3 +744,33 @@ try＋await 腿＋finally 记录器）在桩模块作用域下整
 脚本读回页面内 __suzuDirectDone 实际记录（含 ld/md
 字段）与收敛全程。候选镜像
 suzumail/bulwark:1.22.1-suzu.24。
+
+## R27：一键配置入口（2026-12-07 ONECLICK-01）
+
+主人 2026-12-07 亲批的新功能：让用户在 Webmail 里一键把邮箱
+装到当前设备。两条腿：
+
+- **服务器自动发现**（与覆盖层无关，在 Stalwart 配置＋DNS 层）：
+  原生 Autoconfig/Autodiscover/PACC＋SRV，Outlook/安卓/Thunderbird
+  输邮箱即自动带出设置。配置修正（删 services/pop3、smtp
+  cleartext=true）见 deploy/config/settings-manifest.json。
+- **Webmail 入口**（本规则）：suzu-oneclick.js 在设置导航追加
+  「一键配置／デバイス設定／Device setup」一项（语言跟随界面），
+  点击开 modal：
+  - 苹果区：下载当前账户专属的已签名 .mobileconfig（同源
+    /config/mobileconfig?email=…，由 deploy/oneclick-configsvc
+    生成＋CMS 签名；**描述文件不含密码**，安装时输一次）；
+  - Windows Outlook／Android 区：依赖自动发现的三步引导；
+  - 手动参数兜底块（IMAP 993 SSL／SMTP 587 STARTTLS 或 465 SSL）。
+  账户枚举与 suzu-recovery-banner.js 同口径（account-registry）；
+  枚举不到时 modal 退化为邮箱输入框。脚本全防御式：锚点缺失
+  静默不注入，不伤上游 UI。
+
+升级维护：同 R12——升版时先核对 app-shell 锚点（"Skip to
+message list"）与设置导航 DOM 形态，R27 会 fail-loud。
+设置导航实测形态（1.22.1 活体 DOM）：子导航是
+button[data-testid="settings-tab-*"] 按钮列而非 <a> 链接，
+注入锚点取 settings-tab-account 并克隆其 class。
+候选镜像 suzumail/bulwark:1.22.1-suzu.27（suzu.25 为锚点修正前
+的测试栈候选、suzu.26 为设置页 loader 补注入（R28）前的测试栈
+候选，均未部署生产，已被 suzu.27 取代）。
