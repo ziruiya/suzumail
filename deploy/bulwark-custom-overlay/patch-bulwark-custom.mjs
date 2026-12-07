@@ -62,26 +62,35 @@
  *       state-anchored Email/changes — incremental and idempotent
  *       (a duplicate event after a successful fetch yields an empty
  *       change set), no reload, drafts and the outbox untouched.
- *   R14 Poll-check consumption deferral (2026-12-07, feature-gap
- *       batch R3): checkForStateChanges has the symmetric flaw on the
- *       poll path — it advances pollingStates the moment it fires a
- *       StateChange, with no delivery confirmation from the app
- *       layer. If every app refresh leg then fails transiently
- *       (verified live: state check succeeds, all refresh legs fail,
- *       no further server change — the original session never
- *       converges), the change is consumed exactly as in the R13
- *       case. R14 makes that advancement deferred and self-healing:
- *       (a) the pollingStates write becomes a 40 s delayed write,
- *       one non-resetting timer per state key, so any state check
- *       inside the window still sees the difference and re-fires;
- *       (b) every fired StateChange schedules one extra
- *       checkForStateChanges 10 s later, so re-drives keep coming
- *       inside the window even with no external trigger. The ledger
- *       lands 40 s after the first fire and checks go quiet again;
- *       worst case is a few extra StateChange re-fires per change,
- *       each yielding an empty Email/changes once the app has
- *       converged. The SSE path and fetchCurrentStates seeding are
- *       untouched.
+ *   R15 Confirmed state consumption (2026-12-07, feature-gap batch
+ *       R4; replaces the rejected R14 time-based deferral, which was
+ *       never deployed): checkForStateChanges has the symmetric flaw
+ *       on the poll path — it advances pollingStates the moment it
+ *       fires a StateChange, with no confirmation that the app layer
+ *       actually merged the change. If every app refresh leg then
+ *       fails transiently (verified live on the R13-only build: state
+ *       check succeeds, all refresh legs fail, no further server
+ *       change — the original session never converges), the change
+ *       is consumed exactly as in the R13 case. R15 ties consumption
+ *       to confirmed success instead of elapsed time:
+ *       (a) the diff loop fires on first sight of a state key too
+ *       (no silent seeding anywhere — fetchCurrentStates' seeding
+ *       write is removed as well), and for a changed key it only
+ *       REGISTERS a pending entry {state, ledgerObject} instead of
+ *       advancing pollingStates;
+ *       (b) a confirmation hook in networkRequest (which only app
+ *       traffic uses — the poll path calls authenticatedFetch
+ *       directly) watches successful Email/Mailbox/Calendar/
+ *       CalendarEvent/SieveScript changes|query|get responses and,
+ *       for the matching account+type key whose pending entry is
+ *       bound to the CURRENT ledger object, advances pollingStates
+ *       and clears the pending entry;
+ *       (c) unconfirmed pendings are re-driven by a single-timer
+ *       backoff re-check (10 s doubling, 60 s cap, generation-bound
+ *       to the ledger object, stops when no pendings remain or the
+ *       session was reset). Nothing is ever consumed by time alone;
+ *       during outages/429 the re-drive cadence is the only extra
+ *       traffic. Drafts and the outbox are untouched.
  *
  * Usage:
  *   node patch-bulwark-custom.mjs [--check] [--app /app]
@@ -495,50 +504,94 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   );
 }
 
-/* ---------------- R14: poll-check consumption deferral ------------- */
+/* ---------------- R15: confirmed state consumption ----------------- */
 {
-  // checkForStateChanges (static + server copies) ends its diff loop
-  // with:
-  //   void 0!==l&&l!==o&&((r[A]??={})[B]=o,this.reportedStates[s]=o),
-  //   this.pollingStates[s]=o            <- deferred by this rule
-  // }Object.keys(r).length>0&&(...,this.stateChangeCallback?.(
-  //   {"@type":"StateChange",changed:r}))   <- gains a 10 s re-drive
-  // The }Object.keys anchor pins the assignment to this function
-  // (fetchCurrentStates' seeding write has a different tail and is
-  // intentionally NOT touched). Backreferences pin repeated
-  // identifiers, so both identifier namings (static/server) match.
+  // Four sub-patches on the JMAP push client (static + server copies):
+  //  A) checkForStateChanges diff loop: fire condition drops the
+  //     defined-baseline requirement (first sight fires too), and the
+  //     unconditional ledger advance becomes: unchanged -> write (a
+  //     value no-op), changed -> register a pending entry bound to
+  //     the current ledger object instead of advancing.
+  //     Original:
+  //       void 0!==l&&l!==o&&((r[n.accountId]??={})[n.stateKey]=o,
+  //         this.reportedStates[s]=o),this.pollingStates[s]=o
+  //  B) the same function's fire tail gains a re-drive kick:
+  //       ...,this.stateChangeCallback?.({...}),this._psKick?.())
+  //     _psKick is defined lazily inside sub-patch A's pending
+  //     registration (same function, always runs before the tail).
+  //  C) networkRequest's successful return is preceded by a
+  //     confirmation call (this._psCf ??= (q,w)=>{...})(calls, resp).
+  //     Only app traffic reaches networkRequest; the poll path uses
+  //     authenticatedFetch directly, so confirmations can only come
+  //     from real app refreshes.
+  //  D) fetchCurrentStates loses its silent seeding write.
   const SRC_A =
-    /this\.pollingStates\[([\w$]+)\]=([\w$]+)\}Object\.keys/g;
+    /void 0!==([\w$]+)&&\1!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),this\.pollingStates\[\5\]=\2\}Object\.keys/g;
   const DST_A =
-    /\(this\._psD\?\?=\{\}\)\[([\w$]+)\]\|\|\(\(this\._psD\?\?=\{\}\)\[\1\]=setTimeout\(\(\)=>\{delete this\._psD\[\1\];this\.pollingStates\[\1\]=([\w$]+)\},4e4\)\)\}Object\.keys/;
+    /([\w$]+)!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),\(\1===\2\?this\.pollingStates\[\5\]=\2:\(\(this\._psP\?\?=\{\}\)\[\5\]=\{v:\2,g:this\.pollingStates\},\(this\._psKick\?\?=\(\)=>\{if\(this\._psT\)return;this\._psN=this\._psN\?\?0;const g=this\.pollingStates;const d=Math\.min\(1e4\*2\*\*this\._psN,6e4\);this\._psN\+\+;this\._psT=setTimeout\(\(\)=>\{this\._psT=null;if\(this\.pollingStates!==g\)return;if\(!this\._psP\|\|!Object\.keys\(this\._psP\)\.length\)\{this\._psN=0;return\}this\.checkForStateChanges\(\)\},d\)\}\)\(\)\)\)\}Object\.keys/;
   const SRC_B =
-    /this\.stateChangeCallback\?\.\(\{"@type":"StateChange",changed:([\w$]+)\}\)\)/g;
+    /this\.stateChangeCallback\?\.\(\{"@type":"StateChange",changed:([\w$]+)\}\)\)\}catch\{\}/g;
   const DST_B =
-    /this\.stateChangeCallback\?\.\(\{"@type":"StateChange",changed:([\w$]+)\}\),setTimeout\(\(\)=>\{this\.checkForStateChanges\(\)\},1e4\)\)/;
-  const patcher = (text) => {
-    const na = (text.match(SRC_A) || []).length;
-    const nb = (text.match(SRC_B) || []).length;
-    if (na === 0 && nb === 0) return { text, hits: 0 };
-    if (na !== nb)
-      fail(
-        "R14-poll-defer",
-        `asymmetric R14 anchors in one file: advance=${na} fire=${nb}`
-      );
-    let out = text.replace(
-      SRC_A,
-      (s, g1, g2) =>
-        `(this._psD??={})[${g1}]||((this._psD??={})[${g1}]=setTimeout(()=>{delete this._psD[${g1}];this.pollingStates[${g1}]=${g2}},4e4))}Object.keys`
-    );
-    out = out.replace(
-      SRC_B,
-      (s, g1) =>
-        `this.stateChangeCallback?.({"@type":"StateChange",changed:${g1}}),setTimeout(()=>{this.checkForStateChanges()},1e4))`
-    );
-    return { text: out, hits: na + nb };
+    /this\.stateChangeCallback\?\.\(\{"@type":"StateChange",changed:([\w$]+)\}\),this\._psKick\?\.\(\)\)\}catch\{\}/;
+  const SRC_D =
+    /if\(void 0!==this\.pollingStates\[([\w$]+)\]\)continue;this\.pollingStates\[\1\]=([\w$]+)\.state/g;
+  const DST_D =
+    /if\(void 0!==this\.pollingStates\[([\w$]+)\]\)continue;/;
+  const CF_BODY =
+    `(q,w)=>{if(!this._psP)return;const m={};for(const x of q||[])m[x[2]]=x;for(const x of w?.methodResponses??[]){if("error"===x[0])continue;const rq=m[x[2]];if(!rq)continue;const nm=rq[0];if(!/\\/(changes|query|get)$/.test(nm))continue;const ac=rq[1]?.accountId;if(!ac)continue;const k=ac+":"+nm.split("/")[0];const p=this._psP[k];if(p&&p.g===this.pollingStates){this.pollingStates[k]=p.v;delete this._psP[k]}}if(this._psP&&!Object.keys(this._psP).length){if(this._psT){clearTimeout(this._psT);this._psT=null}this._psN=0}}`;
+  const patchC = (text) => {
+    const i = text.indexOf("async networkRequest(");
+    if (i < 0) return { text, hits: 0 };
+    const head = text.slice(i, i + 400);
+    const cm = head.match(/methodCalls:([\w$]+)/);
+    if (!cm) return { text, hits: 0 };
+    const tailRe = /return ([\w$]+)\}\}async getQuota/;
+    const tm = text.slice(i).match(tailRe);
+    if (!tm) return { text, hits: 0 };
+    const at = i + tm.index;
+    const replacement = `return (this._psCf??=${CF_BODY})(${cm[1]},${tm[1]}),${tm[1]}}async getQuota`;
+    return {
+      text: text.slice(0, at) + replacement + text.slice(at + tm[0].length),
+      hits: 1,
+    };
   };
-  applyRule("R14-poll-defer", allJs, patcher, {
-    minHits: 4,
-    targetProbe: (t) => DST_A.test(t) && DST_B.test(t),
+  const DST_C =
+    /return \(this\._psCf\?\?=\(q,w\)=>\{if\(!this\._psP\)return;/;
+  const patcher = (text) => {
+    let hits = 0;
+    let out = text;
+    const na = (out.match(SRC_A) || []).length;
+    if (na > 0) {
+      out = out.replace(SRC_A, (s, g1, g2, g3, g4, g5) =>
+        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:((this._psP??={})[${g5}]={v:${g2},g:this.pollingStates},(this._psKick??=()=>{if(this._psT)return;this._psN=this._psN??0;const g=this.pollingStates;const d=Math.min(1e4*2**this._psN,6e4);this._psN++;this._psT=setTimeout(()=>{this._psT=null;if(this.pollingStates!==g)return;if(!this._psP||!Object.keys(this._psP).length){this._psN=0;return}this.checkForStateChanges()},d)})()))}Object.keys`
+      );
+      hits += na;
+    }
+    const nb = (out.match(SRC_B) || []).length;
+    if (nb > 0) {
+      out = out.replace(
+        SRC_B,
+        (s, g1) =>
+          `this.stateChangeCallback?.({"@type":"StateChange",changed:${g1}}),this._psKick?.())}catch{}`
+      );
+      hits += nb;
+    }
+    const nd = (out.match(SRC_D) || []).length;
+    if (nd > 0) {
+      out = out.replace(SRC_D, (s, g1) => `if(void 0!==this.pollingStates[${g1}])continue;`);
+      hits += nd;
+    }
+    const pc = patchC(out);
+    if (pc.hits > 0) { out = pc.text; hits += pc.hits; }
+    if (hits > 0 && hits !== 4)
+      fail("R15-confirmed-consumption", `partial R15 in one file: ${hits}/4 sub-patches`);
+    return { text: out, hits };
+  };
+  applyRule("R15-confirmed-consumption", allJs, patcher, {
+    minHits: 8,
+    targetProbe: (t) =>
+      DST_A.test(t) && DST_B.test(t) && DST_C.test(t) && DST_D.test(t) &&
+      !/if\(void 0!==this\.pollingStates\[[\w$]+\]\)continue;this\.pollingStates\[[\w$]+\]=[\w$]+\.state/.test(t),
   });
 }
 
