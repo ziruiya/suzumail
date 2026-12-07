@@ -624,11 +624,26 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // paths (direct worker message; BroadcastChannel relay). Both gain
   // a registry write for "suzuMerged" events BEFORE the app's own
   // onEvent forwarding, in every bundled copy of the client class.
+  // R20 (feature-gap batch R8, live-store verification): the registry
+  // is keyed in TWO identifier domains. The store side names accounts
+  // by their store key ("user@server"), while the push client looks
+  // the current instance up by the JMAP account id (its this.accountId
+  // = session primaryAccounts["urn:ietf:params:jmap:mail"]) — the
+  // domain the merged signals themselves are keyed by. The R18/R19
+  // announcement carried only the store key, so in the live store the
+  // push client's lookup missed on every pending and nothing ever
+  // confirmed (fault injection had modelled both sides with one key).
+  // The announcement now also carries the engine's JMAP account id
+  // (W3 __jm), and this registry records the accepted instance under
+  // BOTH keys; retire clears both keys and the JMAP-prefixed merged
+  // signals. Acceptance is still decided solely by the announcement
+  // (epoch-monotonic, on the canonical store-key record); business
+  // events never move the current instance.
   const REG =
-    `((e.event&&((e.event.type==="suzuStoreInstance"&&e.event.__suzuEpoch&&((globalThis.__suzuCurInst??={})[e.event.account]=(!globalThis.__suzuCurInst[e.event.account]||e.event.__suzuEpoch>globalThis.__suzuCurInst[e.event.account].e||(e.event.__suzuEpoch===globalThis.__suzuCurInst[e.event.account].e&&e.event.__suzuInst===globalThis.__suzuCurInst[e.event.account].i)?{i:e.event.__suzuInst,e:e.event.__suzuEpoch}:globalThis.__suzuCurInst[e.event.account]))),(e.event.type==="suzuStoreRetire"&&globalThis.__suzuCurInst?.[e.event.account]?.i===e.event.__suzuInst&&((delete globalThis.__suzuCurInst[e.event.account]),(globalThis.__suzuMerged&&Object.keys(globalThis.__suzuMerged).forEach(k=>{if(k.startsWith(e.event.account+":"))delete globalThis.__suzuMerged[k]})),!0)),e.event.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,inst:e.event.__suzuInst,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)}))),!0)`;
+    `((e.event&&((e.event.type==="suzuStoreInstance"&&e.event.__suzuEpoch&&((()=>{const C=(globalThis.__suzuCurInst??={});const cur=C[e.event.account];if(!cur||e.event.__suzuEpoch>cur.e||(e.event.__suzuEpoch===cur.e&&e.event.__suzuInst===cur.i)){const rec={i:e.event.__suzuInst,e:e.event.__suzuEpoch};C[e.event.account]=rec;if(e.event.jmap)C[e.event.jmap]=rec}return !0})()),(e.event.type==="suzuStoreRetire"&&((globalThis.__suzuCurInst?.[e.event.account]?.i===e.event.__suzuInst)||(e.event.jmap&&globalThis.__suzuCurInst?.[e.event.jmap]?.i===e.event.__suzuInst))&&((delete globalThis.__suzuCurInst[e.event.account]),(e.event.jmap?delete globalThis.__suzuCurInst[e.event.jmap]:!0),(globalThis.__suzuMerged&&Object.keys(globalThis.__suzuMerged).forEach(k=>{if(k.startsWith((e.event.jmap||e.event.account)+":"))delete globalThis.__suzuMerged[k]})),!0)),e.event.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,inst:e.event.__suzuInst,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)})))),!0)`;
   const SRC_E1 = /case"event":this\.options\.onEvent\?\.\(e\.event\)\}\}/g;
   const SRC_E2 = /case"event":this\.isOwner\|\|this\.options\.onEvent\?\.\(e\.event\);break;/g;
-  const DST_E1 = /case"event":\(\(e\.event&&\(\(e\.event\.type==="suzuStoreInstance"&&e\.event\.__suzuEpoch&&\(\(globalThis\.__suzuCurInst/;
+  const DST_E1 = /suzuStoreInstance"&&e\.event\.__suzuEpoch&&\(\(\(\)=>\{const C=\(globalThis\.__suzuCurInst/;
   const DST_E2 = /\[e\.event\.jmap\+":"\+e\.event\.stateType\]=\{state:e\.event\.state,inst:e\.event\.__suzuInst,seq:\(globalThis\.__suzuMergedSeq=\(globalThis\.__suzuMergedSeq\?\?0\)\+1\)\}/;
   const patcher = (text) => {
     let hits = 0;
@@ -719,7 +734,21 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     "transaction(t){let r;try{r=Lo(this.tx,n=>this.db.exec(n),t)}catch(e){this.__suzuQ&&(this.__suzuQ.length=0);throw e}if(this.tx.depth===0&&this.__suzuQ&&this.__suzuQ.length){const q=this.__suzuQ;this.__suzuQ=[];for(const f of q)f()}return r}";
   const SRC_W3 = "this.emitter=t.emit??(()=>{})";
   const DST_W3 =
-    "this.emitter=((__f,__i)=>{let __an=!1;const __al=()=>{let v=0;try{v=(parseInt(D(this.db,\"__suzu_epoch\")||\"0\")||0)+1;I(this.db,\"__suzu_epoch\",String(v))}catch{v=0}return v};const __ann=()=>{const __ep=this.__suzuEpoch;if(__ep)__f({type:\"suzuStoreInstance\",account:this.account,__suzuInst:__i,__suzuEpoch:__ep})};this.__suzuAnnounce=__ann;this.__suzuRetire=()=>__f({type:\"suzuStoreRetire\",account:this.account,__suzuInst:__i,__suzuEpoch:this.__suzuEpoch});return e=>{let __ep=this.__suzuEpoch;if(!__ep)__ep=this.__suzuEpoch=__al();if(__ep&&!__an){try{__ann();__an=!0}catch{}}__f({...e,__suzuInst:__i,__suzuEpoch:__ep})}})(t.emit??(()=>{}),crypto.randomUUID())";
+    "this.emitter=((__f,__i)=>{let __an=!1;const __al=()=>{let v=0;try{v=(parseInt(D(this.db,\"__suzu_epoch\")||\"0\")||0)+1;I(this.db,\"__suzu_epoch\",String(v))}catch{v=0}return v};const __jm=()=>{try{return this.session?.primaryAccounts?.[\"urn:ietf:params:jmap:mail\"]??this.defaultJmap??null}catch{return null}};const __ann=()=>{const __ep=this.__suzuEpoch;if(__ep)__f({type:\"suzuStoreInstance\",account:this.account,jmap:__jm(),__suzuInst:__i,__suzuEpoch:__ep})};this.__suzuAnnounce=__ann;this.__suzuRetire=()=>__f({type:\"suzuStoreRetire\",account:this.account,jmap:__jm(),__suzuInst:__i,__suzuEpoch:this.__suzuEpoch});return e=>{let __ep=this.__suzuEpoch;if(!__ep)__ep=this.__suzuEpoch=__al();if(__ep&&!__an){try{__ann();__an=!0}catch{}}__f({...e,__suzuInst:__i,__suzuEpoch:__ep})}})(t.emit??(()=>{}),crypto.randomUUID())";
+  // R20 (feature-gap batch R8): W5's hook point does not reach late
+  // joiners — a non-owner tab's store client never calls openAccount
+  // (only the owner's client opens accounts; joiners talk to the
+  // owner through BroadcastChannel RPCs). W7/W8 therefore re-announce
+  // from the worker host itself: the first RPC arriving from a
+  // previously unseen clientId re-announces every open engine. The
+  // announcement is idempotent on the receiving side (epoch-monotonic
+  // acceptance), so an extra announce is harmless.
+  const SRC_W7 = "account:e})}),Z=new BroadcastChannel(Do)";
+  const DST_W7 =
+    "account:e})}),globalThis.__suzuJoin=f=>{try{if(!f||f===ko)return;const S=(globalThis.__suzuSeen??=new Set);if(S.has(f))return;S.add(f);for(const a of Se.accounts.values())try{a.engine.__suzuAnnounce?.()}catch{}}catch{}},Z=new BroadcastChannel(Do)";
+  const SRC_W8 = "if(t.kind===\"rpc\")try{let n=await xn().call(t.method,t.params);";
+  const DST_W8 =
+    "if(t.kind===\"rpc\")try{globalThis.__suzuJoin?.(t.from);let n=await xn().call(t.method,t.params);";
   const SRC_W5 = "n.engine.requestSync(),{created:!1}";
   const DST_W5 = "n.engine.requestSync(),n.engine.__suzuAnnounce?.(),{created:!1}";
   const SRC_W6 = "this.accounts.delete(t),await n.engine.close()";
@@ -736,6 +765,8 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     ["epochAssign", SRC_W4, DST_W4],
     ["openAccountReannounce", SRC_W5, DST_W5],
     ["closeAccountRetire", SRC_W6, DST_W6],
+    ["joinHookDef", SRC_W7, DST_W7],
+    ["joinHookCall", SRC_W8, DST_W8],
   ]) {
     if (text.includes(dst)) {
       note(`R16-W-store-merged-signal:${name}`, { hits: 0, alreadyPatched: true });
