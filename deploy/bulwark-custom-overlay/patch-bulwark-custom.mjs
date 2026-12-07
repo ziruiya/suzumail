@@ -62,6 +62,26 @@
  *       state-anchored Email/changes — incremental and idempotent
  *       (a duplicate event after a successful fetch yields an empty
  *       change set), no reload, drafts and the outbox untouched.
+ *   R14 Poll-check consumption deferral (2026-12-07, feature-gap
+ *       batch R3): checkForStateChanges has the symmetric flaw on the
+ *       poll path — it advances pollingStates the moment it fires a
+ *       StateChange, with no delivery confirmation from the app
+ *       layer. If every app refresh leg then fails transiently
+ *       (verified live: state check succeeds, all refresh legs fail,
+ *       no further server change — the original session never
+ *       converges), the change is consumed exactly as in the R13
+ *       case. R14 makes that advancement deferred and self-healing:
+ *       (a) the pollingStates write becomes a 40 s delayed write,
+ *       one non-resetting timer per state key, so any state check
+ *       inside the window still sees the difference and re-fires;
+ *       (b) every fired StateChange schedules one extra
+ *       checkForStateChanges 10 s later, so re-drives keep coming
+ *       inside the window even with no external trigger. The ledger
+ *       lands 40 s after the first fire and checks go quiet again;
+ *       worst case is a few extra StateChange re-fires per change,
+ *       each yielding an empty Email/changes once the app has
+ *       converged. The SSE path and fetchCurrentStates seeding are
+ *       untouched.
  *
  * Usage:
  *   node patch-bulwark-custom.mjs [--check] [--app /app]
@@ -473,6 +493,53 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
       targetProbe: (t) => DST.test(t),
     }
   );
+}
+
+/* ---------------- R14: poll-check consumption deferral ------------- */
+{
+  // checkForStateChanges (static + server copies) ends its diff loop
+  // with:
+  //   void 0!==l&&l!==o&&((r[A]??={})[B]=o,this.reportedStates[s]=o),
+  //   this.pollingStates[s]=o            <- deferred by this rule
+  // }Object.keys(r).length>0&&(...,this.stateChangeCallback?.(
+  //   {"@type":"StateChange",changed:r}))   <- gains a 10 s re-drive
+  // The }Object.keys anchor pins the assignment to this function
+  // (fetchCurrentStates' seeding write has a different tail and is
+  // intentionally NOT touched). Backreferences pin repeated
+  // identifiers, so both identifier namings (static/server) match.
+  const SRC_A =
+    /this\.pollingStates\[([\w$]+)\]=([\w$]+)\}Object\.keys/g;
+  const DST_A =
+    /\(this\._psD\?\?=\{\}\)\[([\w$]+)\]\|\|\(\(this\._psD\?\?=\{\}\)\[\1\]=setTimeout\(\(\)=>\{delete this\._psD\[\1\];this\.pollingStates\[\1\]=([\w$]+)\},4e4\)\)\}Object\.keys/;
+  const SRC_B =
+    /this\.stateChangeCallback\?\.\(\{"@type":"StateChange",changed:([\w$]+)\}\)\)/g;
+  const DST_B =
+    /this\.stateChangeCallback\?\.\(\{"@type":"StateChange",changed:([\w$]+)\}\),setTimeout\(\(\)=>\{this\.checkForStateChanges\(\)\},1e4\)\)/;
+  const patcher = (text) => {
+    const na = (text.match(SRC_A) || []).length;
+    const nb = (text.match(SRC_B) || []).length;
+    if (na === 0 && nb === 0) return { text, hits: 0 };
+    if (na !== nb)
+      fail(
+        "R14-poll-defer",
+        `asymmetric R14 anchors in one file: advance=${na} fire=${nb}`
+      );
+    let out = text.replace(
+      SRC_A,
+      (s, g1, g2) =>
+        `(this._psD??={})[${g1}]||((this._psD??={})[${g1}]=setTimeout(()=>{delete this._psD[${g1}];this.pollingStates[${g1}]=${g2}},4e4))}Object.keys`
+    );
+    out = out.replace(
+      SRC_B,
+      (s, g1) =>
+        `this.stateChangeCallback?.({"@type":"StateChange",changed:${g1}}),setTimeout(()=>{this.checkForStateChanges()},1e4))`
+    );
+    return { text: out, hits: na + nb };
+  };
+  applyRule("R14-poll-defer", allJs, patcher, {
+    minHits: 4,
+    targetProbe: (t) => DST_A.test(t) && DST_B.test(t),
+  });
 }
 
 /* ---------------- R9: service worker notification fallback ----------- */
