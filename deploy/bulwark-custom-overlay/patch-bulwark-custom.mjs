@@ -642,13 +642,15 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // forged confirmation.
   // R25 (GPT R11 verdict): (i) the generation/mode binding
   // moves to the task's ENTRY: the H step also inserts a
-  // snapshot (ledger object + probed mode) as the first
-  // statement of the handler's try, and records carry
-  // {ld: snapshotLedger, md: snapshotMode}; _psRc additionally
-  // requires md === "direct". A task that started under ledger
-  // G1 keeps its G1 label even if the ledger is replaced
-  // mid-flight, and a task that started in store mode can
-  // never produce a direct completion record. (ii)
+  // snapshot (ledger object + probed mode) at the handler's
+  // head — since R26 placed BEFORE the try, in the function
+  // scope, so the finally recorder can legally read it —
+  // and records carry {ld: snapshotLedger, md: snapshotMode};
+  // _psRc additionally requires md === "direct". A task that
+  // started under ledger G1 keeps its G1 label even if the
+  // ledger is replaced mid-flight, and a task that started in
+  // store mode can never produce a direct completion record.
+  // (ii)
   // EmailSubmission leaves the confirmable set: its two
   // refresh functions (refreshScheduledMetadata,
   // fetchScheduledEmails) both catch internally and never
@@ -714,16 +716,23 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
         fail("R16-merge-confirmed-consumption", "handleStateChange head found but its emailListSync read was not");
       let did = 0;
       // R25 (GPT R11 verdict, M-05-R1-a/b): capture the task's
-      // generation (ledger object) and mode AT ENTRY — the first
-      // statement inside the try, before any await. The finally
-      // recorder stamps records with this snapshot; a completion
-      // time read of the ledger would mislabel an in-flight task
-      // after a mid-flight ledger replacement.
+      // generation (ledger object) and mode AT ENTRY, before any
+      // await. The finally recorder stamps records with this
+      // snapshot; a completion-time read of the ledger would
+      // mislabel an in-flight task after a mid-flight ledger
+      // replacement.
+      // R26 (GPT R12 verdict, M-05-R1-SCOPE): the snapshot must
+      // be declared BEFORE the try, in the function scope —
+      // a const declared inside the try block is not visible
+      // in the sibling finally block (the R25 placement threw
+      // a ReferenceError that the recorder's own catch
+      // swallowed, so no completion record was ever written).
       const headEnd = hm.index + hm[0].length;
-      if (!out.slice(headEnd, headEnd + 30).startsWith("const __suzuSnapLd=")) {
+      if (!out.includes("const __suzuSnapLd=")) {
         const snap =
           `const __suzuSnapLd=${hm[2]}.pollingStates,__suzuSnapMd=(()=>{try{const mf=globalThis.__suzuModeFor;return mf?mf(${hm[2]}.getAccountId()):"unknown"}catch{return "unknown"}})();`;
-        out = out.slice(0, headEnd) + snap + out.slice(headEnd);
+        const insertAt = headEnd - "try{".length;
+        out = out.slice(0, insertAt) + snap + out.slice(insertAt);
         did = 1;
       }
       const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
