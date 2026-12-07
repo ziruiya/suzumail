@@ -515,36 +515,45 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // responses, or responses belonging to an older session generation).
   //
   // Confirmation now comes from the mail store itself (see R16-W /
-  // R16-E below): the store worker emits a "suzuMerged" event at the
-  // exact moment a sync_state row reaches state === target — i.e.
-  // after the changes walk for that account+type has been applied and
-  // committed in the store DB (setSyncState runs inside the same DB
-  // transaction as the data merge). The main-thread store client
-  // records these signals in globalThis.__suzuMerged with a global
-  // sequence number. The push client confirms a pending entry only
-  // when a signal with seq > the pending's registration sequence
-  // reports state === pending.v for the same account:type key and the
-  // pending belongs to the current ledger generation.
+  // R16-E below): the store worker emits a "suzuMerged" event when a
+  // sync_state row reaches state === target. R17 amendments (GPT R5
+  // verdict, M-01-R1/R2/R4-cleanup):
+  //  - setSyncState runs INSIDE the caller's DB transaction, so the
+  //    emission is buffered while a transaction is open and flushed
+  //    only after the outermost transaction COMMITs; a rollback
+  //    discards it. Only then is the signal a commit receipt.
+  //  - Every engine event is stamped with a per-instance id
+  //    (__suzuInst). The main-thread store client records suzuMerged
+  //    signals in globalThis.__suzuMerged as {state, inst, seq} and
+  //    tracks the current instance per account in __suzuCurInst.
+  //  - A pending's q is the registry's global sequence watermark at
+  //    registration time (ONE clock domain — the R16 client-local
+  //    _psQ counter made seq > q meaningless), and the pending also
+  //    captures the store instance current for its account; the
+  //    reconciler additionally deletes stale-generation pendings,
+  //    and the re-drive stop check counts only current-generation
+  //    pendings.
   //
   // Sub-patches on the JMAP push client (static + server copies):
   //  A) diff loop: first sight fires too; changed keys register a
-  //     pending {v, g: ledger object, q: registration sequence}
-  //     instead of advancing the ledger; registration arms the
-  //     re-drive (per-generation timer state in a WeakMap; the step
-  //     re-arms BEFORE invoking the check, so rate-limit / in-flight /
-  //     exception / empty-response exits can never kill the chain).
+  //     pending {v, g: ledger object, q: registry watermark,
+  //     i: store instance, a: account id} instead of advancing the
+  //     ledger; registration arms the re-drive (per-generation timer
+  //     state in a WeakMap; the step re-arms BEFORE invoking the
+  //     check, so rate-limit / in-flight / exception /
+  //     empty-response exits can never kill the chain).
   //  B) fire tail gains the re-drive kick.
   //  R) checkForStateChanges reconciles pendings against the merged
   //     registry at entry and again after the poll fetch returns.
   //  D) fetchCurrentStates loses its silent seeding write.
   const RC_BODY =
-    `()=>{const M=globalThis.__suzuMerged;if(!M||!this._psP)return;for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates)continue;const m=M[k];if(m&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
+    `()=>{const M=globalThis.__suzuMerged;if(!M||!this._psP)return;for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates){delete this._psP[k];continue}const m=M[k];if(m&&m.state===p.v&&m.seq>p.q&&(p.i?m.inst===p.i:m.inst===(globalThis.__suzuCurInst??{})[p.a])){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
   const KICK_BODY =
-    `()=>{const g=this.pollingStates;const W=(this._psW??=new WeakMap);let s=W.get(g);if(!s){s={t:null,n:0};W.set(g,s)}if(s.t)return;const step=()=>{s.t=null;if(this.pollingStates!==g)return;if(!this._psP||!Object.keys(this._psP).length){s.n=0;return}const d=Math.min(1e4*2**s.n,6e4);s.n++;s.t=setTimeout(step,d);this.checkForStateChanges()};const d=Math.min(1e4*2**s.n,6e4);s.n++;s.t=setTimeout(step,d)}`;
+    `()=>{const g=this.pollingStates;const W=(this._psW??=new WeakMap);let s=W.get(g);if(!s){s={t:null,n:0};W.set(g,s)}if(s.t)return;const step=()=>{s.t=null;if(this.pollingStates!==g)return;if(!this._psP||!Object.values(this._psP).some(p=>p.g===g)){s.n=0;return}const d=Math.min(1e4*2**s.n,6e4);s.n++;s.t=setTimeout(step,d);this.checkForStateChanges()};const d=Math.min(1e4*2**s.n,6e4);s.n++;s.t=setTimeout(step,d)}`;
   const SRC_A =
     /void 0!==([\w$]+)&&\1!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),this\.pollingStates\[\5\]=\2\}Object\.keys/g;
   const DST_A =
-    /([\w$]+)!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),\(\1===\2\?this\.pollingStates\[\5\]=\2:\(\(this\._psP\?\?=\{\}\)\[\5\]=\(this\._psP\[\5\]\?\.v===\2&&this\._psP\[\5\]\.g===this\.pollingStates\)\?this\._psP\[\5\]:\{v:\2,g:this\.pollingStates,q:\(this\._psQ=\(this\._psQ\?\?0\)\+1\)\},\(this\._psKick\?\?=\(\)=>\{const g=this\.pollingStates;const W=\(this\._psW\?\?=new WeakMap\);let s=W\.get\(g\);if\(!s\)\{s=\{t:null,n:0\};W\.set\(g,s\)\}if\(s\.t\)return;const step=\(\)=>\{s\.t=null;if\(this\.pollingStates!==g\)return;if\(!this\._psP\|\|!Object\.keys\(this\._psP\)\.length\)\{s\.n=0;return\}const d=Math\.min\(1e4\*2\*\*s\.n,6e4\);s\.n\+\+;s\.t=setTimeout\(step,d\);this\.checkForStateChanges\(\)\};const d=Math\.min\(1e4\*2\*\*s\.n,6e4\);s\.n\+\+;s\.t=setTimeout\(step,d\)\}\)\(\)\)\)\}Object\.keys/;
+    /([\w$]+)!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),\(\1===\2\?this\.pollingStates\[\5\]=\2:\(\(this\._psP\?\?=\{\}\)\[\5\]=\(this\._psP\[\5\]\?\.v===\2&&this\._psP\[\5\]\.g===this\.pollingStates\)\?this\._psP\[\5\]:\{v:\2,g:this\.pollingStates,q:\(globalThis\.__suzuMergedSeq\?\?0\),i:\(globalThis\.__suzuCurInst\?\?=\{\}\)\[\4\.accountId\],a:\4\.accountId\},\(this\._psKick\?\?=\(\)=>\{const g=this\.pollingStates;const W=\(this\._psW\?\?=new WeakMap\);let s=W\.get\(g\);if\(!s\)\{s=\{t:null,n:0\};W\.set\(g,s\)\}if\(s\.t\)return;const step=\(\)=>\{s\.t=null;if\(this\.pollingStates!==g\)return;if\(!this\._psP\|\|!Object\.values\(this\._psP\)\.some\(p=>p\.g===g\)\)\{s\.n=0;return\}const d=Math\.min\(1e4\*2\*\*s\.n,6e4\);s\.n\+\+;s\.t=setTimeout\(step,d\);this\.checkForStateChanges\(\)\};const d=Math\.min\(1e4\*2\*\*s\.n,6e4\);s\.n\+\+;s\.t=setTimeout\(step,d\)\}\)\(\)\)\)\}Object\.keys/;
   const SRC_B =
     /this\.stateChangeCallback\?\.\(\{"@type":"StateChange",changed:([\w$]+)\}\)\)\}catch\{\}/g;
   const DST_B =
@@ -565,7 +574,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     const na = (out.match(SRC_A) || []).length;
     if (na > 0) {
       out = out.replace(SRC_A, (s, g1, g2, g3, g4, g5) =>
-        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(this._psQ=(this._psQ??0)+1)},(this._psKick??=${KICK_BODY})()))}Object.keys`
+        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[${g4}.accountId],a:${g4}.accountId},(this._psKick??=${KICK_BODY})()))}Object.keys`
       );
       hits += na;
     }
@@ -616,11 +625,11 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // a registry write for "suzuMerged" events BEFORE the app's own
   // onEvent forwarding, in every bundled copy of the client class.
   const REG =
-    `(e.event?.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)},!0))`;
+    `((e.event&&(e.event.__suzuInst&&(e.event.account||e.event.jmap)&&((globalThis.__suzuCurInst??={})[e.event.account||e.event.jmap]=e.event.__suzuInst),e.event.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,inst:e.event.__suzuInst,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)}))),!0)`;
   const SRC_E1 = /case"event":this\.options\.onEvent\?\.\(e\.event\)\}\}/g;
   const SRC_E2 = /case"event":this\.isOwner\|\|this\.options\.onEvent\?\.\(e\.event\);break;/g;
-  const DST_E1 = /case"event":\(e\.event\?\.type==="suzuMerged"&&\(\(globalThis\.__suzuMerged\?\?=\{\}\)\[e\.event\.jmap\+":"\+e\.event\.stateType\]/;
-  const DST_E2 = /case"event":\(e\.event\?\.type==="suzuMerged"&&\(\(globalThis\.__suzuMerged\?\?=\{\}\)\[e\.event\.jmap\+":"\+e\.event\.stateType\]=\{state:e\.event\.state,seq:\(globalThis\.__suzuMergedSeq=\(globalThis\.__suzuMergedSeq\?\?0\)\+1\)\},!0\)\),this\.isOwner\|\|this\.options\.onEvent\?\.\(e\.event\);break;/;
+  const DST_E1 = /case"event":\(\(e\.event&&\(e\.event\.__suzuInst&&\(e\.event\.account\|\|e\.event\.jmap\)&&\(\(globalThis\.__suzuCurInst/;
+  const DST_E2 = /\[e\.event\.jmap\+":"\+e\.event\.stateType\]=\{state:e\.event\.state,inst:e\.event\.__suzuInst,seq:\(globalThis\.__suzuMergedSeq=\(globalThis\.__suzuMergedSeq\?\?0\)\+1\)\}/;
   const patcher = (text) => {
     let hits = 0;
     let out = text;
@@ -646,31 +655,59 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
 
 /* ---------------- R16-W: store-worker merged signal ---------------- */
 {
-  // public/store-worker.js: the sync engine's setSyncState gains a
-  // merged-signal emission. When a sync_state row reaches
-  // state === target (the target recorded by noteStateChange), the
-  // changes walk for that account+type has been fully applied and
-  // committed (setSyncState runs inside the merge transaction), so
-  // the engine emits {type:"suzuMerged", jmap, stateType, state} to
-  // the main thread. The emission sits outside the no-change guard,
-  // so re-noting an already-reached target re-emits the signal.
+  // public/store-worker.js, three anchors (R17 amendments per GPT R5
+  // verdict in parentheses):
+  //  W1 setSyncState: when a sync_state row reaches state === target
+  //     (the target recorded by noteStateChange), the changes walk
+  //     for that account+type has been fully applied, so the engine
+  //     emits {type:"suzuMerged", jmap, stateType, state}. The
+  //     emission sits outside the no-change guard, so re-noting an
+  //     already-reached target re-emits. (R17/M-01-R1: setSyncState
+  //     runs INSIDE the caller's DB transaction, so the emission is
+  //     buffered on the db object while a transaction is open and
+  //     only flushed by W2 after the outermost COMMIT; a rollback
+  //     discards it. Outside any transaction the write is already
+  //     durable, so it emits immediately.)
+  //  W2 db.transaction wrapper: after the transaction helper returns
+  //     successfully at depth 0, drain the buffered signal thunks;
+  //     on throw, clear the buffer and rethrow. Nested transaction
+  //     calls return at depth > 0 and never drain.
+  //  W3 engine emitter: every engine event is stamped with a
+  //     per-instance id (__suzuInst, a random UUID minted when the
+  //     engine is constructed), binding each signal to the store
+  //     instance and account scope that produced it (R17/M-01-R2).
   const swPath = join(app, "public", "store-worker.js");
   const SRC_W =
     "updated_at = excluded.updated_at`,[t,n,i.state,i.target,i.phase,a,this.now()])}noteStateChange(t){";
   const DST_W =
-    "updated_at = excluded.updated_at`,[t,n,i.state,i.target,i.phase,a,this.now()]);if(i.state&&i.target&&i.state===i.target)this.emitter({type:\"suzuMerged\",jmap:t,stateType:n,state:i.state})}noteStateChange(t){";
-  const text = readFileSync(swPath, "utf8");
-  if (text.includes(DST_W)) {
-    note("R16-W-store-merged-signal", { hits: 0, alreadyPatched: true });
-  } else if (text.includes(SRC_W)) {
-    if (check) fail("R16-W-store-merged-signal", "store-worker.js merged signal unpatched");
-    else {
-      writeFileSync(swPath, text.replace(SRC_W, DST_W));
-      note("R16-W-store-merged-signal", { hits: 1 });
+    "updated_at = excluded.updated_at`,[t,n,i.state,i.target,i.phase,a,this.now()]);if(i.state&&i.target&&i.state===i.target)(this.db.tx.depth>0?(this.db.__suzuQ??=[]).push(()=>this.emitter({type:\"suzuMerged\",jmap:t,stateType:n,state:i.state})):this.emitter({type:\"suzuMerged\",jmap:t,stateType:n,state:i.state}))}noteStateChange(t){";
+  const SRC_W2 = "transaction(t){return Lo(this.tx,n=>this.db.exec(n),t)}";
+  const DST_W2 =
+    "transaction(t){let r;try{r=Lo(this.tx,n=>this.db.exec(n),t)}catch(e){this.__suzuQ&&(this.__suzuQ.length=0);throw e}if(this.tx.depth===0&&this.__suzuQ&&this.__suzuQ.length){const q=this.__suzuQ;this.__suzuQ=[];for(const f of q)f()}return r}";
+  const SRC_W3 = "this.emitter=t.emit??(()=>{})";
+  const DST_W3 =
+    "this.emitter=((__f,__i)=>e=>__f({...e,__suzuInst:__i}))(t.emit??(()=>{}),crypto.randomUUID())";
+  let text = readFileSync(swPath, "utf8");
+  let changed = false;
+  for (const [name, src, dst] of [
+    ["setSyncState", SRC_W, DST_W],
+    ["dbTransaction", SRC_W2, DST_W2],
+    ["emitterStamp", SRC_W3, DST_W3],
+  ]) {
+    if (text.includes(dst)) {
+      note(`R16-W-store-merged-signal:${name}`, { hits: 0, alreadyPatched: true });
+    } else if (text.includes(src)) {
+      if (check) fail("R16-W-store-merged-signal", `store-worker.js ${name} unpatched`);
+      else {
+        text = text.replace(src, dst);
+        changed = true;
+        note(`R16-W-store-merged-signal:${name}`, { hits: 1 });
+      }
+    } else {
+      fail("R16-W-store-merged-signal", `store-worker.js ${name} anchor not found`);
     }
-  } else {
-    fail("R16-W-store-merged-signal", "store-worker.js setSyncState anchor not found");
   }
+  if (changed && !check) writeFileSync(swPath, text);
 }
 
 /* ---------------- R9: service worker notification fallback ----------- */
