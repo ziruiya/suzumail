@@ -63,6 +63,8 @@ Bulwark 1.22.1 的管理配置存储（`.next/server/chunks/8588.js` 的 schema�
 | R9 | sw.js 推送通知回退标题/正文 `Bulwark`→`SuzuMail`（缓存名是程序标识，不动） |
 | R10 | 语言包外的硬编码显示串：默认主题作者 `author:"Bulwark"`、Logo `alt:"Bulwark Mail"`、OAuth 动态注册 `client_name:"Bulwark Webmail"`（同意屏显示名）、侧栏关于按钮 alt 回退、管理台加服务器页帮助文案（`bulwark-mobile` client id 等程序标识不动） |
 | R11 | 客户端 locale 解析器（module 669241 及服务端副本）原本会在首访按 navigator.languages 协商、把 ja 浏览器在注水后翻成日语（SSR 是 zh 也不行）——短路为直接返回调用方给的回退（服务器/文档语言）；手动选择走设置存储与 NEXT_LOCALE cookie、不经此函数 |
+| R12 | 恢复确认横幅 loader 注入（详见文末 R12 节） |
+| R13 | 断网恢复自动增量同步（详见文末 R13 节）：SSE 状态事件处理器不再预先推进 pollingStates 记账，断网期间拉取失败的变更在恢复联网后由状态比对重新驱动 |
 
 每条规则都声明最小命中数：命中不足、或源与已补丁目标都找不到，
 构建以退出码 2 失败，不许静默跳过。`--check` 模式在构建内二次自检。
@@ -212,3 +214,32 @@ docker build -t suzumail/bulwark:1.22.1-suzu.2 deploy/bulwark-custom-overlay/
 升级维护：Bulwark 升版时若外壳 chunk 不再含该无障碍链接串，
 R12 会 fail-loud，届时按新外壳结构重新定位注入点并实测横幅
 显隐全链后再发版。
+
+## R13：断网恢复后原会话自动增量同步（2026-12-07 功能差距补做）
+
+背景（P3 终验第 3 项登记的差距，2026-12-07 双场景复现定版）：
+断网期间到达的新邮件，恢复联网后原会话不自动呈现（实测 120 秒
+以上无变化），须手动刷新/重登；新会话首屏即见。
+
+根因（JMAP 推送客户端 processSSEEvent，静态 chunk 8612＋服务端
+chunk 1644 两份同构）：SSE StateChange 事件到达时，处理器先把
+内部记账 pollingStates/reportedStates 推进到新状态、再回调应用层
+去拉 Email/changes。若这次拉取因断网失败，变更已被记账「消费」：
+恢复联网后 online 处理器调 checkForStateChanges 比对状态无差异，
+永不重发事件；单账户会话又无轮询兜底（慢轮询仅多账户或 SSE 槽位
+失败时启动），变更对本会话永久丢失。服务端无责（Email/changes
+按 sinceState 实测正常返回增量与新状态）。
+
+修复（补丁规则 R13）：从 SSE 事件处理器中摘掉 pollingStates 的
+推进一节（正则回溯引用锁定全部重复标识符，只命中该记账表达式；
+checkForStateChanges 自身的推进形状不同、不受影响）。reportedStates
+去重与回调照旧。在线路径行为不变；断网丢拉取时，恢复联网/标签页
+回可见/SSE 重连任一触发的状态比对都会重新检出差异、重发
+StateChange，应用层以自有 sinceState 重跑 Email/changes 增量合并：
+幂等（状态锚定，重复事件只得空增量）、不刷新页面（草稿与撰写态
+不丢）、不经过本地待发队列（不重复投递）。SSE 静默死亡由既有
+90 秒 ping 看门狗重连、重连成功时同样触发状态比对，一并自愈。
+
+升级维护：Bulwark 升版时若推送客户端记账表达式变形，R13 会
+fail-loud，届时按新代码重新核对「事件处理器是否预先推进状态
+记账」这一不变量后再调整规则。

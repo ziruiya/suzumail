@@ -46,6 +46,22 @@
  *       app-shell chunk(s) carrying the "Skip to message list" link.
  *       The banner script is Suzu-owned (public/, copied by the
  *       Dockerfile); this rule only injects its loader tag.
+ *   R13 Reconnect resync (2026-12-07, feature-gap batch): the JMAP
+ *       push client's processSSEEvent advances its pollingStates
+ *       bookkeeping to the new state BEFORE the app layer has fetched
+ *       the changed data. If that fetch fails (offline), the change is
+ *       silently consumed: on reconnect, checkForStateChanges sees no
+ *       state difference and never re-drives the fetch, and a
+ *       single-account session has no polling fallback — the original
+ *       session never shows the new mail until a manual reload.
+ *       R13 removes the pollingStates advancement from the SSE event
+ *       handler (reportedStates dedupe and the stateChange callback
+ *       are untouched). The next state check (online event,
+ *       visibilitychange, SSE reconnect) then still sees the
+ *       difference, re-fires StateChange, and the app re-runs its
+ *       state-anchored Email/changes — incremental and idempotent
+ *       (a duplicate event after a successful fetch yields an empty
+ *       change set), no reload, drafts and the outbox untouched.
  *
  * Usage:
  *   node patch-bulwark-custom.mjs [--check] [--app /app]
@@ -421,6 +437,42 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     fail("R12-banner-loader", "banner loader marker not found in any chunk");
   }
   note("R12-banner-loader", { injected, already, candidates });
+}
+
+/* ---------------- R13: reconnect resync (SSE state bookkeeping) ----- */
+{
+  // processSSEEvent in the JMAP push client (static + server copies):
+  //   this.reportedStates[K]!==V&&((T[A]??={})[B]=V,
+  //     this.pollingStates[K]=V,          <- removed by this rule
+  //     this.reportedStates[K]=V)
+  // See the header comment for the failure mode. Backreferences pin
+  // every repeated identifier, so the rule only fires on the exact
+  // bookkeeping expression, never on checkForStateChanges' own
+  // pollingStates advancement (different shape, intentionally kept).
+  const SRC =
+    /this\.reportedStates\[([\w$]+)\]!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\]\?\?=\{\}\)\[([\w$]+)\]=\2,this\.pollingStates\[\1\]=\2,this\.reportedStates\[\1\]=\2\)/g;
+  const DST =
+    /this\.reportedStates\[([\w$]+)\]!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\]\?\?=\{\}\)\[([\w$]+)\]=\2,this\.reportedStates\[\1\]=\2\)/;
+  applyRule(
+    "R13-resync",
+    allJs,
+    (text) => {
+      const n = (text.match(SRC) || []).length;
+      if (n === 0) return { text, hits: 0 };
+      return {
+        text: text.replace(
+          SRC,
+          (s, g1, g2, g3, g4, g5) =>
+            `this.reportedStates[${g1}]!==${g2}&&((${g3}[${g4}]??={})[${g5}]=${g2},this.reportedStates[${g1}]=${g2})`
+        ),
+        hits: n,
+      };
+    },
+    {
+      minHits: 2,
+      targetProbe: (t) => DST.test(t),
+    }
+  );
 }
 
 /* ---------------- R9: service worker notification fallback ----------- */
