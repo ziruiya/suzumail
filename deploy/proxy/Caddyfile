@@ -56,7 +56,13 @@
 	# Bulwark modal links there same-origin). Everything else is the
 	# webmail as before.
 	handle /config/* {
-		reverse_proxy oneclick-configsvc:8080
+		reverse_proxy oneclick-configsvc:8080 {
+			# The profile service rate-limits per real client IP
+			# (ONECLICK-01 pre-review G1-F01). header_up REPLACES
+			# the header with the address of Caddy's own TCP
+			# peer, so a requester cannot forge it.
+			header_up X-Real-IP {remote_host}
+		}
 	}
 	handle {
 		reverse_proxy bulwark:3000
@@ -85,7 +91,11 @@ autoconfig.nopei.com {
 	# iOS one-click profile (mailcow-style URL): generated and
 	# CMS-signed by the config service.
 	handle /email.mobileconfig {
-		reverse_proxy oneclick-configsvc:8080
+		reverse_proxy oneclick-configsvc:8080 {
+			# See the /config/* block: unforgeable client address
+			# for the profile service's rate limiter (G1-F01).
+			header_up X-Real-IP {remote_host}
+		}
 	}
 	handle {
 		reverse_proxy stalwart:443 {

@@ -12,10 +12,16 @@ CMS 签名，iPhone/Mac 点下载、装描述文件、输一次密码即完成�
   公开 autoconfig 文档里）＋请求方填写的邮箱地址。任意 @nopei.com
   地址可生成不构成越权：装上后仍须账户密码才能用。
 - 服务只在 compose 内网监听，**不发布主机端口**；公网可达路径
-  只有 Caddy 的两条路由（见下）。进程内按 IP 限速 20 次/60 秒。
-- 签名证书文件每次请求由 openssl 实时读取（只读挂载
-  /etc/letsencrypt/live/login.nopei.com），certbot 续期自动跟随，
-  服务不用重启。
+  只有 Caddy 的两条路由（见下）。进程内按**真实客户端 IP**
+  限速 20 次/60 秒：Caddy 以 header_up 把 X-Real-IP 覆写为其
+  直连对端地址（客户端无法伪造），服务仅当直接对端为内网
+  地址时才采信该头，否则按对端地址计（预审 G1-F01 修复；
+  此前按代理地址计、全体用户共享一个桶）。计数表键数有
+  上限（默认 4096）并自动清扫过期键（预审 S-03）。
+- 签名证书文件每次请求由 openssl 实时读取（只读挂载范围
+  仅 login 一条 lineage 的 live＋archive 两棵子树，live→archive
+  相对符号链接在挂载对内仍可达；其他 lineage 私钥不进容器，
+  预审 S-01），certbot 续期自动跟随，服务不用重启。
 
 ## 路由（Caddy，deploy/proxy/Caddyfile 与 Sakura 活文件同步）
 
@@ -43,7 +49,9 @@ CMS 签名，iPhone/Mac 点下载、装描述文件、输一次密码即完成�
 | CONFIGSVC_SIGN_CERT | /certs/fullchain.pem | 签名全链 |
 | CONFIGSVC_SIGN_KEY | /certs/privkey.pem | 签名私钥（只读挂载） |
 | CONFIGSVC_PORT | 8080 | 内网监听 |
-| CONFIGSVC_RATE_LIMIT | 20 | 每 IP 每 60 秒上限 |
+| CONFIGSVC_RATE_LIMIT | 20 | 每客户端 IP 每 60 秒上限 |
+| CONFIGSVC_RATE_MAX_KEYS | 4096 | 限速计数表键数上限（超出清扫/淘汰最久未活跃键） |
+| CONFIGSVC_SOCKET_TIMEOUT | 30 | 每连接套接字超时（秒，防慢连接占线程） |
 
 ## 本地验证（2026-12-07 已实跑）
 

@@ -21,7 +21,16 @@ Signing: `openssl smime -sign -binary -outform DER -nodetach` with
 the certificate files named by CONFIGSVC_SIGN_CERT / CONFIGSVC_SIGN_KEY.
 The files are read by openssl on every request, so certificate
 renewals (certbot) are picked up without a restart.
+
+Rate limiting is per REAL client IP, not per proxy peer: the Caddy
+reverse proxy replaces X-Real-IP with the address of its own TCP
+peer (header_up in deploy/proxy/Caddyfile), and this service trusts
+that header only when its immediate peer is an internal (private /
+loopback) address. The in-memory counter table is size-capped
+(CONFIGSVC_RATE_MAX_KEYS) with expiry sweeps, because the keys are
+client-controlled input.
 """
+import ipaddress
 import os
 import plistlib
 import re
@@ -43,6 +52,13 @@ KEY_FILE = os.environ.get("CONFIGSVC_SIGN_KEY", "/certs/privkey.pem")
 PORT = int(os.environ.get("CONFIGSVC_PORT", "8080"))
 RATE_LIMIT = int(os.environ.get("CONFIGSVC_RATE_LIMIT", "20"))
 RATE_WINDOW = 60.0
+# Hard cap on distinct rate-limit keys (pre-review S-03): inserting a
+# new key at capacity sweeps expired keys first, then evicts the
+# least-recently active ones, so the table can never grow unbounded.
+MAX_RATE_KEYS = max(1, int(os.environ.get("CONFIGSVC_RATE_MAX_KEYS", "4096")))
+# Per-connection socket timeout for the HTTP handler (pre-review
+# G1-F03): without it, a slow-loris connection pins a handler thread.
+SOCKET_TIMEOUT = float(os.environ.get("CONFIGSVC_SOCKET_TIMEOUT", "30"))
 
 # Fixed UUID namespace for deterministic per-account payload UUIDs
 # (regenerated profiles replace the previous install instead of
@@ -59,16 +75,62 @@ _hits = {}
 _hits_lock = threading.Lock()
 
 
-def rate_limited(ip):
+def _sweep_hits_locked(now):
+    """Drop expired keys, then evict least-recently active ones
+    until the table is below MAX_RATE_KEYS. Caller holds the lock."""
+    stale = [k for k, q in _hits.items()
+             if not q or now - q[-1] > RATE_WINDOW]
+    for k in stale:
+        del _hits[k]
+    while len(_hits) >= MAX_RATE_KEYS:
+        oldest = min(_hits, key=lambda k: _hits[k][-1] if _hits[k] else 0.0)
+        del _hits[oldest]
+
+
+def rate_limited(key):
     now = time.monotonic()
     with _hits_lock:
-        q = _hits.setdefault(ip, deque())
+        q = _hits.get(key)
+        if q is None:
+            if len(_hits) >= MAX_RATE_KEYS:
+                _sweep_hits_locked(now)
+            q = _hits.setdefault(key, deque())
         while q and now - q[0] > RATE_WINDOW:
             q.popleft()
         if len(q) >= RATE_LIMIT:
             return True
         q.append(now)
         return False
+
+
+def _is_internal_peer(peer):
+    try:
+        ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback
+
+
+def client_key(peer, headers):
+    """Rate-limit identity for one request (pre-review G1-F01).
+
+    The service is reachable only through the Caddy reverse proxy
+    (internal network, no host ports), and Caddy REPLACES X-Real-IP
+    with the address of its own TCP peer, so a requester cannot
+    forge the header through the proxy path. It is honoured only
+    when the immediate peer is an internal address; anything else
+    (direct exposure, malformed value) falls back to the peer
+    address. Before this fix the peer address — always Caddy's —
+    was the key, so all users shared a single rate bucket.
+    """
+    if peer and _is_internal_peer(peer):
+        raw = (headers.get("X-Real-IP") or "").strip()
+        if raw:
+            try:
+                return str(ipaddress.ip_address(raw))
+            except ValueError:
+                pass
+    return peer
 
 
 def build_profile(email):
@@ -145,6 +207,9 @@ def sign_profile(plist_bytes):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    # StreamRequestHandler applies this as the per-connection socket
+    # timeout (pre-review G1-F03).
+    timeout = SOCKET_TIMEOUT
 
     def log_message(self, fmt, *args):  # keep stdout logs terse
         line = "%s - %s" % (self.address_string(), fmt % args)
@@ -169,7 +234,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, b"ok")
         if path not in ("/config/mobileconfig", "/email.mobileconfig"):
             return self._send(404, b"not found")
-        if rate_limited(self.client_address[0]):
+        if rate_limited(client_key(self.client_address[0], self.headers)):
             return self._send(429, b"too many requests")
         email = (parse_qs(parsed.query).get("email") or [""])[0].strip().lower()
         if not EMAIL_RE.match(email or ""):
@@ -190,10 +255,42 @@ class Handler(BaseHTTPRequestHandler):
             },
         )
 
-    do_HEAD = do_GET
+    def do_HEAD(self):
+        # Lightweight HEAD (pre-review G1-F03): same routing and
+        # validation as GET, but never signs — a HEAD probe must not
+        # burn a signing operation. No Content-Length is sent (the
+        # signed length is unknowable without signing), so the
+        # connection is closed after the headers.
+        self.close_connection = True
+        parsed = urlparse(self.path)
+        path = parsed.path
+        if path in ("/config/healthz", "/healthz"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            return self.end_headers()
+        if path not in ("/config/mobileconfig", "/email.mobileconfig"):
+            self.send_response(404)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            return self.end_headers()
+        if rate_limited(client_key(self.client_address[0], self.headers)):
+            self.send_response(429)
+            return self.end_headers()
+        email = (parse_qs(parsed.query).get("email") or [""])[0].strip().lower()
+        if not EMAIL_RE.match(email or ""):
+            self.send_response(400)
+            return self.end_headers()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-apple-aspen-config")
+        self.send_header(
+            "Content-Disposition",
+            'attachment; filename="suzumail.mobileconfig"',
+        )
+        self.send_header("Cache-Control", "no-store")
+        return self.end_headers()
 
 
 if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    server.daemon_threads = True
     print("oneclick-configsvc listening on %d" % PORT, flush=True)
     server.serve_forever()

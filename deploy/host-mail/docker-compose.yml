@@ -149,15 +149,22 @@ services:
     #   login.<domain>      /config/*           -> here
     #   autoconfig.<domain> /email.mobileconfig -> here
     # The signing certificate is the login host's Let's Encrypt
-    # lineage, mounted read-only (symlinks preserved); openssl reads
-    # it per request, so certbot renewals need no restart here.
+    # lineage; openssl reads it per request, so certbot renewals
+    # need no restart here. ONLY the login lineage is mounted
+    # (pre-review S-01): the live/ and archive/ subtrees of that one
+    # lineage, so the live->archive relative symlinks still resolve
+    # inside the pair, and no other lineage's private keys (mail /
+    # inbound / future) ever enter this container.
     build: ../oneclick-configsvc
-    image: suzumail/oneclick-configsvc:1.0.0
+    image: suzumail/oneclick-configsvc:1.0.1
     container_name: suzumail-oneclick-configsvc
     restart: unless-stopped
     # Root inside the container is required to read the root-only LE
     # private key; compensated by full capability drop, no-new-
-    # privileges and a read-only rootfs (see oneclick-configsvc/).
+    # privileges, a read-only rootfs and the lineage-only cert mount
+    # above (see oneclick-configsvc/). Running non-root would need a
+    # dedicated signing certificate under different key custody —
+    # declared trade-off, pre-review G1-F04.
     cap_drop:
       - ALL
     security_opt:
@@ -166,7 +173,8 @@ services:
     tmpfs:
       - /tmp
     volumes:
-      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - /etc/letsencrypt/live/login.nopei.com:/etc/letsencrypt/live/login.nopei.com:ro
+      - /etc/letsencrypt/archive/login.nopei.com:/etc/letsencrypt/archive/login.nopei.com:ro
     environment:
       CONFIGSVC_SIGN_CERT: "/etc/letsencrypt/live/login.nopei.com/fullchain.pem"
       CONFIGSVC_SIGN_KEY: "/etc/letsencrypt/live/login.nopei.com/privkey.pem"

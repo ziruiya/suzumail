@@ -55,15 +55,16 @@ COPY suzu-oneclick.js /app/public/suzu-oneclick.js
 
 # The source tree is group-shared (files arrive as 0660); the app runs as
 # nextjs and must be able to READ every public asset (the PWA icon route
-# opens apple-touch-icon.png at runtime). Normalise modes explicitly so
-# the build does not depend on context permissions (BRAND-04b lesson).
-RUN chmod 644 /app/public/icon-192x192.png /app/public/icon-512x512.png \
-      /app/public/icon-maskable-light-192x192.png /app/public/icon-maskable-light-512x512.png \
-      /app/public/icon-maskable-dark-192x192.png /app/public/icon-maskable-dark-512x512.png \
-      /app/public/apple-touch-icon.png /app/public/notification-badge-96x96.png \
-      /app/public/favicon.svg /app/public/favicon-32.png /app/public/favicon.ico \
-      /app/public/suzu-recovery-banner.js /app/public/suzu-oneclick.js \
-      /app/public/branding/*.svg /app/public/branding/*.png
+# opens apple-touch-icon.png at runtime). Normalise modes so the build
+# does not depend on context permissions (BRAND-04b lesson). Directory /
+# glob based on purpose (ONECLICK-01 pre-review G2-F03): the previous
+# per-file enumerated list drifted — a newly added public asset missing
+# from it silently inherited 0660 and 403'd at runtime. Everything under
+# branding/ plus every asset class at the public root is covered, so new
+# assets are normalised automatically; a glob that stops matching fails
+# the build loudly instead.
+RUN find /app/public/branding -type f -exec chmod 644 {} + \
+ && chmod 644 /app/public/*.png /app/public/*.svg /app/public/*.ico /app/public/*.js
 
 # --- Levels 1+3: runtime config is compose env (NEXT_PUBLIC_APP_NAME & ---
 # --- friends); everything env cannot reach is patched here, fail-loud.  ---
