@@ -547,7 +547,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   //     registry at entry and again after the poll fetch returns.
   //  D) fetchCurrentStates loses its silent seeding write.
   const RC_BODY =
-    `()=>{if(!this._psP)return;const M=globalThis.__suzuMerged??{};const C=globalThis.__suzuCurInst??{};for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates){delete this._psP[k];continue}const cur=C[p.a];if(cur&&p.i!==cur.i){p.i=cur.i;p.q=globalThis.__suzuMergedSeq??0}const m=M[k];if(m&&p.i&&m.inst===p.i&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
+    `()=>{if(!this._psP)return;const M=globalThis.__suzuMerged??{};const C=globalThis.__suzuCurInst??{};const DD=globalThis.__suzuDirectDone??{};const mf=globalThis.__suzuModeFor;for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates){delete this._psP[k];continue}if(mf&&mf(p.a)==="direct"){const dd=DD[k];if(dd&&dd.state===p.v&&dd.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k];continue}}const cur=C[p.a];if(cur&&p.i!==cur.i){p.i=cur.i;p.q=globalThis.__suzuMergedSeq??0}const m=M[k];if(m&&p.i&&m.inst===p.i&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
   const KICK_BODY =
     `()=>{const g=this.pollingStates;const W=(this._psW??=new WeakMap);let s=W.get(g);if(!s){s={t:null,n:0,att:{}};W.set(g,s)}if(s.t)return;const dir=()=>{try{const mf=globalThis.__suzuModeFor;return!!mf&&mf(this.accountId)==="direct"}catch{return!1}};const pend=()=>this._psP?Object.values(this._psP).filter(p=>p.g===g):[];const fresh=()=>pend().some(p=>(s.att[p.a+"|"+p.v]??0)<6);const arm=()=>{const d=Math.min(1e4*2**s.n,6e4);s.n++;if(dir())for(const p of pend()){const k=p.a+"|"+p.v;s.att[k]=(s.att[k]??0)+1}s.t=setTimeout(step,d)};const wd=()=>{s.t=setTimeout(()=>{s.t=null;if(this.pollingStates!==g)return;if(!pend().length){s.n=0;s.att={};return}this.checkForStateChanges();const k=this._psKick;k&&k()},6e4)};const step=()=>{s.t=null;if(this.pollingStates!==g)return;if(!pend().length){s.n=0;s.att={};return}if(dir()&&!fresh()){wd();return}arm();this.checkForStateChanges()};if(dir()&&!fresh()){if(pend().length)wd();return}arm()}`;
   const SRC_A =
@@ -559,8 +559,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
       /([\w$]+)!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),\(\1===\2\?this\.pollingStates\[\5\]=\2:\(\(this\._psP\?\?=\{\}\)\[\5\]=\(this\._psP\[\5\]\?\.v===\2&&this\._psP\[\5\]\.g===this\.pollingStates\)\?this\._psP\[\5\]:\{v:\2,g:this\.pollingStates,q:\(globalThis\.__suzuMergedSeq\?\?0\),i:\(globalThis\.__suzuCurInst\?\?=\{\}\)\[\4\.accountId\]\?\.i,a:\4\.accountId\}/.test(t) &&
       t.includes("_psKick??=") &&
       t.includes("__suzuModeFor") &&
-      t.includes("s.att[p.a+") &&
-      t.includes('"direct"){const P=this._psP'),
+      t.includes("s.att[p.a+"),
   };
   const SRC_B =
     /this\.stateChangeCallback\?\.\(\{"@type":"StateChange",changed:([\w$]+)\}\)\)\}catch\{\}/g;
@@ -587,23 +586,49 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // suzu.19: 503/network failure windows with SSE alive never
   // converged until an unrelated new change arrived). _psReg
   // registers a pending for every fired change whose account the
-  // shipped gate classifies as direct, and arms the kick; the
-  // diff loop's direct-mode discharge (sub-patch A) then advances
-  // the ledger on the first successful re-check — upstream's
-  // advance-on-delivery semantics, restored for direct mode only.
-  // Store mode is untouched: no registration, no discharge.
+  // shipped gate classifies as direct, and arms the kick. The
+  // discharge basis is NOT the re-check itself (GPT R9 rejected
+  // R22's poll-success discharge as the R14/R15 fallacy): it is
+  // the mail store's recorded sync completion — see sub-patch H
+  // below. Store mode is untouched: no registration, and its
+  // discharge remains the store engine's merged receipts.
   const REG_BODY =
     `(t)=>{try{const mf=globalThis.__suzuModeFor;if(!mf)return;for(const[a,ts]of Object.entries(t)){if(mf(a)!=="direct")continue;for(const[ty,v]of Object.entries(ts)){if(!v)continue;const k=a+":"+ty;(this._psP??={})[k]=(this._psP[k]?.v===v&&this._psP[k].g===this.pollingStates)?this._psP[k]:{v,g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[a]?.i,a};(this._psKick??=${KICK_BODY})()}}}catch{}}`;
   const SRC_SSE =
     /if\(Object\.keys\(([\w$]+)\)\.length>0\)\{let ([\w$]+)=\{\.\.\.([\w$]+),changed:\1\};\(0,([\w$]+)\.mH\)\(\)\?\.stateChange\?\.\(this,\2\),this\.stateChangeCallback\?\.\(\2\)\}/g;
   const DST_SSE = /_psReg\?\?=\(t\)=>\{try\{const mf=globalThis\.__suzuModeFor/;
+  // R23 (GPT R9 verdict, M-05-DISCHARGE): the direct-mode discharge
+  // basis is the mail store's own sync completion. handleStateChange
+  // — the app's StateChange refresh task, bundled in the same two
+  // chunks — maintains two commit-on-success cursors in the email
+  // store: emailListSync {state, accountId} (advanced by
+  // applyEmailDelta's completed changes walk, or set from a full
+  // refreshCurrentMailbox query result) and mailboxSyncStates[acct]
+  // (applyMailboxDelta commits it only when its walk fully
+  // succeeds; any failure returns false before the commit). A
+  // recorder at the head of the handler's finally, gated on the
+  // handler's own error variable being null, reads the cursors
+  // back into globalThis.__suzuDirectDone {state, seq} — seq in
+  // the registry's single clock domain — and reconciles the
+  // client at once. Other changed types are refreshed by the
+  // handler with awaited full refetches, so their event target is
+  // recorded for the client's own account. _psRc discharges a
+  // direct pending only on an exact recorded state match newer
+  // than registration: a successful state query, or the callback
+  // having fired, never discharges (R22's poll-success discharge
+  // is removed).
+  const SRC_H_HEAD =
+    /handleStateChange:async\(([\w$]+),([\w$]+)\)=>\{1===\(([\w$]+)\+=1\)&&([\w$]+)\.nn\.onSyncStateChange\.emit\(\{state:"syncing"\}\);let ([\w$]+)=null;try\{/;
+  const DST_H = /;const es=st\.emailListSync;/;
+  const recorderBody = (ev, cl, err, get) =>
+    `(()=>{if(${err}!==null)return;try{const D=(globalThis.__suzuDirectDone??={});const A=${cl}.getAccountId();const ch=${ev}.changed??{};const put=(ac,ty,st)=>{if(st)D[ac+":"+ty]={state:st,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)}};const st=${get}();const es=st.emailListSync;if(es&&ch[es.accountId]&&ch[es.accountId].Email)put(es.accountId,"Email",es.state);const ms=st.mailboxSyncStates??{};for(const ac of Object.keys(ch))if(ch[ac]&&ch[ac].Mailbox&&ms[ac])put(ac,"Mailbox",ms[ac]);const own=ch[A]??{};for(const ty of Object.keys(own))if(ty!=="Email"&&ty!=="Mailbox")put(A,ty,own[ty]);${cl}._psRc&&${cl}._psRc()}catch{}})()`;
   const patcher = (text) => {
     let hits = 0;
     let out = text;
     const na = (out.match(SRC_A) || []).length;
     if (na > 0) {
       out = out.replace(SRC_A, (s, g1, g2, g3, g4, g5) =>
-        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:(((()=>{try{const mf=globalThis.__suzuModeFor;if(mf&&mf(${g4}.accountId)==="direct"){const P=this._psP?.[${g5}];if(P&&P.v===${g2}&&P.g===this.pollingStates){this.pollingStates[${g5}]=${g2};delete this._psP[${g5}];return 1}}}catch{}return 0})())?0:((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[${g4}.accountId]?.i,a:${g4}.accountId},(this._psKick??=${KICK_BODY})())))}Object.keys`
+        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[${g4}.accountId]?.i,a:${g4}.accountId},(this._psKick??=${KICK_BODY})()))}Object.keys`
       );
       hits += na;
     }
@@ -642,14 +667,36 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
       );
       hits += ns;
     }
-    if (hits > 0 && hits !== 6)
-      fail("R16-merge-confirmed-consumption", `partial R16 in one file: ${hits}/6 sub-patches`);
+    const nh = (() => {
+      const hm = SRC_H_HEAD.exec(out);
+      SRC_H_HEAD.lastIndex = 0;
+      if (!hm) return 0;
+      const gm = /([\w$]+)\(\)\.emailListSync/.exec(out.slice(hm.index, hm.index + 1500));
+      if (!gm)
+        fail("R16-merge-confirmed-consumption", "handleStateChange head found but its emailListSync read was not");
+      const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const finRe = new RegExp(
+        `finally\\{${esc(hm[3])}-=1,null!==${esc(hm[5])}\\?${esc(hm[4])}\\.nn\\.onSyncStateChange\\.emit\\(\\{state:"error",error:${esc(hm[5])}\\}\\):0===${esc(hm[3])}&&${esc(hm[4])}\\.nn\\.onSyncStateChange\\.emit\\(\\{state:"idle"\\}\\)\\}`
+      );
+      if (!finRe.test(out)) {
+        // Already patched (the --check pass re-runs the patcher on
+        // patched files): the finally now opens with the recorder.
+        if (out.includes("__suzuDirectDone") && DST_H.test(out)) return 0;
+        fail("R16-merge-confirmed-consumption", "handleStateChange head found but its finally was not");
+      }
+      const rec = recorderBody(hm[1], hm[2], hm[5], gm[1]);
+      out = out.replace(finRe, (s) => `finally{${rec};${s.slice(8)}`);
+      return 1;
+    })();
+    hits += nh;
+    if (hits > 0 && hits !== 7)
+      fail("R16-merge-confirmed-consumption", `partial R16 in one file: ${hits}/7 sub-patches`);
     return { text: out, hits };
   };
   applyRule("R16-merge-confirmed-consumption", allJs, patcher, {
-    minHits: 12,
+    minHits: 14,
     targetProbe: (t) =>
-      DST_A.test(t) && DST_B.test(t) && DST_D.test(t) && DST_R1.test(t) && DST_R2.test(t) && DST_SSE.test(t) &&
+      DST_A.test(t) && DST_B.test(t) && DST_D.test(t) && DST_R1.test(t) && DST_R2.test(t) && DST_SSE.test(t) && DST_H.test(t) &&
       !/if\(void 0!==this\.pollingStates\[[\w$]+\]\)continue;this\.pollingStates\[[\w$]+\]=[\w$]+\.state/.test(t),
   });
 }
@@ -676,18 +723,24 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // (epoch-monotonic, on the canonical store-key record); business
   // events never move the current instance.
   // R21 (GPT R8 verdict, M-01-R2-c): retire additionally writes a
-  // permanent tombstone for the retiring instance into
-  // globalThis.__suzuDead (both domains). An announcement whose
-  // instance matches the tombstone is rejected outright — a retired
-  // instance can never resurrect through a late announcement copy
-  // (the owner's client receives announcements on two paths whose
-  // relative order is not guaranteed), while a different instance
-  // (rebuilt account DB, fresh UUID) is accepted under the normal
-  // rules even at epoch 1. The tombstone is only replaced when
-  // another instance retires; a closed engine never legitimately
-  // re-announces, so it never blocks a live instance.
+  // tombstone for the retiring instance into globalThis.__suzuDead
+  // (both domains). An announcement whose instance is tombstoned
+  // is rejected outright — a retired instance can never resurrect
+  // through a late announcement copy (the owner's client receives
+  // announcements on two paths whose relative order is not
+  // guaranteed), while a different instance (rebuilt account DB,
+  // fresh UUID) is accepted under the normal rules even at
+  // epoch 1.
+  // R23 (GPT R9 verdict): the tombstone is a SET of retired
+  // instance ids per scope, not a single last-retiree record —
+  // with a single record, A's tombstone was overwritten when B
+  // retired, and A's late announcement could resurrect it after
+  // two consecutive rebuilds. Every retire event now records its
+  // instance in the set (matched or not; only the identity
+  // clearing still requires the current-instance match), and the
+  // announcement check is set membership.
   const REG =
-    `((e.event&&((e.event.type==="suzuStoreInstance"&&e.event.__suzuEpoch&&((()=>{const C=(globalThis.__suzuCurInst??={});const D=(globalThis.__suzuDead??={});const dead=D[e.event.account]??(e.event.jmap?D[e.event.jmap]:void 0);if(dead&&dead.i===e.event.__suzuInst)return !0;const cur=C[e.event.account];if(!cur||e.event.__suzuEpoch>cur.e||(e.event.__suzuEpoch===cur.e&&e.event.__suzuInst===cur.i)){const rec={i:e.event.__suzuInst,e:e.event.__suzuEpoch};C[e.event.account]=rec;if(e.event.jmap)C[e.event.jmap]=rec}return !0})()),(e.event.type==="suzuStoreRetire"&&((globalThis.__suzuCurInst?.[e.event.account]?.i===e.event.__suzuInst)||(e.event.jmap&&globalThis.__suzuCurInst?.[e.event.jmap]?.i===e.event.__suzuInst))&&((delete globalThis.__suzuCurInst[e.event.account]),(e.event.jmap?delete globalThis.__suzuCurInst[e.event.jmap]:!0),((globalThis.__suzuDead??={})[e.event.account]={i:e.event.__suzuInst,e:e.event.__suzuEpoch}),(e.event.jmap?(globalThis.__suzuDead[e.event.jmap]={i:e.event.__suzuInst,e:e.event.__suzuEpoch}):!0),(globalThis.__suzuMerged&&Object.keys(globalThis.__suzuMerged).forEach(k=>{if(k.startsWith((e.event.jmap||e.event.account)+":"))delete globalThis.__suzuMerged[k]})),!0)),e.event.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,inst:e.event.__suzuInst,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)})))),!0)`;
+    `((e.event&&((e.event.type==="suzuStoreInstance"&&e.event.__suzuEpoch&&((()=>{const C=(globalThis.__suzuCurInst??={});const D=(globalThis.__suzuDead??={});const dead=D[e.event.account]??(e.event.jmap?D[e.event.jmap]:void 0);if(dead&&(e.event.__suzuInst in dead))return !0;const cur=C[e.event.account];if(!cur||e.event.__suzuEpoch>cur.e||(e.event.__suzuEpoch===cur.e&&e.event.__suzuInst===cur.i)){const rec={i:e.event.__suzuInst,e:e.event.__suzuEpoch};C[e.event.account]=rec;if(e.event.jmap)C[e.event.jmap]=rec}return !0})()),(e.event.type==="suzuStoreRetire"&&((()=>{const D=(globalThis.__suzuDead??={});(D[e.event.account]??(D[e.event.account]={}))[e.event.__suzuInst]=e.event.__suzuEpoch;if(e.event.jmap)(D[e.event.jmap]??(D[e.event.jmap]={}))[e.event.__suzuInst]=e.event.__suzuEpoch;return !0})())&&((globalThis.__suzuCurInst?.[e.event.account]?.i===e.event.__suzuInst)||(e.event.jmap&&globalThis.__suzuCurInst?.[e.event.jmap]?.i===e.event.__suzuInst))&&((delete globalThis.__suzuCurInst[e.event.account]),(e.event.jmap?delete globalThis.__suzuCurInst[e.event.jmap]:!0),(globalThis.__suzuMerged&&Object.keys(globalThis.__suzuMerged).forEach(k=>{if(k.startsWith((e.event.jmap||e.event.account)+":"))delete globalThis.__suzuMerged[k]})),!0)),e.event.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,inst:e.event.__suzuInst,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)})))),!0)`;
   const SRC_E1 = /case"event":this\.options\.onEvent\?\.\(e\.event\)\}\}/g;
   const SRC_E2 = /case"event":this\.isOwner\|\|this\.options\.onEvent\?\.\(e\.event\);break;/g;
   const DST_E1 = /suzuStoreInstance"&&e\.event\.__suzuEpoch&&\(\(\(\)=>\{const C=\(globalThis\.__suzuCurInst/;
