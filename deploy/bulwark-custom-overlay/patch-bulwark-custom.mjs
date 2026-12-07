@@ -545,11 +545,11 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     const head = text.slice(i, i + 400);
     const cm = head.match(/methodCalls:([\w$]+)/);
     if (!cm) return { text, hits: 0 };
-    const tailRe = /return ([\w$]+)\}\}async getQuota/;
+    const tailRe = /return ([\w$]+)(\}+)(?=async getQuota)/;
     const tm = text.slice(i).match(tailRe);
     if (!tm) return { text, hits: 0 };
     const at = i + tm.index;
-    const replacement = `return (this._psCf??=${CF_BODY})(${cm[1]},${tm[1]}),${tm[1]}}async getQuota`;
+    const replacement = `return (this._psCf??=${CF_BODY})(${cm[1]},${tm[1]}),${tm[1]}${tm[2]}`;
     return {
       text: text.slice(0, at) + replacement + text.slice(at + tm[0].length),
       hits: 1,
