@@ -454,7 +454,9 @@ def test_m02r5_executing_blocks_second_executor(stack):
                 recording_changer, _now(),
             )
         assert calls == []  # B 的 changer 从未被调用
-        # 受控人工解除后 B 的令牌（未被消费）可以正常执行
+        # 受控人工解除（M1-41 裁决口径）：解除在同一事务内递增
+        # 凭据代次——B 是执行窗内签发的令牌，解除后必须失效；
+        # 重新签发的令牌 C 携带新代次，可以正常执行
         account = conn.execute(
             "SELECT id FROM mail_accounts WHERE normalized_address='ume'"
         ).fetchone()
@@ -462,6 +464,10 @@ def test_m02r5_executing_blocks_second_executor(stack):
             "SELECT password_reset_executor FROM mail_accounts "
             "WHERE normalized_address='ume'"
         ).fetchone()["password_reset_executor"]
+        gen_before_release = conn.execute(
+            "SELECT credential_generation FROM mail_accounts "
+            "WHERE id=?", (account["id"],),
+        ).fetchone()["credential_generation"]
         record_id = access_mod.record_executor_termination(
             conn, account["id"], kind="TERMINATED",
             detail="A aborted before remote call, verified by log",
@@ -474,8 +480,20 @@ def test_m02r5_executing_blocks_second_executor(stack):
             expected_executor=executor,
             now=_now(),
         )
+        gen_after_release = conn.execute(
+            "SELECT credential_generation FROM mail_accounts "
+            "WHERE id=?", (account["id"],),
+        ).fetchone()["credential_generation"]
+        assert gen_after_release == gen_before_release + 1
+        with pytest.raises(sf.StorefrontError):
+            sf.confirm_password_reset(
+                conn, token_b, "another-pass-123", "another-pass-123",
+                recording_changer, _now(),
+            )
+        assert calls == []  # B 的 changer 仍从未被调用
+        token_c = _issue_reset_token_direct(stack, conn)
         result = sf.confirm_password_reset(
-            conn, token_b, "another-pass-123", "another-pass-123",
+            conn, token_c, "another-pass-123", "another-pass-123",
             recording_changer, _now(),
         )
         assert result["address"] == "ume@nopei.com"
@@ -522,6 +540,10 @@ def test_m02r5_unknown_state_persists_until_manual_release(stack):
             "SELECT password_reset_executor FROM mail_accounts "
             "WHERE normalized_address='ume'"
         ).fetchone()["password_reset_executor"]
+        gen_before_release = conn.execute(
+            "SELECT credential_generation FROM mail_accounts "
+            "WHERE id=?", (account["id"],),
+        ).fetchone()["credential_generation"]
         record_id = access_mod.record_executor_termination(
             conn, account["id"], kind="ISOLATED",
             detail="remote state verified manually via admin API",
@@ -539,6 +561,26 @@ def test_m02r5_unknown_state_persists_until_manual_release(stack):
             "event_type='PASSWORD_RESET_LOCK_RELEASED'"
         ).fetchone()
         assert audit["n"] == 1
+        # M1-41（UNKNOWN 路径同口径）：解除同步递增代次，窗内
+        # 签发的 B 令牌解除后失效；重新签发的 C 令牌可正常执行
+        gen_after_release = conn.execute(
+            "SELECT credential_generation FROM mail_accounts "
+            "WHERE id=?", (account["id"],),
+        ).fetchone()["credential_generation"]
+        assert gen_after_release == gen_before_release + 1
+        with pytest.raises(sf.StorefrontError):
+            sf.confirm_password_reset(
+                conn, token_b, "another-pass-123", "another-pass-123",
+                lambda pid, phc: calls.append(pid), _now(),
+            )
+        assert calls == []
+        token_c = _issue_reset_token_direct(stack, conn)
+        result = sf.confirm_password_reset(
+            conn, token_c, "another-pass-123", "another-pass-123",
+            lambda pid, phc: calls.append(pid), _now(),
+        )
+        assert result["address"] == "ume@nopei.com"
+        assert len(calls) == 1
     finally:
         conn.close()
 
@@ -563,6 +605,7 @@ def test_m02r6_release_evidence_and_executor_gates(stack):
         account = conn.execute(
             "SELECT * FROM mail_accounts WHERE normalized_address='ume'"
         ).fetchone()
+        gen_before = int(account["credential_generation"])
         # 空白操作者 / 空白证明：拒绝且保护保持
         for actor, evidence in (("", "proof"), ("  ", "proof"),
                                 ("ops", ""), ("ops", "   ")):
@@ -580,6 +623,13 @@ def test_m02r6_release_evidence_and_executor_gates(stack):
             (account["id"],),
         ).fetchone()["password_reset_state"]
         assert state == "EXECUTING"
+        # M1-41：无效解除不得改变凭据代次（代次只在成功解除的
+        # 同一事务内递增）
+        gen_after_failures = conn.execute(
+            "SELECT credential_generation FROM mail_accounts "
+            "WHERE id=?", (account["id"],),
+        ).fetchone()["credential_generation"]
+        assert gen_after_failures == gen_before
         released = conn.execute(
             "SELECT COUNT(*) AS n FROM audit_events WHERE "
             "event_type='PASSWORD_RESET_LOCK_RELEASED'"

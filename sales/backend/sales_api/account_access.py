@@ -553,7 +553,13 @@ def release_password_reset_lock(
     属本账户、针对账户当前执行者且与 expected_executor 一致、未被
     消费。解除同一事务内消费该记录并写审计；任一校验失败不改变
     状态、不写解除记录。仅 EXECUTING/UNKNOWN 可解除，无自动超时
-    解除路径。"""
+    解除路径。
+
+    M1-41（独立裁决 MUST_FIX）：解除同一事务内同步递增凭据代次
+    ——执行窗（EXECUTING/UNKNOWN）内签发的令牌携带执行代次，解除
+    后若不递增代次，它们会在 IDLE 后重新取得执行权，违反凭据代次
+    失效不变量。递增后窗内令牌一并失效，用户重新申请即可取得新
+    代次令牌。校验失败的解除不递增代次、不改变任何账户状态。"""
     if not actor or not actor.strip():
         return False
     if not evidence or not evidence.strip():
@@ -584,7 +590,8 @@ def release_password_reset_lock(
             (utc_iso(now), record["id"]),
         )
         conn.execute(
-            "UPDATE mail_accounts SET password_reset_state='IDLE', "
+            "UPDATE mail_accounts SET credential_generation="
+            "credential_generation+1, password_reset_state='IDLE', "
             "password_reset_executor=NULL, updated_at=? WHERE id=?",
             (utc_iso(now), account_id),
         )

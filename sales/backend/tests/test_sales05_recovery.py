@@ -354,6 +354,10 @@ def test_termination_record_binding_and_single_use(stack05):
         assert access_mod.claim_for_execution(
             conn, row_b["id"], _now(), advance_generation=True
         )
+        gen_with_b = conn.execute(
+            "SELECT credential_generation FROM mail_accounts "
+            "WHERE id=?", (account["id"],),
+        ).fetchone()["credential_generation"]
         for bad_evidence in (stale, used):
             assert not access_mod.release_password_reset_lock(
                 conn, account["id"], actor="ops", evidence=bad_evidence,
@@ -364,6 +368,12 @@ def test_termination_record_binding_and_single_use(stack05):
             (account["id"],),
         ).fetchone()["password_reset_state"]
         assert state == "EXECUTING"
+        # M1-41：执行者不符/已消费的终止记录不得改变凭据代次
+        gen_after_failures = conn.execute(
+            "SELECT credential_generation FROM mail_accounts "
+            "WHERE id=?", (account["id"],),
+        ).fetchone()["credential_generation"]
+        assert gen_after_failures == gen_with_b
     finally:
         conn.close()
 
