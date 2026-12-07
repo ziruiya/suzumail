@@ -547,7 +547,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   //     registry at entry and again after the poll fetch returns.
   //  D) fetchCurrentStates loses its silent seeding write.
   const RC_BODY =
-    `()=>{const M=globalThis.__suzuMerged;if(!M||!this._psP)return;const C=globalThis.__suzuCurInst??{};for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates){delete this._psP[k];continue}const cur=C[p.a];if(cur&&p.i!==cur.i){p.i=cur.i;p.q=globalThis.__suzuMergedSeq??0}const m=M[k];if(m&&p.i&&m.inst===p.i&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
+    `()=>{if(!this._psP)return;const M=globalThis.__suzuMerged??{};const C=globalThis.__suzuCurInst??{};for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates){delete this._psP[k];continue}const cur=C[p.a];if(cur&&p.i!==cur.i){p.i=cur.i;p.q=globalThis.__suzuMergedSeq??0}const m=M[k];if(m&&p.i&&m.inst===p.i&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
   const KICK_BODY =
     `()=>{const g=this.pollingStates;const W=(this._psW??=new WeakMap);let s=W.get(g);if(!s){s={t:null,n:0};W.set(g,s)}if(s.t)return;const step=()=>{s.t=null;if(this.pollingStates!==g)return;if(!this._psP||!Object.values(this._psP).some(p=>p.g===g)){s.n=0;return}const d=Math.min(1e4*2**s.n,6e4);s.n++;s.t=setTimeout(step,d);this.checkForStateChanges()};const d=Math.min(1e4*2**s.n,6e4);s.n++;s.t=setTimeout(step,d)}`;
   const SRC_A =
@@ -564,7 +564,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     /if\(void 0!==this\.pollingStates\[([\w$]+)\]\)continue;/;
   const SRC_R1 = /async checkForStateChanges\(\)\{if\(this\.isRateLimited\(\)\)return;/g;
   const DST_R1 =
-    /async checkForStateChanges\(\)\{\(this\._psRc\?\?=\(\)=>\{const M=globalThis\.__suzuMerged;/;
+    /async checkForStateChanges\(\)\{\(this\._psRc\?\?=\(\)=>\{if\(!this\._psP\)return;const M=globalThis\.__suzuMerged/;
   const SRC_R2 = /let ([\w$]+)=\{\.\.\.([\w$]+)\};try\{let ([\w$]+)=\{\},([\w$]+)=await this\.fetchPolledStateResponses\(\);if\(this\.pollingStates!==\2\)return;for\(let/g;
   const DST_R2 =
     /let [\w$]+=\{\.\.\.[\w$]+\};try\{let [\w$]+=\{\},[\w$]+=await this\.fetchPolledStateResponses\(\);if\(this\.pollingStates!==[\w$]+\)return;this\._psRc\?\.\(\);for\(let/;
@@ -625,7 +625,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // a registry write for "suzuMerged" events BEFORE the app's own
   // onEvent forwarding, in every bundled copy of the client class.
   const REG =
-    `((e.event&&((e.event.type==="suzuStoreInstance"&&e.event.__suzuEpoch&&((globalThis.__suzuCurInst??={})[e.event.account]=(!globalThis.__suzuCurInst[e.event.account]||e.event.__suzuEpoch>globalThis.__suzuCurInst[e.event.account].e||(e.event.__suzuEpoch===globalThis.__suzuCurInst[e.event.account].e&&e.event.__suzuInst===globalThis.__suzuCurInst[e.event.account].i)?{i:e.event.__suzuInst,e:e.event.__suzuEpoch}:globalThis.__suzuCurInst[e.event.account]))),e.event.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,inst:e.event.__suzuInst,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)}))),!0)`;
+    `((e.event&&((e.event.type==="suzuStoreInstance"&&e.event.__suzuEpoch&&((globalThis.__suzuCurInst??={})[e.event.account]=(!globalThis.__suzuCurInst[e.event.account]||e.event.__suzuEpoch>globalThis.__suzuCurInst[e.event.account].e||(e.event.__suzuEpoch===globalThis.__suzuCurInst[e.event.account].e&&e.event.__suzuInst===globalThis.__suzuCurInst[e.event.account].i)?{i:e.event.__suzuInst,e:e.event.__suzuEpoch}:globalThis.__suzuCurInst[e.event.account]))),(e.event.type==="suzuStoreRetire"&&globalThis.__suzuCurInst?.[e.event.account]?.i===e.event.__suzuInst&&((delete globalThis.__suzuCurInst[e.event.account]),(globalThis.__suzuMerged&&Object.keys(globalThis.__suzuMerged).forEach(k=>{if(k.startsWith(e.event.account+":"))delete globalThis.__suzuMerged[k]})),!0)),e.event.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,inst:e.event.__suzuInst,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)}))),!0)`;
   const SRC_E1 = /case"event":this\.options\.onEvent\?\.\(e\.event\)\}\}/g;
   const SRC_E2 = /case"event":this\.isOwner\|\|this\.options\.onEvent\?\.\(e\.event\);break;/g;
   const DST_E1 = /case"event":\(\(e\.event&&\(\(e\.event\.type==="suzuStoreInstance"&&e\.event\.__suzuEpoch&&\(\(globalThis\.__suzuCurInst/;
@@ -691,6 +691,24 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   //     by a retired instance. The emitter wrapper reads the epoch
   //     lazily (this.__suzuEpoch), so the announcement carries the
   //     epoch assigned at the end of construction.
+  //     R19 (GPT R7 verdict, M-01-R2-a/b/c): three lifecycle
+  //     boundaries — (a) the one-shot announcement can be missed
+  //     by a tab that joins after the owner announced: the wrapper
+  //     exposes engine.__suzuAnnounce, and W5 calls it from
+  //     Un.openAccount's existing-engine branch (the path every
+  //     joining client's account open takes through the owner),
+  //     so a late joiner receives a fresh owner-originated
+  //     announcement; the __an flag is set only after the
+  //     announcement emit succeeds. (b) if the W4 epoch write
+  //     failed (epoch 0), the wrapper retries the allocation on
+  //     the event path until it succeeds — no silent permanent
+  //     unidentifiable state. (c) W6: Un.closeAccount first emits
+  //     a suzuStoreRetire lifecycle event through the closing
+  //     engine; R19-E clears that account's current-instance and
+  //     merged-signal entries (only when the retiring instance is
+  //     the recorded one), so a rebuilt account DB's fresh
+  //     epoch-1 announcement is accepted into an empty slot and
+  //     no identity survives an account teardown.
   const swPath = join(app, "public", "store-worker.js");
   const SRC_W =
     "updated_at = excluded.updated_at`,[t,n,i.state,i.target,i.phase,a,this.now()])}noteStateChange(t){";
@@ -701,7 +719,11 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     "transaction(t){let r;try{r=Lo(this.tx,n=>this.db.exec(n),t)}catch(e){this.__suzuQ&&(this.__suzuQ.length=0);throw e}if(this.tx.depth===0&&this.__suzuQ&&this.__suzuQ.length){const q=this.__suzuQ;this.__suzuQ=[];for(const f of q)f()}return r}";
   const SRC_W3 = "this.emitter=t.emit??(()=>{})";
   const DST_W3 =
-    "this.emitter=((__f,__i)=>{let __an=!1;return e=>{const __ep=this.__suzuEpoch;if(__ep&&!__an){__an=!0;__f({type:\"suzuStoreInstance\",account:this.account,__suzuInst:__i,__suzuEpoch:__ep})}__f({...e,__suzuInst:__i,__suzuEpoch:__ep})}})(t.emit??(()=>{}),crypto.randomUUID())";
+    "this.emitter=((__f,__i)=>{let __an=!1;const __al=()=>{let v=0;try{v=(parseInt(D(this.db,\"__suzu_epoch\")||\"0\")||0)+1;I(this.db,\"__suzu_epoch\",String(v))}catch{v=0}return v};const __ann=()=>{const __ep=this.__suzuEpoch;if(__ep)__f({type:\"suzuStoreInstance\",account:this.account,__suzuInst:__i,__suzuEpoch:__ep})};this.__suzuAnnounce=__ann;this.__suzuRetire=()=>__f({type:\"suzuStoreRetire\",account:this.account,__suzuInst:__i,__suzuEpoch:this.__suzuEpoch});return e=>{let __ep=this.__suzuEpoch;if(!__ep)__ep=this.__suzuEpoch=__al();if(__ep&&!__an){try{__ann();__an=!0}catch{}}__f({...e,__suzuInst:__i,__suzuEpoch:__ep})}})(t.emit??(()=>{}),crypto.randomUUID())";
+  const SRC_W5 = "n.engine.requestSync(),{created:!1}";
+  const DST_W5 = "n.engine.requestSync(),n.engine.__suzuAnnounce?.(),{created:!1}";
+  const SRC_W6 = "this.accounts.delete(t),await n.engine.close()";
+  const DST_W6 = "this.accounts.delete(t),n.engine.__suzuRetire?.(),await n.engine.close()";
   const SRC_W4 = ",this.runScopeHooks()}runScopeHooks(){";
   const DST_W4 =
     ",this.runScopeHooks(),(this.__suzuEpoch=(()=>{const k=\"__suzu_epoch\";let v=0;try{v=(parseInt(D(this.db,k)||\"0\")||0)+1;I(this.db,k,String(v))}catch{v=0}return v})())}runScopeHooks(){";
@@ -712,6 +734,8 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
     ["dbTransaction", SRC_W2, DST_W2],
     ["emitterStamp", SRC_W3, DST_W3],
     ["epochAssign", SRC_W4, DST_W4],
+    ["openAccountReannounce", SRC_W5, DST_W5],
+    ["closeAccountRetire", SRC_W6, DST_W6],
   ]) {
     if (text.includes(dst)) {
       note(`R16-W-store-merged-signal:${name}`, { hits: 0, alreadyPatched: true });
