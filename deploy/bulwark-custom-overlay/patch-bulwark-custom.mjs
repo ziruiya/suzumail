@@ -549,11 +549,19 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   const RC_BODY =
     `()=>{if(!this._psP)return;const M=globalThis.__suzuMerged??{};const C=globalThis.__suzuCurInst??{};for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates){delete this._psP[k];continue}const cur=C[p.a];if(cur&&p.i!==cur.i){p.i=cur.i;p.q=globalThis.__suzuMergedSeq??0}const m=M[k];if(m&&p.i&&m.inst===p.i&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
   const KICK_BODY =
-    `()=>{const g=this.pollingStates;const W=(this._psW??=new WeakMap);let s=W.get(g);if(!s){s={t:null,n:0};W.set(g,s)}if(s.t)return;const step=()=>{s.t=null;if(this.pollingStates!==g)return;if(!this._psP||!Object.values(this._psP).some(p=>p.g===g)){s.n=0;return}const d=Math.min(1e4*2**s.n,6e4);s.n++;s.t=setTimeout(step,d);this.checkForStateChanges()};const d=Math.min(1e4*2**s.n,6e4);s.n++;s.t=setTimeout(step,d)}`;
+    `()=>{const g=this.pollingStates;const W=(this._psW??=new WeakMap);let s=W.get(g);if(!s){s={t:null,n:0,att:{}};W.set(g,s)}if(s.t)return;const dir=()=>{try{const mf=globalThis.__suzuModeFor;return!!mf&&mf(this.accountId)==="direct"}catch{return!1}};const pend=()=>this._psP?Object.values(this._psP).filter(p=>p.g===g):[];const fresh=()=>pend().some(p=>(s.att[p.a+"|"+p.v]??0)<6);const arm=()=>{const d=Math.min(1e4*2**s.n,6e4);s.n++;if(dir())for(const p of pend()){const k=p.a+"|"+p.v;s.att[k]=(s.att[k]??0)+1}s.t=setTimeout(step,d)};const wd=()=>{s.t=setTimeout(()=>{s.t=null;if(this.pollingStates!==g)return;if(!pend().length){s.n=0;s.att={};return}this.checkForStateChanges();const k=this._psKick;k&&k()},6e4)};const step=()=>{s.t=null;if(this.pollingStates!==g)return;if(!pend().length){s.n=0;s.att={};return}if(dir()&&!fresh()){wd();return}arm();this.checkForStateChanges()};if(dir()&&!fresh()){if(pend().length)wd();return}arm()}`;
   const SRC_A =
     /void 0!==([\w$]+)&&\1!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),this\.pollingStates\[\5\]=\2\}Object\.keys/g;
-  const DST_A =
-    /([\w$]+)!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),\(\1===\2\?this\.pollingStates\[\5\]=\2:\(\(this\._psP\?\?=\{\}\)\[\5\]=\(this\._psP\[\5\]\?\.v===\2&&this\._psP\[\5\]\.g===this\.pollingStates\)\?this\._psP\[\5\]:\{v:\2,g:this\.pollingStates,q:\(globalThis\.__suzuMergedSeq\?\?0\),i:\(globalThis\.__suzuCurInst\?\?=\{\}\)\[\4\.accountId\]\?\.i,a:\4\.accountId\},\(this\._psKick\?\?=\(\)=>\{const g=this\.pollingStates;const W=\(this\._psW\?\?=new WeakMap\);let s=W\.get\(g\);if\(!s\)\{s=\{t:null,n:0\};W\.set\(g,s\)\}if\(s\.t\)return;const step=\(\)=>\{s\.t=null;if\(this\.pollingStates!==g\)return;if\(!this\._psP\|\|!Object\.values\(this\._psP\)\.some\(p=>p\.g===g\)\)\{s\.n=0;return\}const d=Math\.min\(1e4\*2\*\*s\.n,6e4\);s\.n\+\+;s\.t=setTimeout\(step,d\);this\.checkForStateChanges\(\)\};const d=Math\.min\(1e4\*2\*\*s\.n,6e4\);s\.n\+\+;s\.t=setTimeout\(step,d\)\}\)\(\)\)\)\}Object\.keys/;
+  // R21: the probe checks the registration expression by regex and
+  // the mode-aware kick body (R21 M-05) by its distinctive fragments.
+  const DST_A = {
+    test: (t) =>
+      /([\w$]+)!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),\(\1===\2\?this\.pollingStates\[\5\]=\2:\(\(this\._psP\?\?=\{\}\)\[\5\]=\(this\._psP\[\5\]\?\.v===\2&&this\._psP\[\5\]\.g===this\.pollingStates\)\?this\._psP\[\5\]:\{v:\2,g:this\.pollingStates,q:\(globalThis\.__suzuMergedSeq\?\?0\),i:\(globalThis\.__suzuCurInst\?\?=\{\}\)\[\4\.accountId\]\?\.i,a:\4\.accountId\}/.test(t) &&
+      t.includes("_psKick??=") &&
+      t.includes("__suzuModeFor") &&
+      t.includes("s.att[p.a+") &&
+      t.includes('"direct"){const P=this._psP'),
+  };
   const SRC_B =
     /this\.stateChangeCallback\?\.\(\{"@type":"StateChange",changed:([\w$]+)\}\)\)\}catch\{\}/g;
   const DST_B =
@@ -568,13 +576,34 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   const SRC_R2 = /let ([\w$]+)=\{\.\.\.([\w$]+)\};try\{let ([\w$]+)=\{\},([\w$]+)=await this\.fetchPolledStateResponses\(\);if\(this\.pollingStates!==\2\)return;for\(let/g;
   const DST_R2 =
     /let [\w$]+=\{\.\.\.[\w$]+\};try\{let [\w$]+=\{\},[\w$]+=await this\.fetchPolledStateResponses\(\);if\(this\.pollingStates!==[\w$]+\)return;this\._psRc\?\.\(\);for\(let/;
+  // R22 (feature-gap batch R9 live completion, M-05): SSE-delivered
+  // changes must also register the sync obligation in direct mode.
+  // processSSEEvent fires the callback gated on reportedStates and
+  // never touches the ledger; in a single-account session with SSE
+  // up, upstream runs NO periodic check (the polling fallback starts
+  // only when SSE cannot connect; the slow poll only for secondary
+  // accounts), so a change whose app-layer fetch fails beyond the
+  // app's own retries is lost to the session (live-proven on
+  // suzu.19: 503/network failure windows with SSE alive never
+  // converged until an unrelated new change arrived). _psReg
+  // registers a pending for every fired change whose account the
+  // shipped gate classifies as direct, and arms the kick; the
+  // diff loop's direct-mode discharge (sub-patch A) then advances
+  // the ledger on the first successful re-check — upstream's
+  // advance-on-delivery semantics, restored for direct mode only.
+  // Store mode is untouched: no registration, no discharge.
+  const REG_BODY =
+    `(t)=>{try{const mf=globalThis.__suzuModeFor;if(!mf)return;for(const[a,ts]of Object.entries(t)){if(mf(a)!=="direct")continue;for(const[ty,v]of Object.entries(ts)){if(!v)continue;const k=a+":"+ty;(this._psP??={})[k]=(this._psP[k]?.v===v&&this._psP[k].g===this.pollingStates)?this._psP[k]:{v,g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[a]?.i,a};(this._psKick??=${KICK_BODY})()}}}catch{}}`;
+  const SRC_SSE =
+    /if\(Object\.keys\(([\w$]+)\)\.length>0\)\{let ([\w$]+)=\{\.\.\.([\w$]+),changed:\1\};\(0,([\w$]+)\.mH\)\(\)\?\.stateChange\?\.\(this,\2\),this\.stateChangeCallback\?\.\(\2\)\}/g;
+  const DST_SSE = /_psReg\?\?=\(t\)=>\{try\{const mf=globalThis\.__suzuModeFor/;
   const patcher = (text) => {
     let hits = 0;
     let out = text;
     const na = (out.match(SRC_A) || []).length;
     if (na > 0) {
       out = out.replace(SRC_A, (s, g1, g2, g3, g4, g5) =>
-        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[${g4}.accountId]?.i,a:${g4}.accountId},(this._psKick??=${KICK_BODY})()))}Object.keys`
+        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:(((()=>{try{const mf=globalThis.__suzuModeFor;if(mf&&mf(${g4}.accountId)==="direct"){const P=this._psP?.[${g5}];if(P&&P.v===${g2}&&P.g===this.pollingStates){this.pollingStates[${g5}]=${g2};delete this._psP[${g5}];return 1}}}catch{}return 0})())?0:((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[${g4}.accountId]?.i,a:${g4}.accountId},(this._psKick??=${KICK_BODY})())))}Object.keys`
       );
       hits += na;
     }
@@ -606,14 +635,21 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
       );
       hits += nr2;
     }
-    if (hits > 0 && hits !== 5)
-      fail("R16-merge-confirmed-consumption", `partial R16 in one file: ${hits}/5 sub-patches`);
+    const ns = (out.match(SRC_SSE) || []).length;
+    if (ns > 0) {
+      out = out.replace(SRC_SSE, (s, g1, g2, g3, g4) =>
+        `if(Object.keys(${g1}).length>0){let ${g2}={...${g3},changed:${g1}};(0,${g4}.mH)()?.stateChange?.(this,${g2}),this.stateChangeCallback?.(${g2}),(this._psReg??=${REG_BODY})(${g1})}`
+      );
+      hits += ns;
+    }
+    if (hits > 0 && hits !== 6)
+      fail("R16-merge-confirmed-consumption", `partial R16 in one file: ${hits}/6 sub-patches`);
     return { text: out, hits };
   };
   applyRule("R16-merge-confirmed-consumption", allJs, patcher, {
-    minHits: 10,
+    minHits: 12,
     targetProbe: (t) =>
-      DST_A.test(t) && DST_B.test(t) && DST_D.test(t) && DST_R1.test(t) && DST_R2.test(t) &&
+      DST_A.test(t) && DST_B.test(t) && DST_D.test(t) && DST_R1.test(t) && DST_R2.test(t) && DST_SSE.test(t) &&
       !/if\(void 0!==this\.pollingStates\[[\w$]+\]\)continue;this\.pollingStates\[[\w$]+\]=[\w$]+\.state/.test(t),
   });
 }
@@ -639,8 +675,19 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // signals. Acceptance is still decided solely by the announcement
   // (epoch-monotonic, on the canonical store-key record); business
   // events never move the current instance.
+  // R21 (GPT R8 verdict, M-01-R2-c): retire additionally writes a
+  // permanent tombstone for the retiring instance into
+  // globalThis.__suzuDead (both domains). An announcement whose
+  // instance matches the tombstone is rejected outright — a retired
+  // instance can never resurrect through a late announcement copy
+  // (the owner's client receives announcements on two paths whose
+  // relative order is not guaranteed), while a different instance
+  // (rebuilt account DB, fresh UUID) is accepted under the normal
+  // rules even at epoch 1. The tombstone is only replaced when
+  // another instance retires; a closed engine never legitimately
+  // re-announces, so it never blocks a live instance.
   const REG =
-    `((e.event&&((e.event.type==="suzuStoreInstance"&&e.event.__suzuEpoch&&((()=>{const C=(globalThis.__suzuCurInst??={});const cur=C[e.event.account];if(!cur||e.event.__suzuEpoch>cur.e||(e.event.__suzuEpoch===cur.e&&e.event.__suzuInst===cur.i)){const rec={i:e.event.__suzuInst,e:e.event.__suzuEpoch};C[e.event.account]=rec;if(e.event.jmap)C[e.event.jmap]=rec}return !0})()),(e.event.type==="suzuStoreRetire"&&((globalThis.__suzuCurInst?.[e.event.account]?.i===e.event.__suzuInst)||(e.event.jmap&&globalThis.__suzuCurInst?.[e.event.jmap]?.i===e.event.__suzuInst))&&((delete globalThis.__suzuCurInst[e.event.account]),(e.event.jmap?delete globalThis.__suzuCurInst[e.event.jmap]:!0),(globalThis.__suzuMerged&&Object.keys(globalThis.__suzuMerged).forEach(k=>{if(k.startsWith((e.event.jmap||e.event.account)+":"))delete globalThis.__suzuMerged[k]})),!0)),e.event.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,inst:e.event.__suzuInst,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)})))),!0)`;
+    `((e.event&&((e.event.type==="suzuStoreInstance"&&e.event.__suzuEpoch&&((()=>{const C=(globalThis.__suzuCurInst??={});const D=(globalThis.__suzuDead??={});const dead=D[e.event.account]??(e.event.jmap?D[e.event.jmap]:void 0);if(dead&&dead.i===e.event.__suzuInst)return !0;const cur=C[e.event.account];if(!cur||e.event.__suzuEpoch>cur.e||(e.event.__suzuEpoch===cur.e&&e.event.__suzuInst===cur.i)){const rec={i:e.event.__suzuInst,e:e.event.__suzuEpoch};C[e.event.account]=rec;if(e.event.jmap)C[e.event.jmap]=rec}return !0})()),(e.event.type==="suzuStoreRetire"&&((globalThis.__suzuCurInst?.[e.event.account]?.i===e.event.__suzuInst)||(e.event.jmap&&globalThis.__suzuCurInst?.[e.event.jmap]?.i===e.event.__suzuInst))&&((delete globalThis.__suzuCurInst[e.event.account]),(e.event.jmap?delete globalThis.__suzuCurInst[e.event.jmap]:!0),((globalThis.__suzuDead??={})[e.event.account]={i:e.event.__suzuInst,e:e.event.__suzuEpoch}),(e.event.jmap?(globalThis.__suzuDead[e.event.jmap]={i:e.event.__suzuInst,e:e.event.__suzuEpoch}):!0),(globalThis.__suzuMerged&&Object.keys(globalThis.__suzuMerged).forEach(k=>{if(k.startsWith((e.event.jmap||e.event.account)+":"))delete globalThis.__suzuMerged[k]})),!0)),e.event.type==="suzuMerged"&&((globalThis.__suzuMerged??={})[e.event.jmap+":"+e.event.stateType]={state:e.event.state,inst:e.event.__suzuInst,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)})))),!0)`;
   const SRC_E1 = /case"event":this\.options\.onEvent\?\.\(e\.event\)\}\}/g;
   const SRC_E2 = /case"event":this\.isOwner\|\|this\.options\.onEvent\?\.\(e\.event\);break;/g;
   const DST_E1 = /suzuStoreInstance"&&e\.event\.__suzuEpoch&&\(\(\(\)=>\{const C=\(globalThis\.__suzuCurInst/;
@@ -665,6 +712,58 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   applyRule("R16-E-merged-registry", allJs, patcher, {
     minHits: 8,
     targetProbe: (t) => DST_E1.test(t) && DST_E2.test(t),
+  });
+}
+
+/* ---------------- R21-M: runtime-mode probe (GPT R8, M-05) --------- */
+{
+  // The push client's re-drive kick (R16) must bound itself in
+  // direct mode — the product default, where the offline store is
+  // disabled and no merged receipts exist — while keeping its
+  // unbounded store-mode behaviour. The mode of a JMAP account id is
+  // decided by the app's OWN gate: the gating module (bundled into
+  // four chunks) exports gate(appAccountId) = enabled(appAccountId)
+  // && supported(appAccountId) — SK.enabled membership plus the
+  // storage-supported conditions. This rule installs
+  // globalThis.__suzuModeFor(jmapId) in that same module (it alone
+  // has both the gate and useAuthStore in scope): it maps the JMAP
+  // id back to the client account id via the connected clients
+  // (falling back to the active client) and answers "store",
+  // "direct", or "unknown" (unresolvable -> the kick keeps its
+  // store-mode behaviour; absence of the probe likewise).
+  const SRC_GATE =
+    /function ([\w$]+)\(([\w$]+)\)\{return!!\2&&([\w$]+)\.SK\.getState\(\)\.enabled\.includes\(\2\)&&([\w$]+)\(\2\)\}/g;
+  const probeBody = (gate, auth) =>
+    `{const A=${auth};if(A&&A.useAuthStore&&A.useAuthStore.getState)globalThis.__suzuModeFor=j=>{try{const t=A.useAuthStore.getState();const mp=t.getAllConnectedClients?t.getAllConnectedClients():null;if(mp)for(const [id,cl] of mp){if(!cl)continue;const ja=cl.accountId??(cl.getAccountId?cl.getAccountId():null);if(ja===j)return ${gate}(id)?"store":"direct"}if(t.client&&t.activeAccountId){const cl=t.client;const ja=cl.accountId??(cl.getAccountId?cl.getAccountId():null);if(ja===j)return ${gate}(t.activeAccountId)?"store":"direct"}return "unknown"}catch{return "unknown"}}}`;
+  const patcher = (text) => {
+    if (text.includes("__suzuModeFor=")) return { text, hits: 0 };
+    const m = SRC_GATE.exec(text);
+    SRC_GATE.lastIndex = 0;
+    if (!m) return { text, hits: 0 };
+    const gi = m.index;
+    // Scope the useAuthStore search to the gating module itself:
+    // walk back to the module factory start, then brace-match to
+    // its end. A neighbouring module's same-named import binding
+    // would silently bind the probe to the wrong object.
+    let ms = 0;
+    for (const mm of text.slice(0, gi).matchAll(/:\(e,t,[\w$]\)=>\{/g)) ms = mm.index;
+    let depth = 0, me = text.length;
+    for (let i = text.indexOf("{", ms); i < text.length; i++) {
+      if (text[i] === "{") depth++;
+      else if (text[i] === "}" && --depth === 0) { me = i; break; }
+    }
+    const mod = text.slice(ms, me);
+    const am = [...mod.matchAll(/([\w$]+)\.useAuthStore\.getState/g)];
+    if (!am.length)
+      fail("R21-M-mode-probe", "gate found but its module never references useAuthStore");
+    const auth = am[0][1];
+    const out =
+      text.slice(0, gi + m[0].length) + probeBody(m[1], auth) + text.slice(gi + m[0].length);
+    return { text: out, hits: 1 };
+  };
+  applyRule("R21-M-mode-probe", allJs, patcher, {
+    minHits: 4,
+    targetProbe: (t) => t.includes("__suzuModeFor="),
   });
 }
 
