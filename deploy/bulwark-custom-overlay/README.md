@@ -646,3 +646,45 @@ R23 两处修正（存储确认模型、快速退避、看门狗全部冻
 后 70 秒状态轮询 0 次（再驱动已停）；503 整体故障与
 存储模式回归复跑、草稿不丢。候选镜像
 suzumail/bulwark:1.22.1-suzu.21。
+
+### R24 代际绑定、模式隔离与可确认类型集（2026-12-08 功能差距补做 R11，GPT R10 裁决）
+
+GPT R10 裁决：M-01 全关闭、T10-1～T10-5 全 PASS、R23
+架构 APPROVED；剩 H 记录器两残余——M-05-R1（P1，完成
+记录未绑定任务代际、模式隔离不严）与 M-05-R2（P2，
+其他类型的确认依据弱于 Email/Mailbox）。R24 三处定点
+修正，其余全部冻结：
+
+(1) 代际绑定：完成记录增带 ld＝记录时该客户端的账本
+    对象（pollingStates）；_psRc 直连销账要求
+    dd.ld === this.pollingStates。上一代客户端的迟到刷
+    新任务即使完成同一状态值，也不能确认当前代际的
+    pending（FI 步 20：旧代际记录被拒、本代际记录销
+    账）。
+(2) 严格模式隔离：_psRc 按 pending 账户的**当前**模式
+    选分支——直连只认直连完成记录（不再回落存储回
+    执，已退役存储实例的迟到合并信号在直连模式下永
+    不销账）；存储只认合并回执（原行为）。FI 步 21：
+    直连下有效合并信号不销账、切存储后同一信号销账。
+(3) 可确认类型集：handleStateChange 全文源码核查——
+    只有 Email（emailListSync 游标）、Mailbox
+    （mailboxSyncStates 游标）与 EmailSubmission
+    （处理器以 await 调用 refreshScheduledMetadata／
+    fetchScheduledEmails，失败置处理器错误变量）有真
+    实完成依据；Calendar/CalendarEvent（fetchCalendars
+    /fetchEvents 不被 await）、SieveScript
+    （fetchFilters 不被 await、自带 .catch）、
+    ShareNotification/CalendarEventNotification
+    （fetch 不被 await）、Thread 均无完成回执。记录
+    器不再为这些类型写完成记录；直连模式的两条登记
+    路径（_psReg 与轮询差异循环）同步跳过这些类型
+    （差异循环按上游原语义推进账本、不登记）——它们
+    保持上游行为（处理器照常在每个事件上刷新），不
+    制造不可确认的义务、也不伪造确认。FI 步 22/22b：
+    SSE 与轮询两路径均跳过、Email 照常登记、
+    EmailSubmission 照常记录。
+
+验证：故障注入 v10（出货代码原文，双 chunk 全过，
+含步 20/21/22/22b 与 R20–R23 全套复跑）；活体
+（suzu.22，测试栈）：判别式 T10-2/T10-3 复跑、存储
+模式回归。候选镜像 suzumail/bulwark:1.22.1-suzu.22。

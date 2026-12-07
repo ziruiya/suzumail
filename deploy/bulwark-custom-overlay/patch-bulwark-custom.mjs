@@ -547,7 +547,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   //     registry at entry and again after the poll fetch returns.
   //  D) fetchCurrentStates loses its silent seeding write.
   const RC_BODY =
-    `()=>{if(!this._psP)return;const M=globalThis.__suzuMerged??{};const C=globalThis.__suzuCurInst??{};const DD=globalThis.__suzuDirectDone??{};const mf=globalThis.__suzuModeFor;for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates){delete this._psP[k];continue}if(mf&&mf(p.a)==="direct"){const dd=DD[k];if(dd&&dd.state===p.v&&dd.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k];continue}}const cur=C[p.a];if(cur&&p.i!==cur.i){p.i=cur.i;p.q=globalThis.__suzuMergedSeq??0}const m=M[k];if(m&&p.i&&m.inst===p.i&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
+    `()=>{if(!this._psP)return;const M=globalThis.__suzuMerged??{};const C=globalThis.__suzuCurInst??{};const DD=globalThis.__suzuDirectDone??{};const mf=globalThis.__suzuModeFor;for(const k of Object.keys(this._psP)){const p=this._psP[k];if(p.g!==this.pollingStates){delete this._psP[k];continue}if(mf&&mf(p.a)==="direct"){const dd=DD[k];if(dd&&dd.state===p.v&&dd.seq>p.q&&dd.ld===this.pollingStates){this.pollingStates[k]=p.v;delete this._psP[k]}continue}const cur=C[p.a];if(cur&&p.i!==cur.i){p.i=cur.i;p.q=globalThis.__suzuMergedSeq??0}const m=M[k];if(m&&p.i&&m.inst===p.i&&m.state===p.v&&m.seq>p.q){this.pollingStates[k]=p.v;delete this._psP[k]}}}`;
   const KICK_BODY =
     `()=>{const g=this.pollingStates;const W=(this._psW??=new WeakMap);let s=W.get(g);if(!s){s={t:null,n:0,att:{}};W.set(g,s)}if(s.t)return;const dir=()=>{try{const mf=globalThis.__suzuModeFor;return!!mf&&mf(this.accountId)==="direct"}catch{return!1}};const pend=()=>this._psP?Object.values(this._psP).filter(p=>p.g===g):[];const fresh=()=>pend().some(p=>(s.att[p.a+"|"+p.v]??0)<6);const arm=()=>{const d=Math.min(1e4*2**s.n,6e4);s.n++;if(dir())for(const p of pend()){const k=p.a+"|"+p.v;s.att[k]=(s.att[k]??0)+1}s.t=setTimeout(step,d)};const wd=()=>{s.t=setTimeout(()=>{s.t=null;if(this.pollingStates!==g)return;if(!pend().length){s.n=0;s.att={};return}this.checkForStateChanges();const k=this._psKick;k&&k()},6e4)};const step=()=>{s.t=null;if(this.pollingStates!==g)return;if(!pend().length){s.n=0;s.att={};return}if(dir()&&!fresh()){wd();return}arm();this.checkForStateChanges()};if(dir()&&!fresh()){if(pend().length)wd();return}arm()}`;
   const SRC_A =
@@ -556,7 +556,9 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // the mode-aware kick body (R21 M-05) by its distinctive fragments.
   const DST_A = {
     test: (t) =>
-      /([\w$]+)!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),\(\1===\2\?this\.pollingStates\[\5\]=\2:\(\(this\._psP\?\?=\{\}\)\[\5\]=\(this\._psP\[\5\]\?\.v===\2&&this\._psP\[\5\]\.g===this\.pollingStates\)\?this\._psP\[\5\]:\{v:\2,g:this\.pollingStates,q:\(globalThis\.__suzuMergedSeq\?\?0\),i:\(globalThis\.__suzuCurInst\?\?=\{\}\)\[\4\.accountId\]\?\.i,a:\4\.accountId\}/.test(t) &&
+      /([\w$]+)!==([\w$]+)&&\(\(([\w$]+)\[([\w$]+)\.[\w$]+\]\?\?=\{\}\)\[\4\.[\w$]+\]=\2,this\.reportedStates\[([\w$]+)\]=\2\),/.test(t) &&
+      t.includes("g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0)") &&
+      t.includes('.stateKey!=="Email"') &&
       t.includes("_psKick??=") &&
       t.includes("__suzuModeFor") &&
       t.includes("s.att[p.a+"),
@@ -593,7 +595,7 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // below. Store mode is untouched: no registration, and its
   // discharge remains the store engine's merged receipts.
   const REG_BODY =
-    `(t)=>{try{const mf=globalThis.__suzuModeFor;if(!mf)return;for(const[a,ts]of Object.entries(t)){if(mf(a)!=="direct")continue;for(const[ty,v]of Object.entries(ts)){if(!v)continue;const k=a+":"+ty;(this._psP??={})[k]=(this._psP[k]?.v===v&&this._psP[k].g===this.pollingStates)?this._psP[k]:{v,g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[a]?.i,a};(this._psKick??=${KICK_BODY})()}}}catch{}}`;
+    `(t)=>{try{const mf=globalThis.__suzuModeFor;if(!mf)return;for(const[a,ts]of Object.entries(t)){if(mf(a)!=="direct")continue;for(const[ty,v]of Object.entries(ts)){if(!v)continue;if(ty!=="Email"&&ty!=="Mailbox"&&ty!=="EmailSubmission")continue;const k=a+":"+ty;(this._psP??={})[k]=(this._psP[k]?.v===v&&this._psP[k].g===this.pollingStates)?this._psP[k]:{v,g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[a]?.i,a};(this._psKick??=${KICK_BODY})()}}}catch{}}`;
   const SRC_SSE =
     /if\(Object\.keys\(([\w$]+)\)\.length>0\)\{let ([\w$]+)=\{\.\.\.([\w$]+),changed:\1\};\(0,([\w$]+)\.mH\)\(\)\?\.stateChange\?\.\(this,\2\),this\.stateChangeCallback\?\.\(\2\)\}/g;
   const DST_SSE = /_psReg\?\?=\(t\)=>\{try\{const mf=globalThis\.__suzuModeFor/;
@@ -610,25 +612,46 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // handler's own error variable being null, reads the cursors
   // back into globalThis.__suzuDirectDone {state, seq} — seq in
   // the registry's single clock domain — and reconciles the
-  // client at once. Other changed types are refreshed by the
-  // handler with awaited full refetches, so their event target is
-  // recorded for the client's own account. _psRc discharges a
-  // direct pending only on an exact recorded state match newer
-  // than registration: a successful state query, or the callback
-  // having fired, never discharges (R22's poll-success discharge
-  // is removed).
+  // client at once. _psRc discharges a direct pending only on an
+  // exact recorded state match newer than registration: a
+  // successful state query, or the callback having fired, never
+  // discharges (R22's poll-success discharge is removed).
+  // R24 (GPT R10 verdict, M-05-R1/R2): three tightenings.
+  // (1) Generation binding: each completion record carries ld,
+  // the recording client's ledger object (its pollingStates);
+  // _psRc requires dd.ld === this.pollingStates, so a refresh
+  // task of a previous client generation cannot confirm a
+  // pending of the current one.
+  // (2) Strict mode isolation: when the probe classifies the
+  // pending's account as direct, _psRc consults ONLY direct
+  // completion records (no fall-through to store receipts —
+  // a retired store instance's late signal can never discharge
+  // a direct obligation); in store mode only store receipts
+  // count, as before.
+  // (3) Confirmable-type set: the handler's full source shows
+  // only Email (cursor), Mailbox (cursor) and EmailSubmission
+  // (awaited legs whose errors set the handler's error
+  // variable) have a real completion basis. Calendar,
+  // CalendarEvent, SieveScript, ShareNotification,
+  // CalendarEventNotification and Thread are refreshed
+  // fire-and-forget (not awaited, no cursor), so the recorder
+  // no longer records them and direct-mode registration
+  // (_psReg and the poll diff loop) skips them: they keep exact
+  // upstream semantics — the handler still refreshes them on
+  // every event — instead of an unconfirmable obligation or a
+  // forged confirmation.
   const SRC_H_HEAD =
     /handleStateChange:async\(([\w$]+),([\w$]+)\)=>\{1===\(([\w$]+)\+=1\)&&([\w$]+)\.nn\.onSyncStateChange\.emit\(\{state:"syncing"\}\);let ([\w$]+)=null;try\{/;
   const DST_H = /;const es=st\.emailListSync;/;
   const recorderBody = (ev, cl, err, get) =>
-    `(()=>{if(${err}!==null)return;try{const D=(globalThis.__suzuDirectDone??={});const A=${cl}.getAccountId();const ch=${ev}.changed??{};const put=(ac,ty,st)=>{if(st)D[ac+":"+ty]={state:st,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1)}};const st=${get}();const es=st.emailListSync;if(es&&ch[es.accountId]&&ch[es.accountId].Email)put(es.accountId,"Email",es.state);const ms=st.mailboxSyncStates??{};for(const ac of Object.keys(ch))if(ch[ac]&&ch[ac].Mailbox&&ms[ac])put(ac,"Mailbox",ms[ac]);const own=ch[A]??{};for(const ty of Object.keys(own))if(ty!=="Email"&&ty!=="Mailbox")put(A,ty,own[ty]);${cl}._psRc&&${cl}._psRc()}catch{}})()`;
+    `(()=>{if(${err}!==null)return;try{const D=(globalThis.__suzuDirectDone??={});const A=${cl}.getAccountId();const ch=${ev}.changed??{};const put=(ac,ty,st)=>{if(st)D[ac+":"+ty]={state:st,seq:(globalThis.__suzuMergedSeq=(globalThis.__suzuMergedSeq??0)+1),ld:${cl}.pollingStates}};const st=${get}();const es=st.emailListSync;if(es&&ch[es.accountId]&&ch[es.accountId].Email)put(es.accountId,"Email",es.state);const ms=st.mailboxSyncStates??{};for(const ac of Object.keys(ch))if(ch[ac]&&ch[ac].Mailbox&&ms[ac])put(ac,"Mailbox",ms[ac]);const own=ch[A]??{};if(own.EmailSubmission)put(A,"EmailSubmission",own.EmailSubmission);${cl}._psRc&&${cl}._psRc()}catch{}})()`;
   const patcher = (text) => {
     let hits = 0;
     let out = text;
     const na = (out.match(SRC_A) || []).length;
     if (na > 0) {
       out = out.replace(SRC_A, (s, g1, g2, g3, g4, g5) =>
-        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[${g4}.accountId]?.i,a:${g4}.accountId},(this._psKick??=${KICK_BODY})()))}Object.keys`
+        `${g1}!==${g2}&&((${g3}[${g4}.accountId]??={})[${g4}.stateKey]=${g2},this.reportedStates[${g5}]=${g2}),(${g1}===${g2}?this.pollingStates[${g5}]=${g2}:(((()=>{try{const mf=globalThis.__suzuModeFor;if(mf&&mf(${g4}.accountId)==="direct"&&${g4}.stateKey!=="Email"&&${g4}.stateKey!=="Mailbox"&&${g4}.stateKey!=="EmailSubmission"){this.pollingStates[${g5}]=${g2};return 0}}catch{}return 1})())?((this._psP??={})[${g5}]=(this._psP[${g5}]?.v===${g2}&&this._psP[${g5}].g===this.pollingStates)?this._psP[${g5}]:{v:${g2},g:this.pollingStates,q:(globalThis.__suzuMergedSeq??0),i:(globalThis.__suzuCurInst??{})[${g4}.accountId]?.i,a:${g4}.accountId},(this._psKick??=${KICK_BODY})()):0))}Object.keys`
       );
       hits += na;
     }
