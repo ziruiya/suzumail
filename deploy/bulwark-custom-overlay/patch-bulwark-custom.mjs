@@ -109,6 +109,19 @@
  *       loader (self-guarded against double injection) to the
  *       settings-tab component chunks, anchored on the literal
  *       "settings-tab-" testid prefix.
+ *   R27/R28 loader unification (2026-12-08, ONECLICK-01 R2 rework
+ *       M-05): both rules now emit ONE identical loader body (see
+ *       oneclickLoader below the R26 block). The pre-R2 R27 loader
+ *       created the script tag unconditionally while R28 checked
+ *       for an existing tag first; when both shells' chunks executed
+ *       in one document (login page -> post-login mail shell), the
+ *       script was fetched and executed twice (measured: 2 tags,
+ *       2 fetches; only the JS boot-once guard prevented a double
+ *       init). The unified loader no-ops when the tag exists and
+ *       removes the tag on load error so a later loader pass can
+ *       retry. Check mode also binds each marker to its anchor: a
+ *       marker counts only in a chunk that carries the rule's
+ *       anchor, so a stray marker elsewhere no longer passes.
  *
  * Usage:
  *   node patch-bulwark-custom.mjs [--check] [--app /app]
@@ -1033,6 +1046,52 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   note("R9-sw", { hits });
 }
 
+/* --------- shared one-click loader body (R27/R28, R2 M-05) -------- */
+// ONE identical loader for both shells (R2 rework M-05): no-op when
+// the script tag already exists (the pre-R2 R27 loader lacked this
+// guard and double-fetched the script when both shells executed in
+// one document), and the tag removes itself on load error so a
+// later loader pass can retry a failed first load.
+function oneclickLoader(marker) {
+  return (
+    `/*${marker}*/(function(){try{if(document.querySelector('script[src="/suzu-oneclick.js"]'))return;` +
+    `var s=document.createElement("script");s.src="/suzu-oneclick.js";s.defer=true;` +
+    `s.onerror=function(){try{s.remove()}catch(e){}};` +
+    `document.head.appendChild(s);}catch(e){}})();`
+  );
+}
+
+// Shared R27/R28 driver. A chunk counts as patched ("already") only
+// when the marker AND the rule's anchor co-occur in the same file
+// (R2 rework M-05: the build-time marker check is bound to the
+// target chunk's anchor, not to a marker found anywhere).
+function oneclickLoaderRule(rule, MARKER, ANCHOR, missingMsg) {
+  const LOADER = oneclickLoader(MARKER);
+  let injected = 0, already = 0, stray = 0, candidates = 0;
+  for (const file of allJs) {
+    const text = readFileSync(file, "utf8");
+    const hasMarker = text.includes(MARKER);
+    const hasAnchor = text.includes(ANCHOR);
+    if (hasMarker && hasAnchor) { already++; continue; }
+    if (hasMarker) { stray++; continue; }
+    if (!hasAnchor) continue;
+    candidates++;
+    if (check) {
+      fail(rule, `${file}: oneclick loader not injected`);
+      continue;
+    }
+    writeFileSync(file, text + "\n" + LOADER + "\n");
+    injected++;
+  }
+  if (!check && injected === 0 && already === 0) {
+    fail(rule, missingMsg);
+  }
+  if (check && already === 0) {
+    fail(rule, "oneclick loader marker not found in any chunk carrying its anchor");
+  }
+  note(rule, { injected, already, stray, candidates });
+}
+
 /* ---------------- R27: one-click device setup loader ---------------- */
 {
   // ONECLICK-01 (2026-12-07): inject a tiny loader for the Suzu-owned
@@ -1044,32 +1103,12 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // and autodiscovery-based guidance for Outlook / Android.
   // Idempotent via the marker comment; fail-loud when neither the
   // anchor nor the marker can be found (upstream layout changed).
-  const MARKER = "suzu-oneclick-loader";
-  const LOADER =
-    `/*${MARKER}*/(function(){try{var s=document.createElement("script");` +
-    `s.src="/suzu-oneclick.js";s.defer=true;` +
-    `document.head.appendChild(s);}catch(e){}})();`;
-  const ANCHOR = "Skip to message list";
-  let injected = 0, already = 0, candidates = 0;
-  for (const file of allJs) {
-    const text = readFileSync(file, "utf8");
-    if (text.includes(MARKER)) { already++; continue; }
-    if (!text.includes(ANCHOR)) continue;
-    candidates++;
-    if (check) {
-      fail("R27-oneclick-loader", `${file}: oneclick loader not injected`);
-      continue;
-    }
-    writeFileSync(file, text + "\n" + LOADER + "\n");
-    injected++;
-  }
-  if (!check && injected === 0 && already === 0) {
-    fail("R27-oneclick-loader", "no app-shell chunk found (anchor missing) — upstream layout changed");
-  }
-  if (check && already === 0) {
-    fail("R27-oneclick-loader", "oneclick loader marker not found in any chunk");
-  }
-  note("R27-oneclick-loader", { injected, already, candidates });
+  oneclickLoaderRule(
+    "R27-oneclick-loader",
+    "suzu-oneclick-loader",
+    "Skip to message list",
+    "no app-shell chunk found (anchor missing) — upstream layout changed"
+  );
 }
 
 /* ---------------- R28: one-click loader, settings shell ------------ */
@@ -1084,32 +1123,12 @@ const manifestRoute = join(nextDir, "server", "app", "manifest.webmanifest", "ro
   // present) and the script boots at most once per page, so chunks
   // shared with other shells cannot double-inject. Fail-loud like
   // every other rule.
-  const MARKER = "suzu-oneclick-settings-loader";
-  const LOADER =
-    `/*${MARKER}*/(function(){try{if(document.querySelector('script[src="/suzu-oneclick.js"]'))return;var s=document.createElement("script");` +
-    `s.src="/suzu-oneclick.js";s.defer=true;` +
-    `document.head.appendChild(s);}catch(e){}})();`;
-  const ANCHOR = "settings-tab-";
-  let injected = 0, already = 0, candidates = 0;
-  for (const file of allJs) {
-    const text = readFileSync(file, "utf8");
-    if (text.includes(MARKER)) { already++; continue; }
-    if (!text.includes(ANCHOR)) continue;
-    candidates++;
-    if (check) {
-      fail("R28-oneclick-settings-loader", `${file}: oneclick settings loader not injected`);
-      continue;
-    }
-    writeFileSync(file, text + "\n" + LOADER + "\n");
-    injected++;
-  }
-  if (!check && injected === 0 && already === 0) {
-    fail("R28-oneclick-settings-loader", "no settings-tab chunk found (anchor missing) — upstream layout changed");
-  }
-  if (check && already === 0) {
-    fail("R28-oneclick-settings-loader", "oneclick settings loader marker not found in any chunk");
-  }
-  note("R28-oneclick-settings-loader", { injected, already, candidates });
+  oneclickLoaderRule(
+    "R28-oneclick-settings-loader",
+    "suzu-oneclick-settings-loader",
+    "settings-tab-",
+    "no settings-tab chunk found (anchor missing) — upstream layout changed"
+  );
 }
 
 console.log(JSON.stringify({ mode: check ? "check" : "patch", failures }));

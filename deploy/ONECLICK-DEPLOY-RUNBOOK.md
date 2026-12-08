@@ -1,0 +1,152 @@
+# ONECLICK-01 部署与回滚 Runbook（R2 版，2026-12-08）
+
+适用：ONECLICK-01（一键配置：自动发现＋签名描述文件）首次生产部署，
+以及此后任何一轮涉及同一批状态对象的变更。阶段门按 GPT 终审 R1
+裁决的 G0–G8 执行：**任何阶段失败不得推进下一阶段**；售卖 gate
+全程维持 `test`，不随本批切换。
+
+每阶段给出：动作 → 验证 → **回滚**（回滚对象与步骤逐项写明，
+对应 R1 的 M-09）。所有回滚都以「恢复运行态并读回验证」为准，
+只恢复 Git 工作树或 JSON 文件不算回滚完成。
+
+---
+
+## G0｜候选冻结
+
+- 动作：记录候选提交 HEAD/TREE、Bulwark 与 configsvc 两张镜像的
+  image ID 与构建来源，写入当批部署日志。
+- 验证：仓库远端 ref 与本地 HEAD 一致；镜像 ID 与测试栈验收时
+  一致。
+- 回滚：无状态变更，无回滚。
+
+## G1｜备份与基线采集
+
+备份对象（存目标机 `/root/muse-backups-<日期>-oneclick/`，逐项登记）：
+
+1. 活 Caddyfile（Sakura `/srv/suzumail/deploy/proxy/Caddyfile`）
+   与活 compose 文件（mail 主机与 proxy 两份）的原始副本。
+2. Stalwart 配置对象导出：经管理 API 导出将被 G4 修改的全部
+   对象——至少 `x:SystemSettings`（含 services 图）整对象，
+   以可回贴的 JSON 形式保存，并记录导出时刻的 autoconfig /
+   autodiscover 文档原文各一份（回滚后逐字比对用）。
+3. DNS 基线：nopei.com 区全量记录导出（Cloudflare API 读回），
+   标注 G2/G7 将新增的每一条记录名。
+4. 镜像基线：现行 Bulwark 镜像 tag 与 image ID（回滚目标）。
+5. 证书基线：`/data/certs` 现有文件清单与 certbot lineage 清单
+   （`certbot certificates` 输出存档）。
+
+- 验证：备份目录文件数与清单一致、随机抽一份可读回。
+- 回滚：无状态变更，无回滚。
+
+## G2｜DNS 与证书准备
+
+- 动作：
+  1. 新增三条 CNAME：`autoconfig`、`autodiscover`、`ua-auto-config`
+     → `inbound.nopei.com`（DNS only 灰云）。**暂不发布** SRV 与
+     `_ua-auto-config` TXT（留 G7）。
+  2. 按既有「临时开 80」双层流程（ufw＋Sakura 面板过滤器）为三个
+     主机名各签发一张 certbot 证书，装入 `/data/certs/<host>.{crt,key}`；
+     签后立即关回 80。验证完整证书链与续期 dry-run
+     （`certbot renew --dry-run` 或等效钩子检查）。
+  3. 生成**专用描述文件签名密钥对**（M-02）：在宿主机
+     `/srv/suzumail/signing/` 生成一对仅用于 CMS 签名的密钥
+     （自签证书，CN=`SuzuMail Profile Signing`，EKU 含 code
+     signing，目录 0700、key.pem 0600 root）。**不得**复用或复制
+     任何 TLS 私钥到该目录。
+- 验证：三主机名解析双源读回一致；证书链 `openssl verify` 通过；
+  签名目录权限读回（0700/0600）；用该密钥对测试文件试签＋验签。
+- **回滚**：
+  - 删除本阶段新增的三条 CNAME（逐条按名删除，删后读回确认）。
+  - `certbot delete` 删除三个新 lineage，并删除 `/data/certs`
+    下三个新主机名的 crt/key 文件；续期钩子若有新增条目一并
+    撤除，恢复 G1 证书基线清单后读回比对。
+  - 删除 `/srv/suzumail/signing/` 整个目录（签名密钥撤除）。
+
+## G3｜Configsvc 启动
+
+- 动作：按仓库 `deploy/host-mail/docker-compose.yml` 模板把
+  `oneclick-configsvc` 落入活 compose（镜像＝G0 冻结 ID；
+  专用 `oneclick` 网络随之建立），仅启动该服务。
+- 验证：容器 healthy；`GET /config/healthz`（经内网）200；
+  资源上限读回（mem 96m、pids_limit 64、/tmp 32m）；
+  容器内确认**不存在**任何 Let's Encrypt 路径与 login 私钥
+  （`ls /etc/letsencrypt` 应为不存在）；实签一份测试邮箱的
+  描述文件并验签；从邮件内网容器尝试连 configsvc 应不通
+  （网络隔离负测）。
+- **回滚**：`docker compose stop/rm oneclick-configsvc`，删除
+  `oneclick` 网络，活 compose 恢复 G1 原始副本并读回；
+  `/srv/suzumail/signing/` 的去留按回滚深度决定（整批回滚才删，
+  见 G2 回滚）。
+
+## G4｜Stalwart 配置应用
+
+- 动作：以仓库 `deploy/config/settings-manifest.json` 对生产
+  Stalwart 执行 apply-settings（预期 diff 仅 ONECLICK-01 两项：
+  services 图删除 pop3 条目、smtp cleartext 旗标），随后重启
+  Stalwart 容器装载。
+- 验证：重启后 healthy；JMAP 认证读回；autoconfig 文档＝IMAP 993
+  SSL＋SMTP 587 STARTTLS＋465 SSL、无 POP3；POX 同口径；
+  **587 在未建立 TLS 时不接受认证**（明文 AUTH 探针应被拒，
+  R1 的 PRODUCTION_LISTENER_CONSISTENCY 项）；真实邮件收发各一封。
+- **回滚**（配置回滚红线：**只回配置对象，绝不恢复数据快照**，
+  队列与期间新增邮件必须保全）：
+  1. 把 G1 导出的原 `x:SystemSettings` 对象经管理 API 回贴
+     （或按清单反向 patch：恢复 pop3 条目与原 cleartext 值）。
+  2. 重启 Stalwart 容器装载。
+  3. 读回验证：autoconfig/POX 文档与 G1 保存的原文逐字一致、
+     healthy、邮件收发正常。三者缺一不算回滚完成。
+
+## G5｜Caddy 配置加载
+
+- 动作：将 G0 候选的发现主机块（路径白名单版）与 `/config/*`
+  分流合并入活 Caddyfile；`caddy validate` 通过后 reload。
+- 验证：三发现主机的白名单路径可用、非白名单路径（含 /admin、
+  /jmap）一律 404；login 的 `/config/mobileconfig` 与
+  autoconfig 的 `/email.mobileconfig` 均 200 且字节一致；
+  既有 mail/login 路由不退化。
+- **回滚**：以 G1 备份的活 Caddyfile 原始副本覆盖，validate 后
+  reload，读回既有路由（mail/login/JMAP）恢复 200。
+
+## G6｜Bulwark 换装
+
+- 动作：仅重建 `bulwark` 服务为 G0 冻结镜像（suzu.29），其余
+  服务不动。
+- 验证：healthy；7 场景实测全过（登录进设置／已登录直达／硬刷新／
+  未登录直达后认证跳转／子页切换／双 loader 同触发仅一份脚本
+  标签／管理员界面不出现入口）；原功能回归（收发、恢复横幅）。
+- **回滚**：bulwark 服务改回 G1 记录的旧镜像 tag 重建单服务，
+  healthy＋登录＋设置页读回验证。
+
+## G7｜发现记录正式发布
+
+- 动作：发布 SRV 集（_imaps 993／_submission 587／_submissions
+  465／_jmap 443＋_autodiscover._tcp 443）；从**实际公网** PACC
+  响应计算 SHA-256 摘要，最后发布 `_ua-auto-config` TXT
+  （`v=UAAC1; a=sha256; d=<摘要>`）。
+- 验证：双源 DNS 读回；TXT 摘要与现服 PACC 文档重算一致。
+- **回滚**：逐条删除本阶段 SRV 记录；TXT 删除，或在 PACC 路由
+  仍保留时按回滚后实服文档重算摘要改回——**回滚后 TXT 必须与
+  当时实服的 PACC 文档一致**，不一致即回滚未完成。
+
+## G8｜公网最终验收
+
+- 动作：双源 DNS、TLS 链、Autoconfig/POX/JSON/PACC、CMS 验签、
+  邮件实际收发、五容器＋configsvc 资源状态、587 明文认证拒绝，
+  逐项留证。
+- **回滚**：按 G7→G2 的逆序逐项执行各阶段回滚（先撤发现记录，
+  再 Bulwark、再 Caddy、再 Stalwart 配置、再 configsvc，最后
+  证书/DNS/签名密钥），每步读回验证。
+
+## 常设记账项
+
+- **IOS_PHYSICAL_DEVICE_VERIFICATION: PENDING_OWNER_ACCEPTANCE**。
+  验签成功／证书受信任／系统显示已验证／实际账户安装成功是四个
+  不同层次，分别记账，不得合并记 PASS。专用签名证书（M-02）
+  的 iOS 显示效果属本项，主人真机确认前不得宣称已验证。
+- **Caddy 访问日志（M-10）**：仓库模板未启用访问日志；2026-12-08
+  读回 Sakura 活 Caddyfile 同样未启用（无 `log` 输出指令）。若
+  今后启用，必须过滤查询串（至少掩码 email 参数）且保留期
+  ≤30 天；configsvc 自身日志已在应用层掩码邮箱。
+- **签名密钥轮换**：替换 `/srv/suzumail/signing/` 下 cert/key
+  即生效（openssl 每请求实时读取）；轮换后重跑 G3 的实签验证。
+  旧密钥不保留副本（描述文件无长期验证需求）。

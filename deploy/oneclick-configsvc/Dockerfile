@@ -10,11 +10,13 @@ COPY app.py /app/app.py
 RUN chmod 644 /app/app.py
 
 # The process runs as root inside the container because the signing
-# private key (Let's Encrypt lineage) is root-only readable — the
-# same constraint as every other consumer of those files. The
-# compose service compensates: cap_drop ALL, no-new-privileges,
-# read-only root filesystem with a tmpfs /tmp, internal network
-# only, memory/CPU capped. The key mount itself is read-only.
+# private key is root-only readable on its dedicated mount. Since
+# the R2 rework (M-02) that key is a standalone profile-signing key
+# pair — NOT any host's TLS private key; no Let's Encrypt lineage
+# enters this container at all. The compose service compensates:
+# cap_drop ALL, no-new-privileges, read-only root filesystem with a
+# bounded tmpfs /tmp, a dedicated no-egress network shared only
+# with the proxy, memory/CPU/PID caps. The key mount is read-only.
 
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 \

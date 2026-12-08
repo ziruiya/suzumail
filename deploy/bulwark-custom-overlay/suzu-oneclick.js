@@ -43,24 +43,24 @@
       emailPlaceholder: "you@nopei.com",
       appleTitle: "iPhone / iPad / Mac（Apple 邮件）",
       appleBody:
-        "下载专为当前账户生成的配置描述文件，安装后账户自动建好，只需输入一次邮箱密码。",
+        "下载专为当前账户生成的配置描述文件，安装后账户自动建好；安装过程中通常只需输入一次邮箱密码。",
       download: "下载配置描述文件",
       appleSteps:
-        "下载后：iPhone 在「设置」顶部（或「设置 → 通用 → VPN 与设备管理」）打开描述文件并安装；Mac 在「系统设置 → 通用 → 设备管理」中安装。安装过程中会要求输入一次邮箱密码——密码不会存进描述文件。",
+        "下载后：iPhone 在「设置」顶部（或「设置 → 通用 → VPN 与设备管理」）打开描述文件并安装；Mac 在「系统设置 → 通用 → 设备管理」中安装。安装过程中通常会要求输入一次邮箱密码——密码不会存进描述文件。",
       winTitle: "Windows（Outlook）",
       winSteps: [
         "打开 Outlook，选择「添加账户」。",
-        "输入你的 SuzuMail 邮箱地址并继续——服务器设置会自动带出。",
+        "输入你的 SuzuMail 邮箱地址并继续——支持自动发现的客户端会尝试自动填写服务器设置；若未自动带出，请用下方手动参数。",
         "输入邮箱密码，完成。",
       ],
       androidTitle: "Android（Gmail / 三星邮件 / Outlook）",
       androidSteps: [
         "在邮件 App 里选择「添加账户 → 其他（IMAP）」。",
-        "输入你的 SuzuMail 邮箱地址——服务器设置会自动带出。",
+        "输入你的 SuzuMail 邮箱地址——支持自动发现的客户端会尝试自动填写服务器设置；若未自动带出，请用下方手动参数。",
         "输入邮箱密码，完成。",
       ],
       macNote:
-        "Mac 也可以用上方的描述文件一键安装；或在「邮件 → 添加账户 → 其他邮件账户」里输入邮箱与密码，设置会自动带出。",
+        "Mac 也可以用上方的描述文件一键安装；或在「邮件 → 添加账户 → 其他邮件账户」里输入邮箱与密码，客户端会尝试自动带出设置；未成功时请用下方手动参数。",
       manualTitle: "手动参数（自动带出失败时）",
       manual: [
         "收件服务器（IMAP）：inbound.nopei.com，端口 993，SSL",
@@ -76,24 +76,24 @@
       emailPlaceholder: "you@nopei.com",
       appleTitle: "iPhone / iPad / Mac（Apple メール）",
       appleBody:
-        "現在のアカウント専用の構成プロファイルをダウンロードしてインストールすると、アカウントが自動で作成されます。パスワードの入力は一度だけです。",
+        "現在のアカウント専用の構成プロファイルをダウンロードしてインストールすると、アカウントが自動で作成されます。通常、パスワードの入力は一度だけです。",
       download: "構成プロファイルをダウンロード",
       appleSteps:
-        "ダウンロード後：iPhone は「設定」の上部（または「設定 → 一般 → VPNとデバイス管理」）からプロファイルを開いてインストール。Mac は「システム設定 → 一般 → デバイス管理」からインストールします。途中でメールパスワードを一度だけ入力します——パスワードがプロファイルに保存されることはありません。",
+        "ダウンロード後：iPhone は「設定」の上部（または「設定 → 一般 → VPNとデバイス管理」）からプロファイルを開いてインストール。Mac は「システム設定 → 一般 → デバイス管理」からインストールします。途中で通常、メールパスワードを一度だけ入力します——パスワードがプロファイルに保存されることはありません。",
       winTitle: "Windows（Outlook）",
       winSteps: [
         "Outlook を開き、「アカウントの追加」を選択します。",
-        "SuzuMail のメールアドレスを入力して進みます——サーバー設定は自動で入力されます。",
+        "SuzuMail のメールアドレスを入力して進みます——自動検出に対応したクライアントでは、サーバー設定の自動入力が試みられます。自動で入力されない場合は、下の手動設定をご利用ください。",
         "メールパスワードを入力して完了です。",
       ],
       androidTitle: "Android（Gmail / Samsung メール / Outlook）",
       androidSteps: [
         "メールアプリで「アカウント追加 → その他（IMAP）」を選択します。",
-        "SuzuMail のメールアドレスを入力します——サーバー設定は自動で入力されます。",
+        "SuzuMail のメールアドレスを入力します——自動検出に対応したクライアントでは、サーバー設定の自動入力が試みられます。自動で入力されない場合は、下の手動設定をご利用ください。",
         "メールパスワードを入力して完了です。",
       ],
       macNote:
-        "Mac は上のプロファイルでも設定できます。または「メール → アカウントを追加 → その他のメールアカウント」でアドレスとパスワードを入力すると、設定が自動で入力されます。",
+        "Mac は上のプロファイルでも設定できます。または「メール → アカウントを追加 → その他のメールアカウント」でアドレスとパスワードを入力すると、設定の自動入力が試みられます。失敗した場合は下の手動設定をご利用ください。",
       manualTitle: "手動設定（自動入力に失敗した場合）",
       manual: [
         "受信サーバー（IMAP）：inbound.nopei.com、ポート 993、SSL",
@@ -109,24 +109,24 @@
       emailPlaceholder: "you@nopei.com",
       appleTitle: "iPhone / iPad / Mac (Apple Mail)",
       appleBody:
-        "Download the configuration profile generated for the current account; installing it creates the account automatically. You enter the mailbox password just once.",
+        "Download the configuration profile generated for the current account; installing it creates the account automatically. You will normally enter the mailbox password just once.",
       download: "Download configuration profile",
       appleSteps:
-        "After downloading: on iPhone open the profile at the top of Settings (or Settings → General → VPN & Device Management) and install it; on Mac install it under System Settings → General → Device Management. You will be asked for the mailbox password once during install — the password is never stored in the profile.",
+        "After downloading: on iPhone open the profile at the top of Settings (or Settings → General → VPN & Device Management) and install it; on Mac install it under System Settings → General → Device Management. You will normally be asked for the mailbox password once during install — the password is never stored in the profile.",
       winTitle: "Windows (Outlook)",
       winSteps: [
         "Open Outlook and choose \u201CAdd account\u201D.",
-        "Enter your SuzuMail address and continue — the server settings are filled in automatically.",
+        "Enter your SuzuMail address and continue — clients that support autodiscovery will try to fill in the server settings automatically; if they are not filled in, use the manual settings below.",
         "Enter the mailbox password. Done.",
       ],
       androidTitle: "Android (Gmail / Samsung Mail / Outlook)",
       androidSteps: [
         "In your mail app choose \u201CAdd account → Other (IMAP)\u201D.",
-        "Enter your SuzuMail address — the server settings are filled in automatically.",
+        "Enter your SuzuMail address — clients that support autodiscovery will try to fill in the server settings automatically; if they are not filled in, use the manual settings below.",
         "Enter the mailbox password. Done.",
       ],
       macNote:
-        "On a Mac you can also use the profile above; or in Mail → Add Account → Other Mail Account, enter the address and password and the settings are filled in automatically.",
+        "On a Mac you can also use the profile above; or in Mail → Add Account → Other Mail Account, enter the address and password and the client will try to fill in the settings automatically; if that fails, use the manual settings below.",
       manualTitle: "Manual settings (if auto-fill fails)",
       manual: [
         "Incoming (IMAP): inbound.nopei.com, port 993, SSL",

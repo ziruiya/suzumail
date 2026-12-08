@@ -81,13 +81,24 @@
 # concrete form).
 # ---------------------------------------------------------------------
 
+# Path whitelists (ONECLICK-01 R2 rework M-07, 2026-12-08): each
+# discovery hostname proxies ONLY the paths its protocol actually
+# uses, as routed by Stalwart itself (crates/http/src/request.rs).
+# Everything else — including the management prefixes the old blocks
+# refused one by one — is a proxy-generated 404 and never reaches
+# Stalwart. The whitelists below are the complete protocol surface:
+#   Autoconfig (Mozilla): GET /mail/config-v1.1.xml,
+#     GET /.well-known/autoconfig/mail/config-v1.1.xml,
+#     GET /.well-known/mail-v1.xml (legacy variant Stalwart routes)
+#   Autodiscover (Microsoft): /autodiscover/autodiscover.xml (POST,
+#     POX) and /autodiscover/autodiscover.json (JSON v1.0, optional
+#     /<email> suffix) — Stalwart matches the first segment
+#     case-insensitively among autodiscover/Autodiscover/AutoDiscover
+#     and the document name case-insensitively, hence the regexp.
+#   PACC: GET /.well-known/user-agent-configuration.json
+
 autoconfig.nopei.com {
 	tls /data/certs/autoconfig.nopei.com.crt /data/certs/autoconfig.nopei.com.key
-	# Management-surface paths: refused at the edge, never proxied.
-	@mgmt path /admin /admin/* /management /management/* /api/admin /api/admin/*
-	handle @mgmt {
-		respond 404
-	}
 	# iOS one-click profile (mailcow-style URL): generated and
 	# CMS-signed by the config service.
 	handle /email.mobileconfig {
@@ -97,41 +108,45 @@ autoconfig.nopei.com {
 			header_up X-Real-IP {remote_host}
 		}
 	}
-	handle {
+	@autoconfig path /mail/config-v1.1.xml /.well-known/autoconfig/mail/config-v1.1.xml /.well-known/mail-v1.xml
+	handle @autoconfig {
 		reverse_proxy stalwart:443 {
 			transport http {
 				tls_server_name inbound.nopei.com
 			}
 		}
+	}
+	handle {
+		respond 404
 	}
 }
 
 autodiscover.nopei.com {
 	tls /data/certs/autodiscover.nopei.com.crt /data/certs/autodiscover.nopei.com.key
-	@mgmt path /admin /admin/* /management /management/* /api/admin /api/admin/*
-	handle @mgmt {
-		respond 404
-	}
-	handle {
+	@autodiscover path_regexp (?i)^/autodiscover/autodiscover\.(xml|json)(/.*)?$
+	handle @autodiscover {
 		reverse_proxy stalwart:443 {
 			transport http {
 				tls_server_name inbound.nopei.com
 			}
 		}
+	}
+	handle {
+		respond 404
 	}
 }
 
 ua-auto-config.nopei.com {
 	tls /data/certs/ua-auto-config.nopei.com.crt /data/certs/ua-auto-config.nopei.com.key
-	@mgmt path /admin /admin/* /management /management/* /api/admin /api/admin/*
-	handle @mgmt {
-		respond 404
-	}
-	handle {
+	@pacc path /.well-known/user-agent-configuration.json
+	handle @pacc {
 		reverse_proxy stalwart:443 {
 			transport http {
 				tls_server_name inbound.nopei.com
 			}
 		}
+	}
+	handle {
+		respond 404
 	}
 }

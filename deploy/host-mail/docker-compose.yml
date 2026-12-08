@@ -8,13 +8,23 @@
 # 1.8GiB signature-reload peak) on the 2GB host; GPT's P2 review
 # (P2-06-R1) rejected that as a breach of the frozen D2 route.
 #
-# Resource budget (caps, mail host):
-#   stalwart          1280 MiB   (frozen 2GB-baseline share)
-#   bulwark            256 MiB
-#   attachlimit        128 MiB
-#   storage-scanner    192 MiB   (was unset in the old compose)
+# Resource budget (caps, mail host) — REBALANCED by ONECLICK-01 R2
+# rework M-03 (2026-12-08). The pre-R2 table summed to 1920 MiB and
+# adding configsvc (128 MiB) reached 2048 MiB = 100% of the 2 GiB
+# host class, leaving nothing for the OS/Docker/WireGuard. New caps
+# are grounded in production readback on the live host (2026-12-08:
+# physical RAM 1966 MiB; 185 resource samples over 46 h with
+# MemAvailable floor 1021 MiB and zero OOM kills; live RSS stalwart
+# 107 / bulwark 77 / attachlimit 23 / scanner 19 / proxy 22 MiB):
+#   stalwart           896 MiB   (8.4x live RSS)
+#   bulwark            160 MiB   (2.1x live RSS)
+#   attachlimit         64 MiB   (2.8x live RSS)
+#   storage-scanner    128 MiB   (6.7x live RSS)
+#   oneclick-configsvc  96 MiB   (bounded signer, see its block)
 #   proxy (caddy)       64 MiB
-#   total caps        1920 MiB  <= 2048 MiB host class
+#   total caps        1408 MiB  = 72% of the 1966 MiB host, leaving
+#   >= 558 MiB for the host OS, Docker and WireGuard. Caps are
+#   ceilings, not reservations; the sum is what must fit.
 # WireGuard itself is a host service (kernel), no container budget.
 #
 # Stalwart image: the M-20-reviewed SuzuMail candidate built from
@@ -45,7 +55,7 @@ services:
     volumes:
       - ./stalwart/etc:/etc/stalwart
       - ./stalwart/data:/var/lib/stalwart
-    mem_limit: 1280m
+    mem_limit: 896m
     cpus: 2.0
     networks:
       - internal
@@ -92,7 +102,7 @@ services:
     volumes:
       - ./bulwark/data:/app/data
       - ./certs:/certs:ro
-    mem_limit: 256m
+    mem_limit: 160m
     cpus: 1.0
     networks:
       - internal
@@ -110,7 +120,7 @@ services:
     environment:
       ATTACH_LIMIT_BYTES: "26214400"
       ATTACH_LIMIT_PORT: "7360"
-    mem_limit: 128m
+    mem_limit: 64m
     cpus: 0.5
     networks:
       - internal
@@ -133,7 +143,7 @@ services:
       - ./storage-scanner.json:/etc/suzumail/storage-scanner.json:ro
       - ./state/scanner:/var/lib/suzumail-scanner
       - ./state/av:/var/lib/suzumail-av:ro
-    mem_limit: 192m
+    mem_limit: 128m
     cpus: 0.5
     networks:
       - internal
@@ -142,46 +152,60 @@ services:
       - stalwart
 
   oneclick-configsvc:
-    # One-click device setup profile service (ONECLICK-01, 2026-12-07).
-    # Generates + CMS-signs per-account .mobileconfig files (no
-    # password is ever embedded). Internal network only — NO host
+    # One-click device setup profile service (ONECLICK-01, 2026-12-07;
+    # R2 rework 2026-12-08). Generates + CMS-signs per-account
+    # .mobileconfig files (no password is ever embedded). NO host
     # ports; public reach is exclusively via the proxy:
     #   login.<domain>      /config/*           -> here
     #   autoconfig.<domain> /email.mobileconfig -> here
-    # The signing certificate is the login host's Let's Encrypt
-    # lineage; openssl reads it per request, so certbot renewals
-    # need no restart here. ONLY the login lineage is mounted
-    # (pre-review S-01): the live/ and archive/ subtrees of that one
-    # lineage, so the live->archive relative symlinks still resolve
-    # inside the pair, and no other lineage's private keys (mail /
-    # inbound / future) ever enter this container.
+    #
+    # Signing-key custody (R2 M-02): the signer is a DEDICATED
+    # profile-signing key pair living in its own host directory
+    # (/srv/suzumail/signing, generated solely for this purpose —
+    # see deploy/ONECLICK-DEPLOY-RUNBOOK.md G2/G3). NO TLS private
+    # key of any host is mounted: the pre-R2 build signed with the
+    # login webmail's Let's Encrypt key, which put a production TLS
+    # private key inside a public-request-driven container.
+    #
+    # Network isolation (R2 M-06): this service is NOT on the shared
+    # mail network. It sits only on the dedicated `oneclick` network
+    # (internal: true — no egress at all) shared with the proxy, and
+    # it trusts X-Real-IP only from that network's subnet
+    # (CONFIGSVC_TRUSTED_PROXIES).
+    #
+    # Resource hard bounds (R2 M-01): in-app global signing
+    # semaphore + connection ceiling, and here a PID cap and a
+    # bounded /tmp, so the openssl subprocess fan-out is capped at
+    # every layer.
     build: ../oneclick-configsvc
-    image: suzumail/oneclick-configsvc:1.0.1
+    image: suzumail/oneclick-configsvc:1.1.0
     container_name: suzumail-oneclick-configsvc
     restart: unless-stopped
-    # Root inside the container is required to read the root-only LE
-    # private key; compensated by full capability drop, no-new-
-    # privileges, a read-only rootfs and the lineage-only cert mount
-    # above (see oneclick-configsvc/). Running non-root would need a
-    # dedicated signing certificate under different key custody —
-    # declared trade-off, pre-review G1-F04.
+    # Root inside the container reads the root-only signing key on
+    # its dedicated mount; compensated by full capability drop,
+    # no-new-privileges and a read-only rootfs (see
+    # oneclick-configsvc/). The R1 review accepted root itself; the
+    # blocker was key custody, fixed above.
     cap_drop:
       - ALL
     security_opt:
       - no-new-privileges:true
     read_only: true
+    pids_limit: 64
     tmpfs:
-      - /tmp
+      - /tmp:size=32m
     volumes:
-      - /etc/letsencrypt/live/login.nopei.com:/etc/letsencrypt/live/login.nopei.com:ro
-      - /etc/letsencrypt/archive/login.nopei.com:/etc/letsencrypt/archive/login.nopei.com:ro
+      - /srv/suzumail/signing:/etc/suzumail-signing:ro
     environment:
-      CONFIGSVC_SIGN_CERT: "/etc/letsencrypt/live/login.nopei.com/fullchain.pem"
-      CONFIGSVC_SIGN_KEY: "/etc/letsencrypt/live/login.nopei.com/privkey.pem"
-    mem_limit: 128m
+      CONFIGSVC_SIGN_CERT: "/etc/suzumail-signing/cert.pem"
+      CONFIGSVC_SIGN_KEY: "/etc/suzumail-signing/key.pem"
+      CONFIGSVC_TRUSTED_PROXIES: "10.248.1.0/24"
+      CONFIGSVC_SIGN_CONCURRENCY: "2"
+      CONFIGSVC_MAX_CONNECTIONS: "32"
+    mem_limit: 96m
     cpus: 0.5
     networks:
-      - internal
+      - oneclick
 
   proxy:
     # The single public HTTPS entry (host port 443). Routes:
@@ -204,11 +228,23 @@ services:
     cpus: 0.25
     networks:
       - internal
+      - oneclick
     depends_on:
       - stalwart
       - bulwark
 
 networks:
+  oneclick:
+    # Dedicated proxy<->configsvc network (R2 rework M-06):
+    # internal: true means no route off this network at all; the
+    # proxy keeps its other networks for its own upstreams. Only
+    # the proxy and oneclick-configsvc are members, so the
+    # configsvc's X-Real-IP trust (10.248.1.0/24) names exactly the
+    # proxy as the only possible speaker.
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.248.1.0/24
   internal:
     # Explicit subnet: a restore/upgrade must never depend on
     # Docker's predefined pool allocation (exhaustion observed on
