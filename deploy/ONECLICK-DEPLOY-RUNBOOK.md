@@ -1,4 +1,4 @@
-# ONECLICK-01 部署与回滚 Runbook（R2 版，2026-12-08）
+# ONECLICK-01 部署与回滚 Runbook（R3 版，2026-12-08）
 
 适用：ONECLICK-01（一键配置：自动发现＋签名描述文件）首次生产部署，
 以及此后任何一轮涉及同一批状态对象的变更。阶段门按 GPT 终审 R1
@@ -62,13 +62,13 @@
     撤除，恢复 G1 证书基线清单后读回比对。
   - 删除 `/srv/suzumail/signing/` 整个目录（签名密钥撤除）。
 
-## G3｜Configsvc 启动
+## G3｜Configsvc 启动、资源预算落实与 Proxy 入网
 
 - 动作：按仓库 `deploy/host-mail/docker-compose.yml` 模板把
   `oneclick-configsvc` 落入活 compose（镜像＝G0 冻结 ID；
   专用 `oneclick` 网络随之建立），仅启动该服务。
 - 验证：容器 healthy；`GET /config/healthz`（经内网）200；
-  资源上限读回（mem 96m、pids_limit 64、/tmp 32m）；
+  资源上限读回（mem 48m、pids_limit 64、/tmp 32m）；
   容器内确认**不存在**任何 Let's Encrypt 路径与 login 私钥
   （`ls /etc/letsencrypt` 应为不存在）；实签一份测试邮箱的
   描述文件并验签；从邮件内网容器尝试连 configsvc 应不通
@@ -77,6 +77,53 @@
   `oneclick` 网络，活 compose 恢复 G1 原始副本并读回；
   `/srv/suzumail/signing/` 的去留按回滚深度决定（整批回滚才删，
   见 G2 回滚）。
+
+### G3 附一｜资源限制落实到全部既有容器（M-03-R2）
+
+新预算（模板合计 1408MiB）只改 compose 文件**不会**自动进入
+运行态：普通 `docker compose restart` 不应用新的 `mem_limit`，
+必须**重建容器**才生效。本阶段与 configsvc 落位同批执行：
+
+- 动作：活 compose 换成 G0 冻结模板后，对六个服务逐个执行
+  `docker compose up -d <服务>`——compose 检测到配置变更即
+  recreate 该容器（配置未变的服务不会被重建）；个别服务未被
+  触发重建时用 `docker compose up -d --force-recreate <服务>`
+  强制。六个服务：stalwart、bulwark、attachlimit、
+  storage-scanner、oneclick-configsvc、proxy。
+- 验证（逐容器运行态读回，缺一不可）：对每个容器执行
+  `docker inspect -f '{{.HostConfig.Memory}}' <容器名>`，读回值
+  必须与预算表逐项一致（字节）：stalwart 1073741824（1024MiB）、
+  bulwark 134217728（128MiB）、attachlimit 50331648（48MiB）、
+  storage-scanner 134217728（128MiB）、oneclick-configsvc
+  50331648（48MiB）、proxy 33554432（32MiB）；再以
+  `docker stats --no-stream` 留一份六容器快照存部署日志。
+- **回滚（恢复原限制）**：把活 compose 恢复为 G1 备份的原始
+  副本（原上限：stalwart 1280／bulwark 256／attachlimit 128／
+  storage-scanner 192／proxy 64MiB，configsvc 不存在），按同样
+  方式逐个 `docker compose up -d` 重建受影响容器，并逐容器
+  `docker inspect` 读回确认原值已恢复。紧急情况下可用
+  `docker update --memory` 对单个运行中容器临时改值，但事后
+  必须把 compose 文件同步回同一数值并重建读回，禁止运行态
+  与 compose 长期不一致。
+
+### G3 附二｜既有 Proxy 容器加入专用 oneclick 网（M-09-R4）
+
+M-06 的关闭条件要求**实际运行中的** Proxy 已入专用网，仅
+创建网络与 configsvc 容器不算完成：
+
+- 动作：更新后的活 compose 中 proxy 服务同时挂 `internal` 与
+  `oneclick` 两网；执行 `docker compose up -d proxy` 重建
+  proxy 容器使其入网（普通 restart 同样不应用网络变更）。
+- 验证：`docker inspect -f '{{json .NetworkSettings.Networks}}'
+  suzumail-proxy` 读回同时含 internal 与 oneclick；在 proxy
+  容器内解析并连通 configsvc（经 G5 路由的 `/config/*` 请求
+  返回 200，或容器内直连 `oneclick-configsvc:8080/config/
+  healthz` 200）；从任一仅在 internal 网的容器（如 bulwark）
+  解析 `oneclick-configsvc` 应失败（隔离复核）。
+- **回滚**：活 compose 恢复 G1 原始副本（proxy 仅 internal
+  网），`docker compose up -d proxy` 重建，inspect 读回确认
+  oneclick 已不在其网络集；configsvc 本体的停用与网络删除
+  按 G3 主段回滚执行。
 
 ## G4｜Stalwart 配置应用
 
@@ -102,14 +149,18 @@
   分流合并入活 Caddyfile；`caddy validate` 通过后 reload。
 - 验证：三发现主机的白名单路径可用、非白名单路径（含 /admin、
   /jmap）一律 404；login 的 `/config/mobileconfig` 与
-  autoconfig 的 `/email.mobileconfig` 均 200 且字节一致；
-  既有 mail/login 路由不退化。
+  autoconfig 的 `/email.mobileconfig` 以**同一邮箱**各取一份，
+  均 200；两份描述文件**分别**以 openssl 验签通过后，解出
+  plist 逐项比对**语义一致**（邮箱、收发服务器、端口、UUID
+  相同）——两次独立 CMS 签名的字节**不要求一致**（签名含
+  时间与随机量，字节必然不同；M-09-R2）；既有 mail/login
+  路由不退化。
 - **回滚**：以 G1 备份的活 Caddyfile 原始副本覆盖，validate 后
   reload，读回既有路由（mail/login/JMAP）恢复 200。
 
 ## G6｜Bulwark 换装
 
-- 动作：仅重建 `bulwark` 服务为 G0 冻结镜像（suzu.29），其余
+- 动作：仅重建 `bulwark` 服务为 G0 冻结镜像（suzu.30），其余
   服务不动。
 - 验证：healthy；7 场景实测全过（登录进设置／已登录直达／硬刷新／
   未登录直达后认证跳转／子页切换／双 loader 同触发仅一份脚本
@@ -119,10 +170,16 @@
 
 ## G7｜发现记录正式发布
 
-- 动作：发布 SRV 集（_imaps 993／_submission 587／_submissions
-  465／_jmap 443＋_autodiscover._tcp 443）；从**实际公网** PACC
-  响应计算 SHA-256 摘要，最后发布 `_ua-auto-config` TXT
-  （`v=UAAC1; a=sha256; d=<摘要>`）。
+- 动作：发布 SRV 集（优先级 0、权重 1，目标端口如下：
+  _imaps._tcp→inbound.nopei.com:993／_submission._tcp→
+  inbound.nopei.com:587／_submissions._tcp→inbound.nopei.com:465
+  ／_jmap._tcp→inbound.nopei.com:443／_caldavs._tcp→
+  inbound.nopei.com:443／_carddavs._tcp→inbound.nopei.com:443
+  ／_autodiscover._tcp→autodiscover.nopei.com:443）。其中
+  _caldavs 与 _carddavs 系冻结设计清单原有条目（Stalwart 在
+  443 上原生提供 CalDAV/CardDAV，无排除依据，M-09-R3 恢复）；
+  从**实际公网** PACC 响应计算 SHA-256 摘要，最后发布
+  `_ua-auto-config` TXT（`v=UAAC1; a=sha256; d=<摘要>`）。
 - 验证：双源 DNS 读回；TXT 摘要与现服 PACC 文档重算一致。
 - **回滚**：逐条删除本阶段 SRV 记录；TXT 删除，或在 PACC 路由
   仍保留时按回滚后实服文档重算摘要改回——**回滚后 TXT 必须与
@@ -146,7 +203,9 @@
 - **Caddy 访问日志（M-10）**：仓库模板未启用访问日志；2026-12-08
   读回 Sakura 活 Caddyfile 同样未启用（无 `log` 输出指令）。若
   今后启用，必须过滤查询串（至少掩码 email 参数）且保留期
-  ≤30 天；configsvc 自身日志已在应用层掩码邮箱。
+  ≤30 天；configsvc 自身请求日志只记方法、路径与状态码、
+  不记查询字符串（R3 起），邮箱不可能以明文或 URL 编码
+  形态进入其日志，其余日志行仍过应用层掩码。
 - **签名密钥轮换**：替换 `/srv/suzumail/signing/` 下 cert/key
   即生效（openssl 每请求实时读取）；轮换后重跑 G3 的实签验证。
   旧密钥不保留副本（描述文件无长期验证需求）。

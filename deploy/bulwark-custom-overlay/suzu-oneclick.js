@@ -47,6 +47,8 @@
       download: "下载配置描述文件",
       appleSteps:
         "下载后：iPhone 在「设置」顶部（或「设置 → 通用 → VPN 与设备管理」）打开描述文件并安装；Mac 在「系统设置 → 通用 → 设备管理」中安装。安装过程中通常会要求输入一次邮箱密码——密码不会存进描述文件。",
+      appleTrustNote:
+        "关于签名：此描述文件由 SuzuMail 使用自有证书签名，并非 Apple 认证的签名，iPhone 安装时可能显示「未验证」。请确认描述文件是从本页面（login.nopei.com）下载的再安装；显示「未验证」不影响安装与使用。",
       winTitle: "Windows（Outlook）",
       winSteps: [
         "打开 Outlook，选择「添加账户」。",
@@ -80,6 +82,8 @@
       download: "構成プロファイルをダウンロード",
       appleSteps:
         "ダウンロード後：iPhone は「設定」の上部（または「設定 → 一般 → VPNとデバイス管理」）からプロファイルを開いてインストール。Mac は「システム設定 → 一般 → デバイス管理」からインストールします。途中で通常、メールパスワードを一度だけ入力します——パスワードがプロファイルに保存されることはありません。",
+      appleTrustNote:
+        "署名について：このプロファイルは SuzuMail が独自の証明書で署名したもので、Apple の認証を受けた署名ではありません。iPhone では「未検証」と表示される場合があります。本ページ（login.nopei.com）からダウンロードしたものであることを確認してからインストールしてください。「未検証」と表示されても、インストールと利用に支障はありません。",
       winTitle: "Windows（Outlook）",
       winSteps: [
         "Outlook を開き、「アカウントの追加」を選択します。",
@@ -113,6 +117,8 @@
       download: "Download configuration profile",
       appleSteps:
         "After downloading: on iPhone open the profile at the top of Settings (or Settings → General → VPN & Device Management) and install it; on Mac install it under System Settings → General → Device Management. You will normally be asked for the mailbox password once during install — the password is never stored in the profile.",
+      appleTrustNote:
+        "About the signature: this profile is signed by SuzuMail with its own certificate, not with an Apple-trusted signing identity, so your iPhone may show it as \u201CNot Verified\u201D. Make sure you downloaded it from this page (login.nopei.com) before installing. The \u201CNot Verified\u201D label does not prevent installation or use.",
       winTitle: "Windows (Outlook)",
       winSteps: [
         "Open Outlook and choose \u201CAdd account\u201D.",
@@ -324,6 +330,10 @@
         el("p", {
           text: t.appleSteps,
           style: "margin:10px 0 0;line-height:1.55;color:#444;font-size:13px;",
+        }),
+        el("p", {
+          text: t.appleTrustNote,
+          style: "margin:8px 0 0;line-height:1.55;color:#444;font-size:13px;",
         }),
         el("p", {
           text: t.macNote,

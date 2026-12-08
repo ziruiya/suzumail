@@ -9,19 +9,28 @@
 # (P2-06-R1) rejected that as a breach of the frozen D2 route.
 #
 # Resource budget (caps, mail host) — REBALANCED by ONECLICK-01 R2
-# rework M-03 (2026-12-08). The pre-R2 table summed to 1920 MiB and
-# adding configsvc (128 MiB) reached 2048 MiB = 100% of the 2 GiB
-# host class, leaving nothing for the OS/Docker/WireGuard. New caps
-# are grounded in production readback on the live host (2026-12-08:
-# physical RAM 1966 MiB; 185 resource samples over 46 h with
-# MemAvailable floor 1021 MiB and zero OOM kills; live RSS stalwart
-# 107 / bulwark 77 / attachlimit 23 / scanner 19 / proxy 22 MiB):
-#   stalwart           896 MiB   (8.4x live RSS)
-#   bulwark            160 MiB   (2.1x live RSS)
-#   attachlimit         64 MiB   (2.8x live RSS)
-#   storage-scanner    128 MiB   (6.7x live RSS)
-#   oneclick-configsvc  96 MiB   (bounded signer, see its block)
-#   proxy (caddy)       64 MiB
+# rework M-03 (2026-12-08), then REALLOCATED by the R3 load
+# regression the same day (the R2 verdict accepted the 1408 MiB
+# total but required load evidence for the split). The pre-R2 table
+# summed to 1920 MiB and adding configsvc (128 MiB) reached
+# 2048 MiB = 100% of the 2 GiB host class, leaving nothing for the
+# OS/Docker/WireGuard. R2 grounded its split in production readback
+# (2026-12-08: physical RAM 1966 MiB; 185 resource samples over
+# 46 h, MemAvailable floor 1021 MiB, zero OOM kills; live RSS
+# stalwart 107 / bulwark 77 / attachlimit 23 / scanner 19 /
+# proxy 22 MiB). The R3 regression then ran the R2 split under
+# representative load on the test stack (100k-message mailbox,
+# ~330 MiB mail ingest incl. 24 MiB attachments, storage-scanner
+# cycles, JMAP text search): stalwart peaked at 91% and 95% of its
+# 896 MiB cap in two consecutive runs — no OOM, but not a robustly
+# validated margin — so, as the verdict expressly allows, the
+# split was rebalanced INSIDE the unchanged 1408 MiB total:
+#   stalwart          1024 MiB   (R3 runs peaked 855 MiB)
+#   bulwark            128 MiB   (peaked 107 MiB)
+#   attachlimit         48 MiB   (peaked 29 MiB)
+#   storage-scanner    128 MiB   (peaked 112 MiB — cannot give)
+#   oneclick-configsvc  48 MiB   (bounded signer, see its block)
+#   proxy (caddy)       32 MiB   (peaked 20 MiB)
 #   total caps        1408 MiB  = 72% of the 1966 MiB host, leaving
 #   >= 558 MiB for the host OS, Docker and WireGuard. Caps are
 #   ceilings, not reservations; the sum is what must fit.
@@ -55,7 +64,7 @@ services:
     volumes:
       - ./stalwart/etc:/etc/stalwart
       - ./stalwart/data:/var/lib/stalwart
-    mem_limit: 896m
+    mem_limit: 1024m
     cpus: 2.0
     networks:
       - internal
@@ -102,7 +111,7 @@ services:
     volumes:
       - ./bulwark/data:/app/data
       - ./certs:/certs:ro
-    mem_limit: 160m
+    mem_limit: 128m
     cpus: 1.0
     networks:
       - internal
@@ -120,7 +129,7 @@ services:
     environment:
       ATTACH_LIMIT_BYTES: "26214400"
       ATTACH_LIMIT_PORT: "7360"
-    mem_limit: 64m
+    mem_limit: 48m
     cpus: 0.5
     networks:
       - internal
@@ -178,7 +187,7 @@ services:
     # bounded /tmp, so the openssl subprocess fan-out is capped at
     # every layer.
     build: ../oneclick-configsvc
-    image: suzumail/oneclick-configsvc:1.1.0
+    image: suzumail/oneclick-configsvc:1.1.1
     container_name: suzumail-oneclick-configsvc
     restart: unless-stopped
     # Root inside the container reads the root-only signing key on
@@ -202,7 +211,7 @@ services:
       CONFIGSVC_TRUSTED_PROXIES: "10.248.1.0/24"
       CONFIGSVC_SIGN_CONCURRENCY: "2"
       CONFIGSVC_MAX_CONNECTIONS: "32"
-    mem_limit: 96m
+    mem_limit: 48m
     cpus: 0.5
     networks:
       - oneclick
@@ -224,7 +233,7 @@ services:
     environment:
       MAIL_DOMAIN: "${MAIL_DOMAIN:?set in .env}"
       WEBMAIL_DOMAIN: "${WEBMAIL_DOMAIN:?set in .env}"
-    mem_limit: 64m
+    mem_limit: 32m
     cpus: 0.25
     networks:
       - internal

@@ -49,8 +49,12 @@ address"). The in-memory counter table is size-capped
 (CONFIGSVC_RATE_MAX_KEYS) with expiry sweeps, because the keys are
 client-controlled input.
 
-Log hygiene (R2 rework M-10): e-mail addresses are masked in every
-log line this process emits (request lines and error lines alike).
+Log hygiene (M-10; R3 rework): request log lines record ONLY the
+method, the path (never the query string) and the status code, so a
+mailbox address cannot reach the log in plain OR URL-encoded (%40)
+form — post-hoc masking of the raw request line cannot catch the
+encoded form. The remaining non-request log lines still pass through
+an e-mail mask plus a query-string strip as defence in depth.
 """
 import ipaddress
 import os
@@ -276,8 +280,22 @@ class Handler(BaseHTTPRequestHandler):
     # timeout (pre-review G1-F03).
     timeout = SOCKET_TIMEOUT
 
-    def log_message(self, fmt, *args):  # terse + masked (M-10)
+    def log_request(self, code="-", size="-"):  # M-10 (R3 rework)
+        # Record method, path WITHOUT query string, and status code
+        # only. The query string carries the mailbox address; it must
+        # never reach the log, literally or URL-encoded.
+        try:
+            path = urlparse(self.path).path
+        except Exception:
+            path = "-"
+        print("%s - %s %s %s" % (self.address_string(), self.command,
+                                 path, code), flush=True)
+
+    def log_message(self, fmt, *args):
+        # Non-request lines (protocol errors): strip any query string
+        # and keep the e-mail mask as a second line of defence.
         line = "%s - %s" % (self.address_string(), fmt % args)
+        line = re.sub(r"\?[^\s\"']*", "", line)
         print(mask_emails(line), flush=True)
 
     def _send(self, code, body, ctype="text/plain; charset=utf-8",
