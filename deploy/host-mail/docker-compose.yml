@@ -25,7 +25,7 @@
 # 896 MiB cap in two consecutive runs — no OOM, but not a robustly
 # validated margin — so, as the verdict expressly allows, the
 # split was rebalanced INSIDE the unchanged 1408 MiB total:
-#   stalwart          1024 MiB   (R3 runs peaked 855 MiB)
+#   stalwart          1024 MiB   (R3 decisive run peaked 975 MiB)
 #   bulwark            128 MiB   (peaked 107 MiB)
 #   attachlimit         48 MiB   (peaked 29 MiB)
 #   storage-scanner    128 MiB   (peaked 112 MiB — cannot give)

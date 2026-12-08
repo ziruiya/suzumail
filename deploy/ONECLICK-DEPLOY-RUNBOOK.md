@@ -1,4 +1,4 @@
-# ONECLICK-01 部署与回滚 Runbook（R3 版，2026-12-08）
+# ONECLICK-01 部署与回滚 Runbook（R4 版，2026-12-08）
 
 适用：ONECLICK-01（一键配置：自动发现＋签名描述文件）首次生产部署，
 以及此后任何一轮涉及同一批状态对象的变更。阶段门按 GPT 终审 R1
@@ -78,33 +78,61 @@
   `/srv/suzumail/signing/` 的去留按回滚深度决定（整批回滚才删，
   见 G2 回滚）。
 
-### G3 附一｜资源限制落实到全部既有容器（M-03-R2）
+### G3 附一｜资源限制落实到全部既有容器（M-03-R2，R4 阶段隔离修订）
 
 新预算（模板合计 1408MiB）只改 compose 文件**不会**自动进入
 运行态：普通 `docker compose restart` 不应用新的 `mem_limit`，
-必须**重建容器**才生效。本阶段与 configsvc 落位同批执行：
+必须**重建容器**才生效。本阶段与 configsvc 落位同批执行。
 
-- 动作：活 compose 换成 G0 冻结模板后，对六个服务逐个执行
-  `docker compose up -d <服务>`——compose 检测到配置变更即
-  recreate 该容器（配置未变的服务不会被重建）；个别服务未被
-  触发重建时用 `docker compose up -d --force-recreate <服务>`
+**阶段隔离（R4 定版，硬约束）**：G3 对活 compose 的改动严格
+限于三类——(a) 六个服务的资源限制（`mem_limit`）；(b) 新增
+`oneclick-configsvc` 服务定义（G3 主段）；(c) proxy 的网络
+成员（附二）。除此之外**一律不动**：
+
+- **禁止**把活 compose 整体替换为仓库模板。整体替换会把其他
+  独立批次尚未生效的模板变更一并带入生产，也可能覆盖其他
+  批次已经在活 compose 里生效的生产配置。
+- 每个既有服务的 `image:` 字段保持 G1 记录的生产镜像**逐字
+  不变**。特别是 **Bulwark 镜像只能在 G6 切换**——G3 的 compose
+  里出现 suzu.30 即为阶段越界，立即停手回滚本阶段。
+- 其余字段（环境变量、卷、端口、depends_on 等）与 G1 基线
+  逐字一致；改动前先以 G1 备份对活 compose 做 diff，diff 必须
+  只含上述三类行，超出即停手报告，不许先改后报。
+
+- 动作：在活 compose 上做最小 diff（仅三类改动），然后对六个
+  服务**逐个**执行 `docker compose up -d --no-deps <服务>`
+  重建——`--no-deps` 保证 compose 不因 depends_on 关系顺带
+  重建本阶段之外的依赖/被依赖服务（例如重建 stalwart 时不得
+  连带重启 bulwark）；个别服务未被触发重建时用
+  `docker compose up -d --no-deps --force-recreate <服务>`
   强制。六个服务：stalwart、bulwark、attachlimit、
-  storage-scanner、oneclick-configsvc、proxy。
+  storage-scanner、oneclick-configsvc、proxy。每重建完一个，
+  立即核对其余五个容器的容器 ID 与 Created 时间未变，变了
+  即说明发生了阶段外重建，停手报告。若某服务无法在不触碰
+  其依赖服务的前提下重建，停手升级裁决，不许自行扩大本
+  阶段范围顺带重建。
 - 验证（逐容器运行态读回，缺一不可）：对每个容器执行
   `docker inspect -f '{{.HostConfig.Memory}}' <容器名>`，读回值
   必须与预算表逐项一致（字节）：stalwart 1073741824（1024MiB）、
   bulwark 134217728（128MiB）、attachlimit 50331648（48MiB）、
   storage-scanner 134217728（128MiB）、oneclick-configsvc
   50331648（48MiB）、proxy 33554432（32MiB）；再以
-  `docker stats --no-stream` 留一份六容器快照存部署日志。
-- **回滚（恢复原限制）**：把活 compose 恢复为 G1 备份的原始
-  副本（原上限：stalwart 1280／bulwark 256／attachlimit 128／
-  storage-scanner 192／proxy 64MiB，configsvc 不存在），按同样
-  方式逐个 `docker compose up -d` 重建受影响容器，并逐容器
-  `docker inspect` 读回确认原值已恢复。紧急情况下可用
-  `docker update --memory` 对单个运行中容器临时改值，但事后
-  必须把 compose 文件同步回同一数值并重建读回，禁止运行态
-  与 compose 长期不一致。
+  `docker stats --no-stream` 留一份六容器快照存部署日志；
+  **并逐容器读回镜像 ID 与 G1 镜像基线比对**，六个既有服务
+  全部一致才算本阶段完成（防提前换装/镜像漂移）。
+- **回滚（只逆转本阶段三类改动）**：在**当时的**活 compose
+  上逐项反向修改——六个服务的 `mem_limit` 改回 G1 原值
+  （stalwart 1280／bulwark 256／attachlimit 128／
+  storage-scanner 192／proxy 64MiB）、删除 configsvc 服务
+  定义（本体停用按 G3 主段回滚）、proxy 网络恢复为仅
+  internal（按附二回滚）；然后按同样方式逐个
+  `docker compose up -d --no-deps <服务>` 重建受影响容器，
+  逐容器 `docker inspect` 读回确认原上限与原镜像均已恢复。
+  **禁止**用 G1 备份整文件覆盖活 compose 做回滚——G1 之后
+  其他批次可能已在活 compose 落地新配置，整文件恢复会把
+  那些配置一并抹掉。紧急情况下可用 `docker update --memory`
+  对单个运行中容器临时改值，但事后必须把 compose 文件同步
+  回同一数值并重建读回，禁止运行态与 compose 长期不一致。
 
 ### G3 附二｜既有 Proxy 容器加入专用 oneclick 网（M-09-R4）
 
@@ -152,9 +180,9 @@ M-06 的关闭条件要求**实际运行中的** Proxy 已入专用网，仅
   autoconfig 的 `/email.mobileconfig` 以**同一邮箱**各取一份，
   均 200；两份描述文件**分别**以 openssl 验签通过后，解出
   plist 逐项比对**语义一致**（邮箱、收发服务器、端口、UUID
-  相同）——两次独立 CMS 签名的字节**不要求一致**（签名含
-  时间与随机量，字节必然不同；M-09-R2）；既有 mail/login
-  路由不退化。
+  相同）——独立生成的 CMS 签名结果可能相同，也可能不同，
+  不以字节一致性作为验收条件；以分别验签成功及 plist 语义
+  一致为准（M-09-R2）；既有 mail/login 路由不退化。
 - **回滚**：以 G1 备份的活 Caddyfile 原始副本覆盖，validate 后
   reload，读回既有路由（mail/login/JMAP）恢复 200。
 
