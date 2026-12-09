@@ -9,5 +9,6 @@ backend/tests
 backend/sales_api.egg-info
 backend/build
 evidence
-tools
+tools/*
+!tools/comm_cap01_historical_repair.py
 docs
