@@ -122,8 +122,30 @@
  *       retry. Check mode also binds each marker to its anchor: a
  *       marker counts only in a chunk that carries the rule's
  *       anchor, so a stray marker elsewhere no longer passes.
+ *   R29 Topbar search Enter submission (2026-12-09, PC02-SEARCH-01):
+ *       the mail search box (shared SearchBar component, module
+ *       858589) relies SOLELY on implicit form submission for Enter:
+ *       its keydown handler never submits explicitly, so in any
+ *       environment where the Enter keydown does not produce the
+ *       browser's implicit-submission default action (headless /
+ *       embedded webviews, automation-driven key events), pressing
+ *       Enter after typing a query is a silent no-op -- no submit
+ *       event, no JMAP Email/query is ever issued, and the list
+ *       never changes (the PC02-SEARCH-01 symptom at 100k mails;
+ *       the server-side JMAP search itself is correct and fast
+ *       whenever a submit actually occurs). R29 makes Enter submit
+ *       explicitly at keydown: when no suggestion is highlighted,
+ *       Enter (outside IME composition) calls
+ *       e.target.form.requestSubmit(), which runs the form's own
+ *       onSubmit closure (same query/clear semantics as a native
+ *       submit), and preventDefault() suppresses the native
+ *       implicit submission so the search fires exactly once.
+ *       Both keydown branches are patched: the suggestions-closed
+ *       early-return branch and the suggestions-open ternary chain
+ *       (after the highlighted-suggestion Enter case). Fail-loud
+ *       like every other rule; the two source fragments are unique
+ *       in the upstream bundle.
  *
- * Usage:
  *   node patch-bulwark-custom.mjs [--check] [--app /app]
  *                                 [--translations <path>]
  *
@@ -1129,6 +1151,39 @@ function oneclickLoaderRule(rule, MARKER, ANCHOR, missingMsg) {
     "settings-tab-",
     "no settings-tab chunk found (anchor missing) — upstream layout changed"
   );
+}
+
+/* ---------------- R29: topbar search Enter submission -------------- */
+{
+  // PC02-SEARCH-01 (2026-12-09): see the R29 header note. Two unique
+  // fragments of the SearchBar keydown handler (module 858589):
+  //   A: suggestions-closed early-return branch,
+  //   B: suggestions-open ternary chain, highlighted-Enter case.
+  // Both gain an explicit Enter -> form.requestSubmit() path guarded
+  // by !e.isComposing (IME conversion Enter must never submit).
+  const SRC_A = 'if(!T){"ArrowDown"===e.key&&K.length>0&&!m&&(e.preventDefault(),N(!0),C(0));return}';
+  const DST_A = 'if(!T){"Enter"===e.key&&!e.isComposing?(e.preventDefault(),e.target.form&&e.target.form.requestSubmit()):"ArrowDown"===e.key&&K.length>0&&!m&&(e.preventDefault(),N(!0),C(0));return}';
+  const SRC_B = '"Enter"===e.key&&q>=0?(e.preventDefault(),R(K[q])):"Escape"===e.key';
+  const DST_B = '"Enter"===e.key&&q>=0?(e.preventDefault(),R(K[q])):"Enter"===e.key&&!e.isComposing?(e.preventDefault(),e.target.form&&e.target.form.requestSubmit()):"Escape"===e.key';
+  for (const [srcS, dstS, tag] of [[SRC_A, DST_A, "closed"], [SRC_B, DST_B, "open"]]) {
+    let hits = 0, already = 0;
+    for (const file of allJs) {
+      const text = readFileSync(file, "utf8");
+      const n = text.split(srcS).length - 1;
+      if (n > 0) {
+        hits += n;
+        if (check) fail("R29-search-enter-submit", `${file}: ${n} unpatched SearchBar Enter branch(es) (${tag}) remain`);
+        else writeFileSync(file, text.split(srcS).join(dstS));
+        continue;
+      }
+      if (text.includes(dstS)) already++;
+    }
+    if (!check && hits === 0 && already === 0)
+      fail("R29-search-enter-submit", `neither source nor patched form found for the ${tag} branch — upstream layout changed`);
+    if (check && already === 0)
+      fail("R29-search-enter-submit", `patched form not found for the ${tag} branch`);
+    note("R29-search-enter-submit", { branch: tag, hits, already });
+  }
 }
 
 console.log(JSON.stringify({ mode: check ? "check" : "patch", failures }));
