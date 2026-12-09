@@ -313,3 +313,139 @@ def release_paid_capacity(
             (utc_iso(now), reservation_id),
         )
     return cur.rowcount == 1
+
+
+# ---------------------------------------------------------------------------
+# COMM-CAP-01：删除确认驱动的 HANDED_OVER 终结路径（第三条释放路径）。
+#
+# 与既有两条路径按状态严格分工：RESERVED→release_capacity（普通释放）、
+# PAID→release_paid_capacity（资金补偿裁决释放）、HANDED_OVER→本原语
+# （账户删除已确认这一生命周期事实驱动的释放）。释放的因果不是资金
+# 补偿，不产生、不引用任何退款/补偿记录。
+#
+# CAP-D01：本原语自带状态硬门——在受控事务内实际核验账户、删除案件
+# 与墓碑之间的全绑定关系，不依赖调用位置保证安全；调用方传入的
+# source 字符串只作审计留痕，绝不作为绕过校验的依据。
+# ---------------------------------------------------------------------------
+
+RELEASE_EVENT_TYPE = "CAPACITY_HANDOVER_RELEASED_ON_DELETION"
+
+
+class HandoverReleaseError(RuntimeError):
+    """HANDED_OVER 删除确认释放的证据门拒绝（fail-closed）。"""
+
+
+def release_handed_over_for_deleted_account(
+    conn: sqlite3.Connection,
+    account_id: str,
+    now: datetime,
+    *,
+    actor: str,
+    deletion_case_id: str,
+    source: str,
+) -> list[str]:
+    """终结已确认删除账户的全部 HANDED_OVER 预留，返回实际终结的预留 ID。
+
+    硬门（任一不过即抛 HandoverReleaseError、整事务回滚）：
+    - 账户存在且 status='DELETED'；
+    - deletion_case_id 属于该账户且 status='EXECUTED'、
+      execution_state='CONFIRMED'、purge_verified_at 在位，且案件的
+      stalwart_principal_id 与账户一致；
+    - tombstone 绑定原账户（former_account_id）、原 principal
+      （former_principal_id）、同一 ownership_epoch、同一删除案件
+      （deletion_case_id），且 purged_at 与 purge_verified_at 均在位
+      ——恢复过滤（backup.apply_restore_filter）中和出的墓碑这两列
+      恒为 NULL，天然被本门拒绝，不得作为释放依据（CAP-D02）。
+
+    幂等：守卫 UPDATE 只命中仍为 HANDED_OVER 的行；已终结过时返回
+    空列表且不重复写审计。账户无 HANDED_OVER 预留时返回空列表，
+    删除确认照常完成（释放是删除确认的附带收敛，不是前置条件）。
+    """
+    from .remote_ops import audit
+
+    released: list[str] = []
+    with immediate(conn):
+        account = conn.execute(
+            "SELECT * FROM mail_accounts WHERE id=?", (account_id,)
+        ).fetchone()
+        if account is None:
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_ACCOUNT_NOT_FOUND: {account_id}")
+        if account["status"] != "DELETED":
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_ACCOUNT_NOT_DELETED: {account_id} "
+                f"status={account['status']}")
+        case = conn.execute(
+            "SELECT * FROM deletion_cases WHERE id=? AND account_id=?",
+            (deletion_case_id, account_id),
+        ).fetchone()
+        if case is None:
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_CASE_NOT_FOUND: case={deletion_case_id} "
+                f"account={account_id}")
+        if case["status"] != "EXECUTED" or case["execution_state"] != "CONFIRMED":
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_CASE_NOT_CONFIRMED: case={deletion_case_id} "
+                f"status={case['status']} execution_state={case['execution_state']}")
+        if not case["purge_verified_at"]:
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_CASE_PURGE_UNVERIFIED: case={deletion_case_id}")
+        if case["stalwart_principal_id"] != account["stalwart_principal_id"]:
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_PRINCIPAL_MISMATCH: case={deletion_case_id}")
+        tomb = conn.execute(
+            "SELECT * FROM tombstones WHERE former_account_id=?",
+            (account_id,),
+        ).fetchone()
+        if tomb is None:
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_TOMBSTONE_MISSING: {account_id}")
+        if tomb["former_principal_id"] != account["stalwart_principal_id"]:
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_TOMBSTONE_PRINCIPAL_MISMATCH: {account_id}")
+        if int(tomb["ownership_epoch"]) != int(account["ownership_epoch"]):
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_TOMBSTONE_EPOCH_MISMATCH: {account_id}")
+        if tomb["deletion_case_id"] != deletion_case_id:
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_TOMBSTONE_CASE_MISMATCH: {account_id}")
+        if not tomb["purged_at"] or not tomb["purge_verified_at"]:
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_TOMBSTONE_PURGE_UNVERIFIED: {account_id}")
+        # 同地址存在未绑定账户的 HANDED_OVER 异常行（handover_account_id
+        # 为空）时不许静默放过未知形态：抛错回滚、告警待人工处置。
+        orphan = conn.execute(
+            "SELECT COUNT(*) AS n FROM capacity_reservations "
+            "WHERE status='HANDED_OVER' AND normalized_address=? "
+            "AND (handover_account_id IS NULL OR handover_account_id='')",
+            (account["normalized_address"],),
+        ).fetchone()
+        if int(orphan["n"]) > 0:
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_ORPHAN_RESERVATION: "
+                f"address={account['normalized_address']} count={orphan['n']}")
+        rows = conn.execute(
+            "SELECT * FROM capacity_reservations "
+            "WHERE handover_account_id=? AND status='HANDED_OVER' ORDER BY id",
+            (account_id,),
+        ).fetchall()
+        ts = utc_iso(now)
+        for row in rows:
+            cur = conn.execute(
+                "UPDATE capacity_reservations SET status='RELEASED', updated_at=? "
+                "WHERE id=? AND status='HANDED_OVER' AND handover_account_id=?",
+                (ts, row["id"], account_id),
+            )
+            if cur.rowcount != 1:
+                continue
+            audit(conn, actor, RELEASE_EVENT_TYPE, row["id"], {
+                "account_id": account_id,
+                "deletion_case_id": deletion_case_id,
+                "handover_generation": row["handover_generation"],
+                "quota_bytes": row["quota_bytes"],
+                "order_id": row["order_id"],
+                "reason_code": "ACCOUNT_DELETION_CONFIRMED",
+                "source": source,
+            }, now)
+            released.append(row["id"])
+    return released

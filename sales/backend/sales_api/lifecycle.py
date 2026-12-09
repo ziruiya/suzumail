@@ -2148,6 +2148,15 @@ def _confirm_deletion(conn, case, account, sub, op, now):
         "UPDATE deletion_cases SET status='EXECUTED', execution_state='CONFIRMED', executed_at=?, purge_verified_at=? WHERE id=?",
         (ts, ts, case_id),
     )
+    # COMM-CAP-01：删除确认漏斗内终结该账户的 HANDED_OVER 预留
+    # （同事务；原语自带 CAP-D01 全绑定硬门，抛错即整笔删除确认
+    # 回滚——宁可删除不确认，不可确认了却漏释放）。放在权威账本
+    # 登记之前：账本登记失败时本地释放随事务一并回滚（§4.8）。
+    from . import capacity as _capacity_mod
+
+    _capacity_mod.release_handed_over_for_deleted_account(
+        conn, account_id, now, actor=case["decided_by"],
+        deletion_case_id=case_id, source="DELETION_CONFIRM")
     _audit(conn, case["decided_by"], "ACCOUNT_DELETED", account_id, {
         "principal_id": pid, "ownership_epoch": epoch,
     }, now)
@@ -2171,3 +2180,209 @@ def list_deletion_manifest(conn) -> list[dict]:
     return [dict(row) for row in conn.execute(
         "SELECT * FROM tombstones ORDER BY deleted_at, normalized_address, ownership_epoch"
     )]
+
+
+# ---------------------------------------------------------------------------
+# COMM-CAP-01 历史修复编排（已确认删除账户的存量 HANDED_OVER 预留）。
+#
+# 与永久路径共用同一终结原语 capacity.release_handed_over_for_deleted_
+# account（同一套守卫、同一套审计），本层只负责候选枚举、证据门、
+# 冻结清单（CAP-D03）与逐账户独立事务的汇总报告。
+#
+# CAP-D02：证据门为全绑定核对——account_id、principal_id、
+# ownership_epoch、deletion_case_id、purge_verified_at 必须在账户/
+# 墓碑/案件/权威记录间一致；恢复过滤（backup.apply_restore_filter）
+# 产生的未清除验证墓碑（purged_at/purge_verified_at 为 NULL）不得
+# 作为释放依据。
+# CAP-D04：回滚口径——dry-run 失败只切回原镜像；apply 失败靠各账户
+# 事务自身回滚；部分已提交保留审计事实、按幂等重跑收敛；禁止无条件
+# 快照覆盖。本函数不做任何快照恢复动作。
+# ---------------------------------------------------------------------------
+
+
+def _historical_release_evidence(conn, reservation, authority_by_id):
+    """逐行证据门：返回 (ok, reason, deletion_case_id)。fail-closed。"""
+    account_id = reservation["handover_account_id"]
+    if not account_id:
+        return False, "MISSING_HANDOVER_ACCOUNT_ID", None
+    account = conn.execute(
+        "SELECT * FROM mail_accounts WHERE id=?", (account_id,)
+    ).fetchone()
+    if account is None:
+        return False, "ACCOUNT_NOT_FOUND", None
+    if account["status"] != "DELETED":
+        return False, "ACCOUNT_NOT_DELETED", None
+    authority = authority_by_id.get(account_id)
+    if authority is None:
+        return False, "AUTHORITY_RECORD_MISSING", None
+    if authority["principal_id"] != account["stalwart_principal_id"]:
+        return False, "AUTHORITY_PRINCIPAL_MISMATCH", None
+    if int(authority["ownership_epoch"]) != int(account["ownership_epoch"]):
+        return False, "AUTHORITY_EPOCH_MISMATCH", None
+    cases = conn.execute(
+        "SELECT * FROM deletion_cases WHERE account_id=? "
+        "AND status='EXECUTED' AND execution_state='CONFIRMED'",
+        (account_id,),
+    ).fetchall()
+    for case in cases:
+        if authority["deletion_case_id"] != case["id"]:
+            continue
+        if case["stalwart_principal_id"] != account["stalwart_principal_id"]:
+            continue
+        if not case["purge_verified_at"]:
+            continue
+        tomb = conn.execute(
+            "SELECT * FROM tombstones WHERE former_account_id=? "
+            "AND deletion_case_id=?",
+            (account_id, case["id"]),
+        ).fetchone()
+        if tomb is None:
+            continue
+        if tomb["former_principal_id"] != account["stalwart_principal_id"]:
+            continue
+        if int(tomb["ownership_epoch"]) != int(account["ownership_epoch"]):
+            continue
+        if not tomb["purged_at"] or not tomb["purge_verified_at"]:
+            # 恢复过滤中和出的墓碑恒属此类：只证明销售侧状态已中和，
+            # 不证明远端清除——不得作为历史释放依据（CAP-D02 反例）。
+            continue
+        return True, "OK", case["id"]
+    return False, "EVIDENCE_BINDING_MISMATCH", None
+
+
+def repair_handed_over_releases(conn, now, *, operator, dry_run,
+                                allowlist=None):
+    """历史 HANDED_OVER 预留修复编排。
+
+    allowlist（CAP-D03）：None 表示不限制（仅供隔离/演练）；生产
+    --apply 必须传入冻结清单 [{reservation_id, account_id,
+    handover_generation, quota_bytes, deletion_case_id}]。清单模式下：
+    出现清单外候选、清单目标缺失或字段不符即整批 ABORTED、零写入；
+    逐账户在写事务内由终结原语重新核验证据（apply 再验证）。
+
+    返回报告 dict：status 为 DRY_RUN / COMPLETE / PARTIAL / ABORTED，
+    entries 逐行列明结果与拒绝原因；部分完成如实标注，绝不包装为
+    整批成功。
+    """
+    from . import backup as _backup_mod
+    from . import capacity as _capacity_mod
+
+    if not operator:
+        raise ValueError("OPERATOR_MISSING")
+    authority_path = _backup_mod.resolve_authority_path(conn)
+    if not authority_path:
+        raise RuntimeError(
+            "DELETION_AUTHORITY_UNRESOLVED：权威删除记录路径不可解析，"
+            "历史修复整批中止")
+    # 账本文件缺失/未初始化直接抛错整批中止，不降级为逐行跳过。
+    authority_records = _backup_mod.load_authoritative_deletions(authority_path)
+    authority_by_id = {r["account_id"]: r for r in authority_records}
+
+    candidates = [dict(r) for r in conn.execute(
+        "SELECT * FROM capacity_reservations WHERE status='HANDED_OVER' "
+        "ORDER BY handover_generation, id")]
+    report = {
+        "operator": operator,
+        "dry_run": bool(dry_run),
+        "allowlist_enforced": allowlist is not None,
+        "candidate_count": len(candidates),
+        "entries": [],
+        "released_reservation_ids": [],
+    }
+
+    allowed = None
+    if allowlist is not None:
+        allowed = {e["reservation_id"]: e for e in allowlist}
+        by_id = {c["id"]: c for c in candidates}
+        problems = []
+        for rid in sorted(set(by_id) - set(allowed)):
+            problems.append(f"EXTRA_CANDIDATE:{rid}")
+        for rid, entry in allowed.items():
+            row = by_id.get(rid)
+            if row is None:
+                # 已 RELEASED 的清单目标是幂等重跑的正常形态，单独报告。
+                existing = conn.execute(
+                    "SELECT * FROM capacity_reservations WHERE id=?",
+                    (rid,)).fetchone()
+                if existing is not None and existing["status"] == "RELEASED":
+                    report["entries"].append({
+                        "reservation_id": rid,
+                        "account_id": entry["account_id"],
+                        "result": "ALREADY_RELEASED",
+                    })
+                else:
+                    problems.append(f"TARGET_MISSING:{rid}")
+                continue
+            if (row["handover_account_id"] != entry["account_id"]
+                    or int(row["handover_generation"]) != int(entry["handover_generation"])
+                    or int(row["quota_bytes"]) != int(entry["quota_bytes"])):
+                problems.append(f"TARGET_FIELD_MISMATCH:{rid}")
+        if problems:
+            report["status"] = "ABORTED"
+            report["problems"] = problems
+            return report
+
+    aborted = False
+    for row in candidates:
+        if allowed is not None and row["id"] not in allowed:
+            continue  # 已在上方整批 ABORTED 处理，不会走到这里
+        entry = {
+            "reservation_id": row["id"],
+            "account_id": row["handover_account_id"],
+            "handover_generation": row["handover_generation"],
+            "quota_bytes": row["quota_bytes"],
+        }
+        ok, reason, case_id = _historical_release_evidence(
+            conn, row, authority_by_id)
+        if not ok:
+            entry["result"] = f"SKIPPED_{reason}"
+            report["entries"].append(entry)
+            continue
+        if allowed is not None and allowed[row["id"]].get("deletion_case_id") \
+                and allowed[row["id"]]["deletion_case_id"] != case_id:
+            entry["result"] = "REJECTED_CASE_MISMATCH"
+            report["entries"].append(entry)
+            aborted = True
+            break
+        entry["deletion_case_id"] = case_id
+        if dry_run:
+            entry["result"] = "WOULD_RELEASE"
+            report["entries"].append(entry)
+            continue
+        try:
+            with immediate(conn):
+                released = _capacity_mod.release_handed_over_for_deleted_account(
+                    conn, row["handover_account_id"], now,
+                    actor=operator, deletion_case_id=case_id,
+                    source="HISTORICAL_REPAIR")
+        except Exception as exc:  # 逐账户独立事务：失败只回滚该账户
+            entry["result"] = "FAILED"
+            entry["error"] = f"{type(exc).__name__}: {exc}"
+            report["entries"].append(entry)
+            continue
+        if released:
+            entry["result"] = "RELEASED"
+            entry["released_reservation_ids"] = released
+            report["released_reservation_ids"].extend(released)
+        else:
+            entry["result"] = "ALREADY_RELEASED"
+        report["entries"].append(entry)
+
+    if not dry_run and report["released_reservation_ids"]:
+        with immediate(conn):
+            _audit(conn, operator, "CAPACITY_HISTORICAL_REPAIR_APPLIED",
+                   "COMM-CAP-01", {
+                       "candidate_count": len(candidates),
+                       "released_count": len(report["released_reservation_ids"]),
+                       "released_reservation_ids": report["released_reservation_ids"],
+                   }, now)
+    results = [e["result"] for e in report["entries"]]
+    if aborted:
+        report["status"] = "ABORTED"
+    elif dry_run:
+        report["status"] = "DRY_RUN"
+    elif all(r in ("RELEASED", "ALREADY_RELEASED") for r in results):
+        report["status"] = "COMPLETE"
+    else:
+        report["status"] = "PARTIAL"
+    return report

@@ -26,8 +26,9 @@ COPY deploy/requirements.lock /app/requirements.lock
 RUN pip install --no-cache-dir -r /app/requirements.lock
 COPY backend/sales_api /app/backend/sales_api
 COPY deploy/app_main.py deploy/worker_main.py /app/deploy/
+COPY tools/comm_cap01_historical_repair.py /app/tools/
 COPY --from=frontend /build/dist /app/frontend-dist
-RUN chmod -R a+rX /app/backend /app/deploy /app/frontend-dist /app/requirements.lock \
+RUN chmod -R a+rX /app/backend /app/deploy /app/tools /app/frontend-dist /app/requirements.lock \
     && useradd --create-home --uid 10001 sales \
     && mkdir -p /data \
     && chown sales:sales /data
