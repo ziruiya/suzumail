@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
-from .db import immediate, utc_iso
+from .db import controlled_txn_active, immediate, utc_iso
 
 DEFAULT_PLAN_CODE = "mail20"
 DEFAULT_PLAN_QUOTA_BYTES = 20_000_000_000  # 20GB 的字节精确定义（见 README 对账说明）
@@ -323,16 +323,170 @@ def release_paid_capacity(
 # （账户删除已确认这一生命周期事实驱动的释放）。释放的因果不是资金
 # 补偿，不产生、不引用任何退款/补偿记录。
 #
-# CAP-D01：本原语自带状态硬门——在受控事务内实际核验账户、删除案件
-# 与墓碑之间的全绑定关系，不依赖调用位置保证安全；调用方传入的
-# source 字符串只作审计留痕，绝不作为绕过校验的依据。
+# CAP-D01／CAP-D01-R1：本原语自带状态硬门——在受控事务内实际核验账户、
+# 删除案件与墓碑之间的全绑定关系，不依赖调用位置保证安全；调用方传入
+# 的 source 字符串只作审计留痕，绝不作为绕过校验的依据。R4 起原语不再
+# 自开事务：只能在受控入口（永久删除确认漏斗／历史修复编排）已经开启
+# 的 immediate() 事务内执行，并必须携带受控入口签发的权威守卫
+# （ReleaseAuthorityGuard）——守卫按入口分别提供不可绕过的权威事实
+# 保护：漏斗入口在释放前核验权威账本可读且既有记录不冲突、释放后由
+# 同一守卫完成登记（冲突即抛错、本地事务整体回滚，CAP-AUTH-R1）；历史
+# 入口携带经完整性校验加载的权威记录，原语在写事务内将其与当前账户/
+# 案件事实重新绑定核对。无事务、无守卫或权威事实不符一律拒绝释放。
 # ---------------------------------------------------------------------------
 
 RELEASE_EVENT_TYPE = "CAPACITY_HANDOVER_RELEASED_ON_DELETION"
 
+_GUARD_MODE_DELETION_CONFIRM = "DELETION_CONFIRM"
+_GUARD_MODE_HISTORICAL_REPAIR = "HISTORICAL_REPAIR"
+
 
 class HandoverReleaseError(RuntimeError):
     """HANDED_OVER 删除确认释放的证据门拒绝（fail-closed）。"""
+
+
+@dataclass(frozen=True)
+class ReleaseAuthorityGuard:
+    """受控入口签发的权威事实守卫（CAP-D01-R1）。
+
+    只能由本模块的两个工厂函数构造：deletion_confirm_guard（永久漏斗）
+    与 historical_repair_guard（历史修复）。字段冻结、不可事后篡改；
+    原语逐项核对守卫与当前事务内事实的一致性，source 字符串不参与
+    任何校验分支。
+    """
+
+    mode: str
+    account_id: str
+    normalized_address: str
+    principal_id: str
+    ownership_epoch: int
+    deletion_case_id: str
+    authority_path: str | None = None
+    authority_record: dict | None = None
+
+
+def _load_authority_records(authority_path, *, wrap=True):
+    """加载权威账本（完整性校验在 backup._authority_connect 内：文件
+    缺失/未初始化/无权威表直接抛错）。wrap=True 时失败转
+    HandoverReleaseError；wrap=False 时原样抛出（漏斗守卫签发点须
+    保留账本层既有 fail-closed 异常契约，如 FileNotFoundError）。
+    两种口径都绝不以空集冒充无记录。"""
+    from . import backup as _backup_mod
+
+    if not wrap:
+        return _backup_mod.load_authoritative_deletions(authority_path)
+    try:
+        return _backup_mod.load_authoritative_deletions(authority_path)
+    except Exception as exc:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_AUTHORITY_LEDGER_UNAVAILABLE: "
+            f"{type(exc).__name__}: {exc}") from exc
+
+
+def _check_authority_record_matches(record, *, account_id, principal_id,
+                                    ownership_epoch, deletion_case_id):
+    """权威记录与当前删除事实的身份一致性核对（CAP-AUTH-R1）。"""
+    if record["account_id"] != account_id:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_AUTHORITY_ACCOUNT_MISMATCH: {account_id}")
+    if record["principal_id"] != principal_id:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_AUTHORITY_PRINCIPAL_MISMATCH: {account_id}")
+    if int(record["ownership_epoch"]) != int(ownership_epoch):
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_AUTHORITY_EPOCH_MISMATCH: {account_id}")
+    if record.get("deletion_case_id") != deletion_case_id:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_AUTHORITY_CASE_MISMATCH: {account_id}")
+
+
+def deletion_confirm_guard(conn, *, account_id, normalized_address,
+                           principal_id, ownership_epoch, deletion_case_id):
+    """永久删除确认漏斗的权威守卫工厂（CAP-D01-R1／CAP-AUTH-R1）。
+
+    签发前实际加载权威账本：账本缺失/未初始化即拒绝（不许在无权威
+    事实的环境里释放）；账本已有本账户记录时在此先行核对身份一致性
+    （冲突记录的确切拒绝点在原语与登记步骤，工厂只做可用性与预核）。
+    释放后漏斗必须用同一守卫调用 verify_and_register_authority()
+    完成登记，登记冲突抛错使本地释放事务整体回滚。
+    """
+    from . import backup as _backup_mod
+
+    authority_path = _backup_mod.resolve_authority_path(conn)
+    if not authority_path:
+        raise HandoverReleaseError(
+            "HANDOVER_RELEASE_AUTHORITY_UNRESOLVED：权威删除记录路径"
+            "不可解析，拒绝签发释放守卫")
+    records = _load_authority_records(authority_path, wrap=False)
+    existing = {r["account_id"]: r for r in records}.get(account_id)
+    if existing is not None:
+        _check_authority_record_matches(
+            existing, account_id=account_id, principal_id=principal_id,
+            ownership_epoch=ownership_epoch,
+            deletion_case_id=deletion_case_id)
+    return ReleaseAuthorityGuard(
+        mode=_GUARD_MODE_DELETION_CONFIRM, account_id=account_id,
+        normalized_address=normalized_address, principal_id=principal_id,
+        ownership_epoch=int(ownership_epoch),
+        deletion_case_id=deletion_case_id,
+        authority_path=str(authority_path), authority_record=existing)
+
+
+def historical_repair_guard(*, account_id, normalized_address, principal_id,
+                            ownership_epoch, deletion_case_id,
+                            authority_record):
+    """历史修复入口的权威守卫工厂（CAP-D01-R1／CAP-D02-R1）。
+
+    authority_record 必须是编排层经 backup.load_authoritative_deletions
+    完整性校验加载的该账户权威记录；缺失即拒绝签发。原语在实际写
+    事务内用它与重读的账户/案件事实重新完成四方绑定。
+    """
+    if authority_record is None:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_AUTHORITY_RECORD_MISSING: {account_id}")
+    _check_authority_record_matches(
+        authority_record, account_id=account_id, principal_id=principal_id,
+        ownership_epoch=ownership_epoch,
+        deletion_case_id=deletion_case_id)
+    return ReleaseAuthorityGuard(
+        mode=_GUARD_MODE_HISTORICAL_REPAIR, account_id=account_id,
+        normalized_address=normalized_address, principal_id=principal_id,
+        ownership_epoch=int(ownership_epoch),
+        deletion_case_id=deletion_case_id,
+        authority_record=dict(authority_record))
+
+
+def verify_and_register_authority(guard: ReleaseAuthorityGuard, *,
+                                  deleted_at: str, actor: str) -> bool:
+    """漏斗释放入口的权威登记收尾（CAP-AUTH-R1）。
+
+    账本已有记录：principal/ownership_epoch/删除案件与当前删除事实
+    完全一致才算合法幂等（返回 False，不重复登记）；任一不符即冲突
+    ——保持原记录原样、抛 HandoverReleaseError，由外层事务回滚本地
+    释放。无记录：正常登记（返回 True）。本函数不重构账本模块，
+    登记仍走 backup.record_authoritative_deletion 既有追加语义。
+    """
+    if guard.mode != _GUARD_MODE_DELETION_CONFIRM or not guard.authority_path:
+        raise HandoverReleaseError(
+            "HANDOVER_RELEASE_GUARD_MODE_INVALID：权威登记收尾只许"
+            "删除确认漏斗守卫调用")
+    from . import backup as _backup_mod
+
+    records = _load_authority_records(guard.authority_path)
+    existing = {r["account_id"]: r for r in records}.get(guard.account_id)
+    if existing is not None:
+        _check_authority_record_matches(
+            existing, account_id=guard.account_id,
+            principal_id=guard.principal_id,
+            ownership_epoch=guard.ownership_epoch,
+            deletion_case_id=guard.deletion_case_id)
+        return False
+    return _backup_mod.record_authoritative_deletion(
+        guard.authority_path, account_id=guard.account_id,
+        normalized_address=guard.normalized_address,
+        principal_id=guard.principal_id,
+        ownership_epoch=guard.ownership_epoch, deleted_at=deleted_at,
+        actor=actor, deletion_case_id=guard.deletion_case_id)
 
 
 def release_handed_over_for_deleted_account(
@@ -343,8 +497,18 @@ def release_handed_over_for_deleted_account(
     actor: str,
     deletion_case_id: str,
     source: str,
+    authority_guard: ReleaseAuthorityGuard | None,
+    expected_reservation_ids: list[str] | None = None,
 ) -> list[str]:
-    """终结已确认删除账户的全部 HANDED_OVER 预留，返回实际终结的预留 ID。
+    """在受控入口事务内终结已确认删除账户的 HANDED_OVER 预留。
+
+    返回实际终结的预留 ID 列表。本函数**不自开事务**（CAP-D01-R1）：
+    调用时连接必须已处于受控入口开启的 immediate() 事务内，且必须
+    携带与本次删除事实一致的 ReleaseAuthorityGuard；否则抛
+    HandoverReleaseError、零写入。expected_reservation_ids 给定时
+    （历史修复冻结清单），账户当前 HANDED_OVER 集合必须与之恰好
+    一致且 UPDATE 只命中其中的 ID（CAP-D03-R1）；永久路径不传，
+    按账户释放全部符合条件的预留。
 
     硬门（任一不过即抛 HandoverReleaseError、整事务回滚）：
     - 账户存在且 status='DELETED'；
@@ -355,7 +519,10 @@ def release_handed_over_for_deleted_account(
       （former_principal_id）、同一 ownership_epoch、同一删除案件
       （deletion_case_id），且 purged_at 与 purge_verified_at 均在位
       ——恢复过滤（backup.apply_restore_filter）中和出的墓碑这两列
-      恒为 NULL，天然被本门拒绝，不得作为释放依据（CAP-D02）。
+      恒为 NULL，天然被本门拒绝，不得作为释放依据（CAP-D02）；
+    - 权威事实：历史守卫的权威记录与当前账户 principal/epoch 及
+      本案件重新绑定一致；漏斗守卫则重新加载账本核对——账本不可用
+      拒绝、既有记录身份冲突拒绝（CAP-AUTH-R1）。
 
     幂等：守卫 UPDATE 只命中仍为 HANDED_OVER 的行；已终结过时返回
     空列表且不重复写审计。账户无 HANDED_OVER 预留时返回空列表，
@@ -363,89 +530,141 @@ def release_handed_over_for_deleted_account(
     """
     from .remote_ops import audit
 
+    if not controlled_txn_active(conn):
+        raise HandoverReleaseError(
+            "HANDOVER_RELEASE_OUTSIDE_CONTROLLED_TXN：释放原语只能在"
+            "受控入口提供的事务内执行，拒绝独立调用提交")
+    if not isinstance(authority_guard, ReleaseAuthorityGuard):
+        raise HandoverReleaseError(
+            "HANDOVER_RELEASE_AUTHORITY_GUARD_MISSING：受控入口未提供"
+            "权威事实守卫，拒绝释放")
+    guard = authority_guard
+    if guard.account_id != account_id or guard.deletion_case_id != deletion_case_id:
+        raise HandoverReleaseError(
+            "HANDOVER_RELEASE_GUARD_BINDING_MISMATCH：守卫与本次释放的"
+            "账户/删除案件不一致")
+
+    account = conn.execute(
+        "SELECT * FROM mail_accounts WHERE id=?", (account_id,)
+    ).fetchone()
+    if account is None:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_ACCOUNT_NOT_FOUND: {account_id}")
+    if account["status"] != "DELETED":
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_ACCOUNT_NOT_DELETED: {account_id} "
+            f"status={account['status']}")
+    case = conn.execute(
+        "SELECT * FROM deletion_cases WHERE id=? AND account_id=?",
+        (deletion_case_id, account_id),
+    ).fetchone()
+    if case is None:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_CASE_NOT_FOUND: case={deletion_case_id} "
+            f"account={account_id}")
+    if case["status"] != "EXECUTED" or case["execution_state"] != "CONFIRMED":
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_CASE_NOT_CONFIRMED: case={deletion_case_id} "
+            f"status={case['status']} execution_state={case['execution_state']}")
+    if not case["purge_verified_at"]:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_CASE_PURGE_UNVERIFIED: case={deletion_case_id}")
+    if case["stalwart_principal_id"] != account["stalwart_principal_id"]:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_PRINCIPAL_MISMATCH: case={deletion_case_id}")
+    tomb = conn.execute(
+        "SELECT * FROM tombstones WHERE former_account_id=?",
+        (account_id,),
+    ).fetchone()
+    if tomb is None:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_TOMBSTONE_MISSING: {account_id}")
+    if tomb["former_principal_id"] != account["stalwart_principal_id"]:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_TOMBSTONE_PRINCIPAL_MISMATCH: {account_id}")
+    if int(tomb["ownership_epoch"]) != int(account["ownership_epoch"]):
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_TOMBSTONE_EPOCH_MISMATCH: {account_id}")
+    if tomb["deletion_case_id"] != deletion_case_id:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_TOMBSTONE_CASE_MISMATCH: {account_id}")
+    if not tomb["purged_at"] or not tomb["purge_verified_at"]:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_TOMBSTONE_PURGE_UNVERIFIED: {account_id}")
+    # 守卫身份与事务内重读事实的最终绑定（守卫签发时的事实不得过期）。
+    if (guard.principal_id != account["stalwart_principal_id"]
+            or guard.ownership_epoch != int(account["ownership_epoch"])
+            or guard.normalized_address != account["normalized_address"]):
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_GUARD_FACT_MISMATCH: {account_id}")
+    # 权威事实保护（按入口模式分别核验，source 不参与）：
+    if guard.mode == _GUARD_MODE_HISTORICAL_REPAIR:
+        # 历史入口：权威记录在写事务内与当前账户/案件重新绑定。
+        _check_authority_record_matches(
+            guard.authority_record, account_id=account_id,
+            principal_id=account["stalwart_principal_id"],
+            ownership_epoch=int(account["ownership_epoch"]),
+            deletion_case_id=deletion_case_id)
+    elif guard.mode == _GUARD_MODE_DELETION_CONFIRM:
+        # 漏斗入口：释放当刻重新加载账本——不可用即拒绝；已有记录
+        # 必须与当前删除事实一致（冲突拒绝，登记收尾同口径复核）。
+        records = _load_authority_records(guard.authority_path)
+        existing = {r["account_id"]: r for r in records}.get(account_id)
+        if existing is not None:
+            _check_authority_record_matches(
+                existing, account_id=account_id,
+                principal_id=account["stalwart_principal_id"],
+                ownership_epoch=int(account["ownership_epoch"]),
+                deletion_case_id=deletion_case_id)
+    else:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_GUARD_MODE_INVALID: {guard.mode}")
+    # 同地址存在未绑定账户的 HANDED_OVER 异常行（handover_account_id
+    # 为空）时不许静默放过未知形态：抛错回滚、告警待人工处置。
+    orphan = conn.execute(
+        "SELECT COUNT(*) AS n FROM capacity_reservations "
+        "WHERE status='HANDED_OVER' AND normalized_address=? "
+        "AND (handover_account_id IS NULL OR handover_account_id='')",
+        (account["normalized_address"],),
+    ).fetchone()
+    if int(orphan["n"]) > 0:
+        raise HandoverReleaseError(
+            f"HANDOVER_RELEASE_ORPHAN_RESERVATION: "
+            f"address={account['normalized_address']} count={orphan['n']}")
+    rows = conn.execute(
+        "SELECT * FROM capacity_reservations "
+        "WHERE handover_account_id=? AND status='HANDED_OVER' ORDER BY id",
+        (account_id,),
+    ).fetchall()
+    if expected_reservation_ids is not None:
+        # CAP-D03-R1：冻结集合约束实际释放集合——事务内当前集合与
+        # 授权集合不一致（额外行/缺失/变化）即整笔拒绝，UPDATE 只
+        # 命中冻结 ID。
+        expected = set(expected_reservation_ids)
+        actual = {row["id"] for row in rows}
+        if actual != expected:
+            raise HandoverReleaseError(
+                f"HANDOVER_RELEASE_FROZEN_SET_MISMATCH: account={account_id} "
+                f"expected={sorted(expected)} actual={sorted(actual)}")
+        rows = [row for row in rows if row["id"] in expected]
     released: list[str] = []
-    with immediate(conn):
-        account = conn.execute(
-            "SELECT * FROM mail_accounts WHERE id=?", (account_id,)
-        ).fetchone()
-        if account is None:
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_ACCOUNT_NOT_FOUND: {account_id}")
-        if account["status"] != "DELETED":
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_ACCOUNT_NOT_DELETED: {account_id} "
-                f"status={account['status']}")
-        case = conn.execute(
-            "SELECT * FROM deletion_cases WHERE id=? AND account_id=?",
-            (deletion_case_id, account_id),
-        ).fetchone()
-        if case is None:
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_CASE_NOT_FOUND: case={deletion_case_id} "
-                f"account={account_id}")
-        if case["status"] != "EXECUTED" or case["execution_state"] != "CONFIRMED":
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_CASE_NOT_CONFIRMED: case={deletion_case_id} "
-                f"status={case['status']} execution_state={case['execution_state']}")
-        if not case["purge_verified_at"]:
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_CASE_PURGE_UNVERIFIED: case={deletion_case_id}")
-        if case["stalwart_principal_id"] != account["stalwart_principal_id"]:
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_PRINCIPAL_MISMATCH: case={deletion_case_id}")
-        tomb = conn.execute(
-            "SELECT * FROM tombstones WHERE former_account_id=?",
-            (account_id,),
-        ).fetchone()
-        if tomb is None:
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_TOMBSTONE_MISSING: {account_id}")
-        if tomb["former_principal_id"] != account["stalwart_principal_id"]:
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_TOMBSTONE_PRINCIPAL_MISMATCH: {account_id}")
-        if int(tomb["ownership_epoch"]) != int(account["ownership_epoch"]):
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_TOMBSTONE_EPOCH_MISMATCH: {account_id}")
-        if tomb["deletion_case_id"] != deletion_case_id:
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_TOMBSTONE_CASE_MISMATCH: {account_id}")
-        if not tomb["purged_at"] or not tomb["purge_verified_at"]:
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_TOMBSTONE_PURGE_UNVERIFIED: {account_id}")
-        # 同地址存在未绑定账户的 HANDED_OVER 异常行（handover_account_id
-        # 为空）时不许静默放过未知形态：抛错回滚、告警待人工处置。
-        orphan = conn.execute(
-            "SELECT COUNT(*) AS n FROM capacity_reservations "
-            "WHERE status='HANDED_OVER' AND normalized_address=? "
-            "AND (handover_account_id IS NULL OR handover_account_id='')",
-            (account["normalized_address"],),
-        ).fetchone()
-        if int(orphan["n"]) > 0:
-            raise HandoverReleaseError(
-                f"HANDOVER_RELEASE_ORPHAN_RESERVATION: "
-                f"address={account['normalized_address']} count={orphan['n']}")
-        rows = conn.execute(
-            "SELECT * FROM capacity_reservations "
-            "WHERE handover_account_id=? AND status='HANDED_OVER' ORDER BY id",
-            (account_id,),
-        ).fetchall()
-        ts = utc_iso(now)
-        for row in rows:
-            cur = conn.execute(
-                "UPDATE capacity_reservations SET status='RELEASED', updated_at=? "
-                "WHERE id=? AND status='HANDED_OVER' AND handover_account_id=?",
-                (ts, row["id"], account_id),
-            )
-            if cur.rowcount != 1:
-                continue
-            audit(conn, actor, RELEASE_EVENT_TYPE, row["id"], {
-                "account_id": account_id,
-                "deletion_case_id": deletion_case_id,
-                "handover_generation": row["handover_generation"],
-                "quota_bytes": row["quota_bytes"],
-                "order_id": row["order_id"],
-                "reason_code": "ACCOUNT_DELETION_CONFIRMED",
-                "source": source,
-            }, now)
-            released.append(row["id"])
+    ts = utc_iso(now)
+    for row in rows:
+        cur = conn.execute(
+            "UPDATE capacity_reservations SET status='RELEASED', updated_at=? "
+            "WHERE id=? AND status='HANDED_OVER' AND handover_account_id=?",
+            (ts, row["id"], account_id),
+        )
+        if cur.rowcount != 1:
+            continue
+        audit(conn, actor, RELEASE_EVENT_TYPE, row["id"], {
+            "account_id": account_id,
+            "deletion_case_id": deletion_case_id,
+            "handover_generation": row["handover_generation"],
+            "quota_bytes": row["quota_bytes"],
+            "order_id": row["order_id"],
+            "reason_code": "ACCOUNT_DELETION_CONFIRMED",
+            "source": source,
+        }, now)
+        released.append(row["id"])
     return released

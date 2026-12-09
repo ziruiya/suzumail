@@ -14,7 +14,7 @@ import pytest
 
 from sales_api import (backup, capacity, claims, committed, credentials,
                        lifecycle, orders, provisioning, verification)
-from sales_api.db import parse_iso, utc_iso
+from sales_api.db import immediate, parse_iso, utc_iso
 
 from conftest import NOW, fresh_empty_sync
 from jmap_emulator import JmapEmulator, make_client
@@ -72,6 +72,22 @@ def _release_audits(conn):
     return conn.execute(
         "SELECT * FROM audit_events WHERE event_type=?",
         (capacity.RELEASE_EVENT_TYPE,)).fetchall()
+
+
+def _direct_release(conn, account, now, case_id, source="DELETION_CONFIRM"):
+    """R4 受控入口形态的原语调用：漏斗守卫＋immediate 事务内执行
+    （CAP-D01-R1 起原语不再接受独立调用）。"""
+    guard = capacity.deletion_confirm_guard(
+        conn, account_id=account["id"],
+        normalized_address=account["normalized_address"],
+        principal_id=account["stalwart_principal_id"],
+        ownership_epoch=int(account["ownership_epoch"]),
+        deletion_case_id=case_id)
+    with immediate(conn):
+        return capacity.release_handed_over_for_deleted_account(
+            conn, account["id"], now, actor="admin",
+            deletion_case_id=case_id, source=source,
+            authority_guard=guard)
 
 
 def _three(conn, client):
@@ -161,9 +177,7 @@ def test_scenario4_unconfirmed_deletion_never_releases(conn, stack):
          account["stalwart_principal_id"], utc_iso(START), utc_iso(START),
          utc_iso(START), utc_iso(START)))
     with pytest.raises(capacity.HandoverReleaseError):
-        capacity.release_handed_over_for_deleted_account(
-            conn, account["id"], START, actor="admin",
-            deletion_case_id=fake_case, source="DELETION_CONFIRM")
+        _direct_release(conn, account, START, fake_case)
     assert _reservation_of(conn, account["id"])["status"] == "HANDED_OVER"
     # (b) UNKNOWN 案件：案件未 CONFIRMED，硬门拒绝
     conn.execute(
@@ -173,9 +187,7 @@ def test_scenario4_unconfirmed_deletion_never_releases(conn, stack):
         "UPDATE mail_accounts SET status='DELETED' WHERE id=?",
         (account["id"],))
     with pytest.raises(capacity.HandoverReleaseError):
-        capacity.release_handed_over_for_deleted_account(
-            conn, account["id"], START, actor="admin",
-            deletion_case_id=fake_case, source="DELETION_CONFIRM")
+        _direct_release(conn, account, START, fake_case)
     assert _reservation_of(conn, account["id"])["status"] == "HANDED_OVER"
     assert capacity.active_reserved_quota(conn, None) >= QUOTA
     assert rid
@@ -252,9 +264,7 @@ def test_scenario6_repeated_convergence_idempotent(conn, stack):
     result = lifecycle.settle_deletion(conn, client, case["id"], now)
     assert result["ok"]
     # 原语直接重跑：空列表、无新审计
-    again = capacity.release_handed_over_for_deleted_account(
-        conn, account["id"], now, actor="admin",
-        deletion_case_id=case["id"], source="DELETION_CONFIRM")
+    again = _direct_release(conn, account, now, case["id"])
     assert again == []
     assert len(_release_audits(conn)) == 1
     assert _reservation_of(conn, account["id"])["status"] == "RELEASED"
@@ -285,9 +295,8 @@ def test_scenario7_reserved_paid_protections_unchanged(conn, stack):
         conn, paid_rid, START, compensation_approved=True)
     # 新原语只命中已确认删除账户的 HANDED_OVER：未删账户一律拒绝
     with pytest.raises(capacity.HandoverReleaseError):
-        capacity.release_handed_over_for_deleted_account(
-            conn, account["id"], START, actor="admin",
-            deletion_case_id="no-such-case", source="HISTORICAL_REPAIR")
+        _direct_release(conn, account, START, "no-such-case",
+                        source="HISTORICAL_REPAIR")
     assert _reservation_of(conn, account["id"])["status"] == "HANDED_OVER"
 
 

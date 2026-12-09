@@ -142,8 +142,12 @@ def test_scenario8_dry_run_then_apply(conn):
 
 
 def test_scenario8_missing_authority_record_skips_one(conn):
+    # R4 / CAP-D03-R2 语义修正（旧断言作废）：旧期望「抽掉一条权威
+    # 记录 → 该行 SKIPPED、其余两条照常释放、整批 PARTIAL」与冻结
+    # 执行契约冲突——apply 前全批预检任一目标不符即整批零写入。
+    # 新期望：第二条预检不符 → 全批 ABORTED、三条全保持
+    # HANDED_OVER、零释放审计。
     targets = _fixture3(conn)
-    # 抽掉一条权威记录 → 该行被跳过、整批 PARTIAL，其余照常释放
     auth = backup._authority_connect(_authority_path(conn), create=False)
     auth.execute("DELETE FROM authoritative_deletions WHERE account_id=?",
                  (targets[1]["account_id"],))
@@ -151,12 +155,13 @@ def test_scenario8_missing_authority_record_skips_one(conn):
     auth.close()
     report = lifecycle.repair_handed_over_releases(
         conn, NOW, operator="op", dry_run=False, allowlist=targets)
-    assert report["status"] == "PARTIAL", report
+    assert report["status"] == "ABORTED", report
+    assert report["phase"] == "PRECHECK"
     by_rid = {e["reservation_id"]: e["result"] for e in report["entries"]}
     assert by_rid[targets[1]["reservation_id"]] == "SKIPPED_AUTHORITY_RECORD_MISSING"
-    assert _status(conn, targets[1]["reservation_id"]) == "HANDED_OVER"
-    assert _status(conn, targets[0]["reservation_id"]) == "RELEASED"
-    assert _status(conn, targets[2]["reservation_id"]) == "RELEASED"
+    for t in targets:
+        assert _status(conn, t["reservation_id"]) == "HANDED_OVER"
+    assert _release_audits(conn) == []
 
 
 # CAP-D02 反例：恢复过滤产生的未清除验证墓碑不得作为释放依据 -----------
@@ -166,7 +171,9 @@ def test_cap_d02_restore_filter_tombstone_rejected(conn):
     target = _make_deleted(conn, "histrf", 1, tomb_purge=False)
     report = lifecycle.repair_handed_over_releases(
         conn, NOW, operator="op", dry_run=False, allowlist=[target])
-    assert report["status"] == "PARTIAL", report
+    # R4 / CAP-D03-R2：单目标预检不符＝整批零写入，状态 ABORTED
+    # （旧断言 PARTIAL 系批次语义修正前的期望，一并改）。
+    assert report["status"] == "ABORTED", report
     assert report["entries"][0]["result"] == "SKIPPED_EVIDENCE_BINDING_MISMATCH"
     assert _status(conn, target["reservation_id"]) == "HANDED_OVER"
     assert _release_audits(conn) == []
