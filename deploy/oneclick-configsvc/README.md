@@ -60,7 +60,11 @@ iPhone/Mac 点下载、装描述文件、输一次密码即完成配置。
   OutgoingPasswordSameAsIncoming=true。
 - UUID 为 uuid5 确定性生成（命名空间＋邮箱），同一账户重下即
   替换旧描述文件，不堆叠。
-- 签名：`openssl smime -sign -binary -outform DER -nodetach`。
+- 签名：`openssl smime -sign -binary -outform DER -nodetach`；
+  签名者若为 CA 签发的叶子证书，中间证书经 `-certfile` 一并
+  嵌入 CMS（`-signer` 只读文件首张证书，不传则链断、未缓存
+  中间证书的设备可能显示「未验证」——第二预审 P2）；现行专用
+  自签签名者无中间证书，此项不改变其输出。
 
 ## 环境变量
 
@@ -70,6 +74,7 @@ iPhone/Mac 点下载、装描述文件、输一次密码即完成配置。
 | CONFIGSVC_DOMAIN | nopei.com | 接受生成的邮箱域名（校验用） |
 | CONFIGSVC_SIGN_CERT | /etc/suzumail-signing/cert.pem | 专用签名证书（只读挂载） |
 | CONFIGSVC_SIGN_KEY | /etc/suzumail-signing/key.pem | 专用签名私钥（只读挂载） |
+| CONFIGSVC_SIGN_CHAIN | （空） | 可选：中间证书链文件，经 `-certfile` 嵌入 CMS（第二预审 P2，2026-12-13）；留空时若签名证书文件本身是 fullchain 形态（首张之后还有证书），自动提取其余证书嵌入；专用自签签名者无链、不传。指向 certbot lineage 的 `chain.pem` 时续期零动作（certbot 原地再生、服务逐请求重读） |
 | CONFIGSVC_PORT | 8080 | 内网监听 |
 | CONFIGSVC_RATE_LIMIT | 20 | 每客户端 IP 每 60 秒上限 |
 | CONFIGSVC_RATE_MAX_KEYS | 4096 | 限速计数表键数上限（超出清扫/淘汰最久未活跃键） |
