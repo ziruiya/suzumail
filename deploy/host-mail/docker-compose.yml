@@ -187,7 +187,7 @@ services:
     # bounded /tmp, so the openssl subprocess fan-out is capped at
     # every layer.
     build: ../oneclick-configsvc
-    image: suzumail/oneclick-configsvc:1.1.1
+    image: suzumail/oneclick-configsvc:1.1.2
     container_name: suzumail-oneclick-configsvc
     restart: unless-stopped
     # Root inside the container reads the root-only signing key on
