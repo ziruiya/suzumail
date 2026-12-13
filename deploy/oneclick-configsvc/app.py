@@ -31,6 +31,22 @@ the certificate files named by CONFIGSVC_SIGN_CERT / CONFIGSVC_SIGN_KEY.
 The files are read by openssl on every request, so rotating the
 signing certificate needs no restart.
 
+Chain embedding (second-review P2, 2026-12-13): `-signer` reads only
+the FIRST certificate from the signer file, so when the signer is a
+CA-issued leaf, any intermediates must be passed via `-certfile` or
+they silently never reach the CMS SignedData — and a verifier that
+has not already cached those intermediates (e.g. an iOS device) can
+then fail to build the chain and show the profile as unverified.
+sign_profile() therefore resolves a chain file on every request:
+CONFIGSVC_SIGN_CHAIN when set (and present), otherwise any extra
+certificates bundled after the first one in CONFIGSVC_SIGN_CERT
+itself (fullchain-style). Renewal note: pointing CONFIGSVC_SIGN_CHAIN
+at the certbot `chain.pem` of the signer's lineage needs no
+renewal-time action — certbot regenerates that file in place at
+every renewal, and it is re-read per request. A lone dedicated
+(self-signed) signer has no chain: nothing is passed and behaviour
+is unchanged.
+
 Resource hard bounds (R2 rework M-01): signing operations run under
 a global semaphore (CONFIGSVC_SIGN_CONCURRENCY); when no slot frees
 within CONFIGSVC_SIGN_ACQUIRE_TIMEOUT seconds the request is refused
@@ -78,6 +94,10 @@ CERT_FILE = os.environ.get(
 KEY_FILE = os.environ.get(
     "CONFIGSVC_SIGN_KEY", "/etc/suzumail-signing/key.pem"
 )
+# Optional explicit chain file for `-certfile` (see the module
+# docstring). Empty = derive from CERT_FILE when it bundles extra
+# certificates beyond the signer.
+CHAIN_FILE = os.environ.get("CONFIGSVC_SIGN_CHAIN", "")
 PORT = int(os.environ.get("CONFIGSVC_PORT", "8080"))
 RATE_LIMIT = int(os.environ.get("CONFIGSVC_RATE_LIMIT", "20"))
 RATE_WINDOW = 60.0
@@ -250,18 +270,58 @@ def build_profile(email):
     return plistlib.dumps(profile, fmt=plistlib.FMT_XML, sort_keys=True)
 
 
+_CERT_BLOCK_RE = re.compile(
+    rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+    re.S,
+)
+
+
+def _certfile_path(td):
+    """Resolve the `-certfile` argument for the signing command.
+
+    Returns a filesystem path holding the chain certificates to
+    embed in the CMS, or None when the signer has no chain (the
+    dedicated self-signed signer). `td` is the per-request temp
+    directory, used when the chain has to be extracted from a
+    fullchain-style CERT_FILE.
+    """
+    if CHAIN_FILE:
+        if os.path.isfile(CHAIN_FILE):
+            return CHAIN_FILE
+        print(
+            "CONFIGSVC_SIGN_CHAIN set but not a file: " + CHAIN_FILE,
+            flush=True,
+        )
+    try:
+        with open(CERT_FILE, "rb") as f:
+            pem = f.read()
+    except OSError:
+        return None
+    blocks = _CERT_BLOCK_RE.findall(pem)
+    if len(blocks) <= 1:
+        return None
+    chain_path = os.path.join(td, "chain.pem")
+    with open(chain_path, "wb") as f:
+        f.write(b"\n".join(blocks[1:]) + b"\n")
+    return chain_path
+
+
 def sign_profile(plist_bytes):
     with tempfile.TemporaryDirectory(prefix="oneclick-") as td:
         src = os.path.join(td, "profile.mobileconfig")
         dst = os.path.join(td, "signed.mobileconfig")
         with open(src, "wb") as f:
             f.write(plist_bytes)
+        cmd = [
+            "openssl", "smime", "-sign", "-binary",
+            "-in", src, "-out", dst, "-outform", "DER", "-nodetach",
+            "-signer", CERT_FILE, "-inkey", KEY_FILE,
+        ]
+        certfile = _certfile_path(td)
+        if certfile:
+            cmd += ["-certfile", certfile]
         proc = subprocess.run(
-            [
-                "openssl", "smime", "-sign", "-binary",
-                "-in", src, "-out", dst, "-outform", "DER", "-nodetach",
-                "-signer", CERT_FILE, "-inkey", KEY_FILE,
-            ],
+            cmd,
             capture_output=True,
             timeout=20,
         )
