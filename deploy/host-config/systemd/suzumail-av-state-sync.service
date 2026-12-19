@@ -1,0 +1,14 @@
+[Unit]
+Description=SuzuMail AV state replica sync (pull av-state.json from the scan host)
+After=network-online.target wg-quick@wg0.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# Adapted to this host's flattened deploy layout (deploy root is
+# /srv/suzumail/deploy; repo unit assumed /srv/suzumail).
+WorkingDirectory=/srv/suzumail/deploy
+ExecStart=/srv/suzumail/deploy/host-mail/av-state-sync.sh
+Environment=SUZUMAIL_HOME=/srv/suzumail/deploy
+Environment=AVSYNC_TARGET=suzumail-avsync@10.8.0.1
+Environment=AVSYNC_IDENTITY=/srv/suzumail/deploy/.ssh/avsync_key
