@@ -74,8 +74,11 @@ _gate_ctl() {
   # $1 = stop-milter|start-milter|milter-status
   case "$GATE_TRANSPORT" in
     local)
-      CLAMAV_CONTAINER="$CLAMAV_CONTAINER" \
-        "$GATE_LIB_DIR/../host-scan/gate-ctl.sh" "$1"
+      # Post-AV-removal form (2026-12-11): the gate is driven locally
+      # by stopping/starting the attachment-limit milter container
+      # (see lib/gate-ctl-docker.sh). GATE_CTL_LOCAL may override.
+      GATE_CONTAINER="${GATE_CONTAINER:-suzumail-attachlimit}" \
+        "${GATE_CTL_LOCAL:-$GATE_LIB_DIR/gate-ctl-docker.sh}" "$1"
       ;;
     ssh)
       local idargs=()

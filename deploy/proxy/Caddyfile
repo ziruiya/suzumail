@@ -36,31 +36,67 @@
 # same.)
 
 {$MAIL_DOMAIN} {
+	# Front door (2026-12-06 DEPLOY S5): the mail hostname is now the
+	# sales storefront; webmail lives at login.nopei.com (block below).
+	# The cilipay notify path is pinned to the sales backend in its own
+	# handle (DEPLOY S6 permanence: front-door fallbacks must never
+	# remove or shadow this route).
+	tls /data/certs/mail.nopei.com.crt /data/certs/mail.nopei.com.key
+	handle /api/v1/payments/cilipay/notify {
+		reverse_proxy suzumail-sales:8080
+	}
+
+	# Favicon (acceptance fix 2026-12-13): the sales backend mounts
+	# only /assets and 404s /favicon.svg although the file ships in
+	# frontend-dist; serve the unified brand icon set from the proxy
+	# static dir at the edge (same pattern as the inbound block).
+	@favicon path /favicon.ico /favicon.svg
+	handle @favicon {
+		root * /srv/static
+		file_server
+	}
+	handle {
+		reverse_proxy suzumail-sales:8080
+	}
+}
+
+inbound.nopei.com {
+	tls /data/certs/inbound.nopei.com.crt /data/certs/inbound.nopei.com.key
 	# Management-surface paths: refused at the edge, never proxied.
 	@mgmt path /admin /admin/* /management /management/* /api/admin /api/admin/*
-	respond @mgmt 404
+	handle @mgmt {
+		respond 404
+	}
 
-	reverse_proxy stalwart:443 {
-		transport http {
-			# Stalwart's certificate is issued for the mail
-			# hostname; verify against that name, not the
-			# container's service name.
-			tls_server_name {$MAIL_DOMAIN}
+	# Favicon for the Stalwart-served login SPA (icon-fix 20261203):
+	# the SPA HTML carries no icon reference and Stalwart 302s
+	# /favicon.ico, so the edge serves the unified SuzuMail icon set
+	# from the proxy static dir; everything else proxies as before.
+	@favicon path /favicon.ico /favicon.svg
+	handle @favicon {
+		root * /srv/static
+		file_server
+	}
+
+	handle {
+		reverse_proxy stalwart:443 {
+			transport http {
+				tls_server_name inbound.nopei.com
+			}
 		}
 	}
 }
 
-{$WEBMAIL_DOMAIN} {
-	# One-click device setup (ONECLICK-01, 2026-12-07): the profile
-	# generation service owns /config/* on the webmail hostname (the
-	# Bulwark modal links there same-origin). Everything else is the
-	# webmail as before.
+login.nopei.com {
+	tls /data/certs/login.nopei.com.crt /data/certs/login.nopei.com.key
+	# One-click device setup (ONECLICK-01, 2026-12-08): the profile
+	# generation service owns /config/* on this hostname (the Bulwark
+	# modal links there same-origin). Everything else is the webmail
+	# as before.
 	handle /config/* {
 		reverse_proxy oneclick-configsvc:8080 {
-			# The profile service rate-limits per real client IP
-			# (ONECLICK-01 pre-review G1-F01). header_up REPLACES
-			# the header with the address of Caddy's own TCP
-			# peer, so a requester cannot forge it.
+			# Unforgeable real client address for the profile
+			# service's rate limiter (replaces any inbound value).
 			header_up X-Real-IP {remote_host}
 		}
 	}
@@ -69,42 +105,31 @@
 	}
 }
 
-# ---------------------------------------------------------------------
-# ONECLICK-01 (2026-12-07): client autodiscovery hostnames.
-# Stalwart serves the discovery documents natively (Mozilla
-# Autoconfig, Microsoft POX Autodiscover, PACC); these hostnames are
-# DNS CNAMEs to the mail host and proxy to the same upstream, so the
-# upstream certificate verification name stays the mail hostname.
-# Certificates are pinned files exactly like the other hostnames
-# (certbot standalone lineage per hostname; see the deploy host's
-# live Caddyfile, which is authoritative and carries these blocks in
-# concrete form).
-# ---------------------------------------------------------------------
+mta-sts.nopei.com {
+	# MTA-STS policy hosting (RFC 8461; PC-04 initial config 2026-12-07).
+	# Static policy file only; all other paths 404. Mode: testing.
+	tls /data/certs/mta-sts.nopei.com.crt /data/certs/mta-sts.nopei.com.key
+	handle /.well-known/mta-sts.txt {
+		root * /srv/static
+		file_server
+	}
+	handle {
+		respond 404
+	}
+}
 
-# Path whitelists (ONECLICK-01 R2 rework M-07, 2026-12-08): each
-# discovery hostname proxies ONLY the paths its protocol actually
-# uses, as routed by Stalwart itself (crates/http/src/request.rs).
-# Everything else — including the management prefixes the old blocks
-# refused one by one — is a proxy-generated 404 and never reaches
-# Stalwart. The whitelists below are the complete protocol surface:
-#   Autoconfig (Mozilla): GET /mail/config-v1.1.xml,
-#     GET /.well-known/autoconfig/mail/config-v1.1.xml,
-#     GET /.well-known/mail-v1.xml (legacy variant Stalwart routes)
-#   Autodiscover (Microsoft): /autodiscover/autodiscover.xml (POST,
-#     POX) and /autodiscover/autodiscover.json (JSON v1.0, optional
-#     /<email> suffix) — Stalwart matches the first segment
-#     case-insensitively among autodiscover/Autodiscover/AutoDiscover
-#     and the document name case-insensitively, hence the regexp.
-#   PACC: GET /.well-known/user-agent-configuration.json
+# ---------------------------------------------------------------------
+# ONECLICK-01 (2026-12-08): client autodiscovery hostnames. DNS CNAMEs
+# to inbound.nopei.com; Stalwart serves the discovery documents
+# natively. Path whitelists (R2 M-07): each hostname proxies ONLY the
+# paths its protocol uses; everything else is a proxy-generated 404.
+# ---------------------------------------------------------------------
 
 autoconfig.nopei.com {
 	tls /data/certs/autoconfig.nopei.com.crt /data/certs/autoconfig.nopei.com.key
-	# iOS one-click profile (mailcow-style URL): generated and
-	# CMS-signed by the config service.
+	# iOS one-click profile: generated and CMS-signed by configsvc.
 	handle /email.mobileconfig {
 		reverse_proxy oneclick-configsvc:8080 {
-			# See the /config/* block: unforgeable client address
-			# for the profile service's rate limiter (G1-F01).
 			header_up X-Real-IP {remote_host}
 		}
 	}
@@ -148,5 +173,79 @@ ua-auto-config.nopei.com {
 	}
 	handle {
 		respond 404
+	}
+}
+
+# ---------------------------------------------------------------------
+# mail.suzu.party (2026-12-17 cutover): clean-name entry replacing the
+# GFW-polluted mail/login.nopei.com pair for mainland users. CF orange
+# cloud -> this origin; LE cert (DNS-grey standalone issuance, expires
+# 2027-03-17) pinned below. One hostname, path-split by app inventory:
+# sales owns /, /assets/*, /api/v1/* and its SPA routes; Bulwark owns
+# everything else (locale pages, /jmap, /api/*, /_next, statics);
+# /config/* is the oneclick profile service, same as the login block.
+# ---------------------------------------------------------------------
+mail.suzu.party {
+	tls /data/certs/mail.suzu.party.crt /data/certs/mail.suzu.party.key
+
+	# Sales payment notify: pinned to the sales backend (parity with
+	# the mail.nopei.com block; DEPLOY S6 permanence).
+	handle /api/v1/payments/cilipay/notify {
+		reverse_proxy suzumail-sales:8080
+	}
+	handle /api/v1/* {
+		reverse_proxy suzumail-sales:8080
+	}
+
+	# Patched sales bundle for THIS host only (login-link host fix,
+	# 2026-12-17): a copy of the current sales JS with the hardcoded
+	# https://login.nopei.com login URL replaced by this host webmail
+	# entry. Served from the proxy static dir; a future sales redeploy
+	# changes the bundle hash, this handle then simply stops matching
+	# and the stock bundle is served again (link fix lapses, nothing
+	# breaks). Proper fix = host-aware login URL in the sales build.
+	handle /assets/index-DiKpAPKE.js {
+		root * /srv/static
+		file_server
+	}
+	handle /assets/* {
+		reverse_proxy suzumail-sales:8080
+	}
+
+	@favicon path /favicon.ico /favicon.svg
+	handle @favicon {
+		root * /srv/static
+		file_server
+	}
+
+	# One-click device setup (parity with login.nopei.com block).
+	handle /config/* {
+		reverse_proxy oneclick-configsvc:8080 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# Sales SPA shell routes (client-side router paths).
+	@salespages path / /checkout /forgot-password /help /licenses /mo /orders/result /payment /payment/return /privacy /refund-policy /renew /reset-password /terms /verify-recovery
+	handle @salespages {
+		reverse_proxy suzumail-sales:8080
+	}
+	handle /orders/* {
+		reverse_proxy suzumail-sales:8080
+	}
+	handle /payment/* {
+		reverse_proxy suzumail-sales:8080
+	}
+
+	# Webmail entry: sales login links (patched bundle) land here.
+	handle /webmail {
+		redir * /zh/login 302
+	}
+
+	# Everything else is Bulwark (locale pages /{locale}/*, /admin/*,
+	# /jmap + /jmap/* JMAP middleware proxy, /api/* app routes,
+	# /_next/* assets, root-level statics and service workers).
+	handle {
+		reverse_proxy bulwark:3000
 	}
 }

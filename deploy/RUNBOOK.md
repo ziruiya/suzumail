@@ -1,5 +1,14 @@
 # SuzuMail operations runbook
 
+> **2026-12-11 form change (user order): the antivirus stack has been
+> removed entirely.** Current form: single-host (mail host only), NO
+> ClamAV, no scan host, no storage scanner. Everything below that
+> describes the dual-host scope, the ClamAV watchdog, av-state, the
+> scan stack, or AV-milter gate operations is HISTORICAL. The backup
+> write gate now isolates the attachment-limit milter instead
+> (lib/gate.sh local transport + lib/gate-ctl-docker.sh).
+> Evidence: research/av-removal-20261211.md (line workspace).
+
 Scope: the dual-host production deployment (mail host +
 scan host/UMIDORI + private link, see `README.md` in this
 directory). All procedures were drilled on the UMIDORI test bench
